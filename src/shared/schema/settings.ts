@@ -81,6 +81,12 @@ export const AppSettingsSchema = z.object({
   lastStyleId: z.string().optional(),
   /** Tự cập nhật ứng dụng */
   updates: z.object({ autoCheck: z.boolean() }).optional(),
+  /** Xem trước: proxy nhẹ cho video nặng (4K, HEVC, ProRes…) — chỉ dùng khi xem, xuất luôn dùng file gốc */
+  preview: z.object({ proxy: z.enum(['auto', 'off']) }).optional(),
+  /** Xuất video: tăng tốc phần cứng (GPU) nếu máy có */
+  render: z.object({ hardware: z.boolean() }).optional(),
+  /** Bộ não Kiểu Edit: tự học kiểu edit sau mỗi lần xuất video */
+  brain: z.object({ autoLearn: z.boolean() }).optional(),
   /** Xử lý voice: tách giọng khỏi nhạc nền bằng công cụ ngoài (Demucs / audio-separator…) — biến {in} {out} {outDir} */
   voice: z
     .object({
@@ -122,6 +128,9 @@ export const DEFAULT_SETTINGS: AppSettings = {
     vision: { type: 'none' },
   },
   updates: { autoCheck: true },
+  preview: { proxy: 'auto' },
+  render: { hardware: true },
+  brain: { autoLearn: true },
 }
 
 /** Bản cấu hình gửi sang giao diện: chỉ cho biết key đã có hay chưa, không lộ giá trị */

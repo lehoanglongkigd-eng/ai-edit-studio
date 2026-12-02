@@ -12,6 +12,14 @@ ghi chú phát hành trên GitHub và hiện trong app của người dùng ("C�
 - Nhạc nền ngắn hơn video → tự lặp cho đủ, không còn tắt nhạc trước khi hết video.
 - Ảnh không tên rõ ràng không còn bị chèn nhầm sản phẩm khác mã (A-091 dưới chữ của mã khác).
 - Đường dẫn file hiển thị đúng (dấu "/" không nhảy ra cuối); bấm dựng là tự cuộn tới tiến trình; hộp chọn file mở lại thư mục vừa chọn; tên thư mục dự án theo giờ máy thay vì giờ UTC.
+- **Đọc hiểu kịch bản đúng vai trò từng cột**: chỉ cột *lời thoại* là lời nói (chọn câu, làm phụ đề); cột *Hook / phân cảnh* thành tên phân cảnh, cột *hình ảnh / diễn xuất / góc máy / ghi chú* thành gợi ý chèn cảnh, cột *text* thành chữ trên màn hình. Chỉ dẫn trong ngoặc "(cười, chỉ vào nồi)" và nhãn "Host:" không còn bị đọc/thành phụ đề. Hộp thoại hiện rõ cột nào dùng vào việc gì.
+- **Không tự đọc kịch bản bằng giọng AI khi đã có video tự quay**: app tự tìm clip người nói trong thư mục media và dùng làm voice (A-roll); clip người nói & video đã dựng sẵn không còn bị chèn làm hình minh hoạ tắt tiếng.
+- **Mắt Thần** (offline trên Mac, dùng Apple Vision): xem từng ảnh/video nguồn — người nói, có người, sản phẩm, ảnh chữ, cảnh, video đã dựng — và đọc chữ trên hình (kể cả tiếng Việt, mã sản phẩm). Nhãn hiện ngay trên ảnh thu nhỏ; nút **AI xem** chạy Mắt Thần trước, rồi mới tới AI thị giác (nếu có cấu hình). Ảnh tên chung chung nhưng có in mã sản phẩm vẫn được chèn đúng chỗ.
+- **Chữ không che mặt người mẫu**: tiêu đề và phụ đề tự tránh vùng mặt (Mắt Thần biết vị trí mặt trong từng clip), tiêu đề cũng không đè phụ đề.
+- **Proxy xem trước**: video 4K / HEVC / ProRes / bitrate cao trên timeline tự có bản nhẹ 540p chạy nền → xem & tua mượt; xuất video vẫn dùng file gốc. Tắt/bật trong Cài đặt.
+- **Xuất video nhanh gấp ~3 lần**: dựng song song nhiều khúc theo số nhân CPU, ảnh tĩnh chỉ giải mã một lần, trộn âm thanh song song với hình; tăng tốc GPU (Mac: VideoToolbox; Windows: NVIDIA NVENC / Intel Quick Sync / AMD AMF — tự dò, lỗi thì tự chuyển về mã hoá phần mềm).
+- **Bộ não Kiểu Edit**: tự học sau mỗi lần xuất video (bỏ qua bản AI chưa sửa và bản đã học), mỗi lần học/lưu đều cất phiên bản cũ — xem và **quay lại** bất kỳ phiên bản nào; **xuất/nạp cả bộ não (.aibrain)** để mang sang máy khác hoặc gửi đồng nghiệp.
+- Sửa lỗi **Học từ dự án** không lưu được (âm thầm thất bại) khi dự án dùng từ 2 kiểu chuyển cảnh hoặc có hiệu ứng phủ.
 
 ## [0.4.2] — 2026-12-02
 Bản phát hành đầu tiên trên GitHub (gồm toàn bộ tính năng 0.4.0; v0.4.0 và v0.4.1 là các lần build thử bị lỗi, không có bộ cài).

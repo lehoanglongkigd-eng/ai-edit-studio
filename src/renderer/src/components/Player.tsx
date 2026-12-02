@@ -2,11 +2,12 @@ import { loadProjectFonts, onFontsLoaded } from '../lib/fonts'
 import { Pause, Play, SkipBack, SkipForward, Scan } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ASPECT_PRESETS } from '@shared/aspect'
-import type { AspectRatio, Asset } from '@shared/schema/project'
+import type { AspectRatio } from '@shared/schema/project'
 import { formatTimecode, frameUs } from '@shared/time'
 import { projectDuration, setAspectRatio } from '@shared/timeline/ops'
 import { visualSpans } from '@shared/timeline/render-model'
-import { assetSrc } from '../api'
+import { absPath } from '../api'
+import { usePreviewResolver } from '../lib/proxy'
 import { MediaPool, drawFrame, syncMedia } from '../lib/compositor'
 import { editor, useEditor } from '../store/editor'
 import { IconButton, Segmented } from './ui'
@@ -32,7 +33,10 @@ export function Player() {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const pool = useMemo(() => new MediaPool(), [])
   const spans = useMemo(() => visualSpans(project), [project])
-  const resolve = useCallback((a: Asset) => assetSrc(a, file), [file])
+  // proxy nhẹ cho video nặng (nếu đã tạo xong), không thì file gốc
+  const resolve = usePreviewResolver()
+  const proxyCount = useEditor((s) => (s.proxyMode === 'auto' ? project.assets.filter((a) => a.kind === 'video' && s.proxies[absPath(a, file)]).length : 0))
+  const proxyQueued = useEditor((s) => (s.proxyMode === 'auto' ? s.proxyQueued : 0))
   const total = projectDuration(project)
   const [guides, setGuides] = useState(false)
   const W = project.settings.width
@@ -116,6 +120,17 @@ export function Player() {
       <div className="panel-head">
         Trình phát
         <span className="spacer" />
+        {proxyQueued > 0 ? (
+          <span className="badge warn" title="Đang tạo bản nhẹ 540p cho video nặng (4K/HEVC…) để xem & tua mượt. Xuất video vẫn dùng file gốc.">
+            Đang tạo proxy… còn {proxyQueued}
+          </span>
+        ) : (
+          proxyCount > 0 && (
+            <span className="badge ok" title="Xem trước dùng bản nhẹ 540p cho video nặng. Xuất video vẫn dùng file gốc (tắt trong Cài đặt).">
+              Proxy {proxyCount}
+            </span>
+          )
+        )}
         <span className="badge">
           {W}×{H} · {project.settings.fps}fps
         </span>

@@ -4,6 +4,7 @@
  * bởi nội dung phân cảnh (lời thoại + mô tả hình ảnh + từ khoá), có thưởng cho từ ghép
  * và tăng mạnh nếu LLM đã gợi ý đúng media đó.
  */
+import { notBroll } from '@shared/eye'
 import type { Asset } from '@shared/schema/project'
 import { grams, normalizeVi, splitFileName, tokenize } from '@shared/text-vi'
 
@@ -20,6 +21,8 @@ export interface IndexedAsset {
   bigrams: Set<string>
   /** mã sản phẩm trong tên file (vd "a091" từ "noi-lau-magic-a-091.jpg") */
   codes: Set<string>
+  /** mã sản phẩm Mắt Thần đọc được trên hình (bao bì, thông số) */
+  seenCodes: Set<string>
 }
 
 /** Mã sản phẩm dạng chữ + số ("A-091", "AC261", "MC 570") → khoá thường, không gạch: "a091", "ac261", "mc570" */
@@ -36,7 +39,7 @@ export function indexAsset(asset: Asset): IndexedAsset {
   const toks = tokenize(text).filter((t) => !GENERIC.has(t))
   const bigrams = new Set<string>()
   for (let i = 0; i + 1 < toks.length; i++) bigrams.add(`${toks[i]} ${toks[i + 1]}`)
-  return { asset, tokens, bigrams, codes: productCodes(name.replace(/\.[^.]+$/, '')) }
+  return { asset, tokens, bigrams, codes: productCodes(name.replace(/\.[^.]+$/, '')), seenCodes: productCodes((asset.eye?.text ?? []).join(' ; ')) }
 }
 
 export interface Query {
@@ -90,10 +93,18 @@ export function rankAssets(
   const out: Candidate[] = []
   for (const ia of index) {
     if (!opts.kinds.includes(ia.asset.kind)) continue
+    // người đang nói (tắt tiếng trông kỳ) / video đã dựng sẵn (có chữ, nhiều cắt) → không làm hình minh hoạ
+    if (notBroll(ia.asset.eye)) continue
     // ảnh/clip ghi rõ mã sản phẩm KHÁC sản phẩm phân cảnh đang nói → không dùng (dễ gây hiểu nhầm giá)
-    if (q.codes.size && ia.codes.size && ![...ia.codes].some((c) => q.codes.has(c))) continue
+    const codes = ia.codes.size ? ia.codes : ia.seenCodes
+    if (q.codes.size && codes.size && ![...codes].some((c) => q.codes.has(c))) continue
     let score = scoreAsset(q, ia)
     let reason = score > 0 ? `khớp từ khoá: ${ia.tokens.filter((t) => q.unigrams.has(t)).slice(0, 4).join(', ')}` : 'không khớp từ khoá'
+    const codeHit = [...ia.codes, ...ia.seenCodes].find((c) => q.codes.has(c))
+    if (codeHit && score < 0.9) {
+      score = 0.9
+      reason = ia.codes.has(codeHit) ? `đúng mã sản phẩm ${codeHit.toUpperCase()}` : `Mắt Thần đọc thấy mã ${codeHit.toUpperCase()} trên hình`
+    }
     const rank = opts.suggested?.indexOf(ia.asset.id) ?? -1
     if (rank >= 0) {
       score = Math.max(score, 0.92 - rank * 0.05)

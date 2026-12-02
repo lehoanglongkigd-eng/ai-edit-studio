@@ -19,6 +19,7 @@ import {
   SCHEMA_VERSION,
   validateProjectIntegrity,
   type Asset,
+  type AssetEye,
   type Clip,
   type Directive,
   type Project,
@@ -28,6 +29,7 @@ import {
   type WordTiming,
 } from '@shared/schema/project'
 import type { EditingStyle } from '@shared/schema/style'
+import { EYE_ROLE_LABEL, eyeDescription, faceOnCanvas, pickTextY, textBlockHeight } from '@shared/eye'
 import { applyCorrections } from '@shared/styles/lessons'
 import { extractKeywords, normalizeVi } from '@shared/text-vi'
 import { sec } from '@shared/time'
@@ -65,6 +67,8 @@ export interface DirectorDeps {
   prepareVoice?: (path: string, outDir: string, opts: { clean: boolean; compactPauses: boolean; maxPauseSec: number }) => Promise<PreparedVoice | null>
   /** A-roll: làm sạch tiếng + tìm đoạn có giọng nói để cắt lặng đồng bộ hình/tiếng của video tự quay */
   prepareARoll?: (path: string, outDir: string, opts: { clean: boolean; compactPauses: boolean; maxPauseSec: number; mux?: boolean }) => Promise<ARollResult | null>
+  /** "Mắt Thần" (có cache): mặt người, chữ trên hình, tiếng nói, điểm cắt → vai trò của media */
+  eye?: (asset: Asset) => Promise<AssetEye | null>
 }
 
 /** Ngưỡng độ dài video (µs) để chạy phân tích đoạn đẹp */
@@ -101,6 +105,26 @@ async function enrichMedia(
 ): Promise<Map<string, VideoAnalysis>> {
   const analysis = new Map<string, VideoAnalysis>()
   const visual = assets.filter((a) => a.kind !== 'audio' && a.origin.type !== 'placeholder')
+  if (deps.eye) {
+    let done = 0
+    await mapLimit(visual.filter((a) => !a.eye), 2, async (a) => {
+      try {
+        const e = await deps.eye!(a)
+        if (e) {
+          a.eye = e
+          const d = eyeDescription(e)
+          if (d && !a.description?.includes(d)) a.description = [a.description, d].filter(Boolean).join('. ')
+        }
+      } catch {
+        // không đọc được → khớp theo tên file
+      }
+      done++
+      say(done / Math.max(1, visual.length), `Mắt Thần xem media ${done}/${visual.length}`)
+    })
+    const roles = new Map<string, number>()
+    for (const a of visual) if (a.eye) roles.set(a.eye.role, (roles.get(a.eye.role) ?? 0) + 1)
+    if (roles.size) say(1, `Mắt Thần: ${[...roles].map(([r, n]) => `${n} ${EYE_ROLE_LABEL[r as AssetEye['role']].toLowerCase()}`).join(', ')}`)
+  }
   if (opts.vision && deps.describe) {
     let done = 0
     let fails = 0
@@ -333,6 +357,9 @@ export async function runDirector(input: DirectorInput, deps: DirectorDeps): Pro
         const pr = await probe(r.video)
         const asset = assetFromProbe(relPath(pr.path), 'video', pr.meta, { type: 'generated', provider: 'aroll', prompt: basename(x.path), createdAt: new Date().toISOString() }, { tags: ['voice', 'aroll'] })
         asset.name = `${basename(x.path)} (người nói)`
+        // Mắt Thần nhìn clip gốc: vị trí mặt người → đặt chữ không che mặt
+        const seen = await deps.eye?.({ ...asset, path: x.path }).catch(() => null)
+        if (seen) asset.eye = seen
         project.assets.push(asset)
         muxed.set(k, asset)
         return asset
@@ -811,6 +838,24 @@ export async function runDirector(input: DirectorInput, deps: DirectorDeps): Pro
   const overlay = createTrack('video', 'overlay', 'Footage bổ sung (AI)')
   const titleTrack = createTrack('text', 'title')
   const subTrack = createTrack('text', 'subtitle')
+  // Mắt Thần: vùng mặt người theo thời gian → phụ đề & tiêu đề không đè lên mặt
+  const assetById = new Map(project.assets.map((a) => [a.id, a]))
+  /** vùng mặt người (dải y trên khung xuất) của các hình đang hiện trong khoảng [t0, t1] */
+  const facesDuring = (t0: number, t1: number): { y0: number; y1: number }[] => {
+    const out: { y0: number; y1: number }[] = []
+    for (const c of [...main.clips, ...overlay.clips]) {
+      if ((c.type !== 'video' && c.type !== 'image') || c.start >= t1 || clipEnd(c) <= t0) continue
+      const a = assetById.get(c.assetId)
+      if (!a?.eye?.faceBox || a.eye.face < 0.3) continue
+      const f = faceOnCanvas(a.eye.faceBox, a.meta.width ?? 0, a.meta.height ?? 0, W, H, c.fit, c.transform)
+      // hộp mặt chỉ từ lông mày tới cằm → nới lên trên cho cả tóc/đỉnh đầu, xuống dưới cho cằm/cổ
+      // (người nói còn di chuyển & clip có zoom ở chỗ cắt)
+      if (f) out.push({ y0: f.y - f.h * 0.6, y1: f.y + f.h * 1.3 })
+    }
+    return out
+  }
+  /** vị trí phụ đề đã đặt (để tiêu đề né) */
+  const subPlaced: { start: number; end: number; y0: number; y1: number }[] = []
   const musicTrack = createTrack('audio', 'music')
   if (aroll) {
     // track chính = người nói; zoom xen kẽ ở mỗi chỗ cắt lặng cho đỡ "giật hình"
@@ -890,7 +935,12 @@ export async function runDirector(input: DirectorInput, deps: DirectorDeps): Pro
           style: cloneDeep(subs.style),
           ai: { generated: true, runId },
         })
-        clip.transform.y = subtitleAnchorY(req.aspectRatio, subs.position)
+        // phụ đề ở vị trí kiểu edit chọn; trùng mặt người (vd phụ đề giữa khung) → dời xuống dưới cằm
+        const sy = subtitleAnchorY(req.aspectRatio, subs.position)
+        const sh = textBlockHeight(text, subs.style.fontSize, subs.style.lineHeight, subs.style.maxWidth, req.aspectRatio)
+        const faces = facesDuring(ch.start, ch.end)
+        clip.transform.y = faces.length ? pickTextY(sy, sh, faces, 0.015, { lo: sy - 0.04, hi: 0.9 }) : sy
+        subPlaced.push({ start: ch.start, end: ch.end, y0: clip.transform.y - sh / 2, y1: clip.transform.y + sh / 2 })
         const ws = vi.words.filter((w) => w.start >= ch.start - 50_000 && w.start < ch.end)
         // mốc từ chỉ dùng khi lời nhận dạng khớp chữ phụ đề (A-roll chọn take: lời nói có thể khác kịch bản)
         if (ws.length && !takeTimed.has(i)) clip.words = ws.map((w) => ({ text: w.text, start: Math.max(0, w.start - ch.start), end: Math.max(1, w.end - ch.start) }))
@@ -915,7 +965,11 @@ export async function runDirector(input: DirectorInput, deps: DirectorDeps): Pro
       const dur = end - at
       if (dur < sec(0.5)) continue
       const clip = createTextClip(tx, at, { kind: 'title', duration: dur, sceneId: sc.id, style: cloneDeep(titles.style), ai: { generated: true, runId } })
-      clip.transform.y = req.aspectRatio === '9:16' ? 0.3 : 0.4
+      // không che mặt người (Mắt Thần biết vị trí mặt trong từng clip) & không đè phụ đề
+      const st = clip.style
+      const h = textBlockHeight(st.uppercase ? tx.toUpperCase() : tx, st.fontSize, st.lineHeight, st.maxWidth, req.aspectRatio)
+      const subsNow = subPlaced.filter((r) => r.start < end && r.end > at)
+      clip.transform.y = pickTextY(req.aspectRatio === '9:16' ? 0.3 : 0.4, h, [...facesDuring(at, end), ...subsNow])
       clip.animationIn = titles.animation !== 'none' ? { type: titles.animation, duration: sec(0.35) } : undefined
       if (!clip.animationIn) delete clip.animationIn
       titleTrack.clips.push(clip)

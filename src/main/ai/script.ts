@@ -29,8 +29,24 @@ async function mammothMod(): Promise<Mammoth> {
   return m.default ?? m
 }
 
+/** Cột nào của bảng được dùng vào việc gì (tên cột như trong file) */
+export interface ScriptColumns {
+  /** lời thoại → căn lời người nói, phụ đề */
+  narration: string
+  /** hình ảnh / diễn xuất → gợi ý chọn & chèn cảnh */
+  visual?: string
+  /** chữ trên màn hình → tiêu đề */
+  text?: string
+  time?: string
+  /** hook / phân đoạn → tên phân cảnh + gợi ý */
+  scene?: string
+  /** cột ngữ cảnh khác (bối cảnh, góc máy, đạo cụ, ghi chú…) → gợi ý chèn cảnh */
+  notes: string[]
+}
+
 /** Một kịch bản đọc từ bảng trong file Word (có thể có nhiều kịch bản trong một file) */
 export interface TableScript {
+  columns?: ScriptColumns
   title: string
   /** kịch bản ở cú pháp của app (# phân cảnh, [TEXT: …], [GỢI Ý HÌNH: …]) */
   text: string
@@ -51,26 +67,57 @@ const cellText = (html: string): string =>
     .replace(/\s+/g, ' ')
     .trim()
 
-type ColKey = 'narration' | 'visual' | 'text' | 'time'
+type ColKey = 'narration' | 'visual' | 'text' | 'time' | 'scene'
 const COL_PATTERNS: [ColKey, RegExp][] = [
   ['narration', /(loi thoai|loi doc|loi dan|thoai|voice|narration|loi mc|loi host|noi dung doc|script)/],
   ['text', /(text|chu tren|tren man hinh|on-?screen|caption|tieu de|title)/],
   ['visual', /(hinh anh|dien xuat|canh quay|visual|shot|mo ta|hinh)/],
   ['time', /(thoi luong|thoi gian|time|giay|luong)/],
+  ['scene', /(hook|phan canh|phan doan|giai doan|cau truc|muc dich|y tuong|^canh$|scene)/],
 ]
+/** cột số thứ tự → bỏ */
+const INDEX_COL = /^(stt|tt|so thu tu|#|no\.?|so)$/
+
+interface HeaderInfo {
+  map: Partial<Record<ColKey, number>>
+  /** cột ngữ cảnh còn lại (bối cảnh, góc máy, đạo cụ, ghi chú…) → gợi ý chèn cảnh */
+  notes: number[]
+  names: string[]
+}
 
 /** Nhận diện hàng tiêu đề cột → vị trí từng cột (cần có cột lời thoại) */
-function headerMap(cells: string[]): Partial<Record<ColKey, number>> | null {
+function headerMap(cells: string[]): HeaderInfo | null {
   const map: Partial<Record<ColKey, number>> = {}
+  const notes: number[] = []
   cells.forEach((c, i) => {
-    const n = normalizeVi(c)
+    const n = normalizeVi(c).trim()
     if (!n || n.length > 40) return
-    for (const [key, re] of COL_PATTERNS) if (map[key] === undefined && re.test(n)) {
-      map[key] = i
-      break
-    }
+    for (const [key, re] of COL_PATTERNS)
+      if (map[key] === undefined && re.test(n)) {
+        map[key] = i
+        return
+      }
+    if (!INDEX_COL.test(n)) notes.push(i)
   })
-  return map.narration !== undefined ? map : null
+  return map.narration !== undefined ? { map, notes, names: cells } : null
+}
+
+/**
+ * Lời thoại trong ô/dòng có thể lẫn chỉ dẫn diễn xuất: "(cười, chỉ vào nồi)", "Host: …" → tách ra.
+ * Ngoặc có số ("(8 lít)") được giữ vì thường là lời đọc.
+ */
+export function splitStageDirections(line: string): { spoken: string; acting: string[] } {
+  const acting: string[] = []
+  const spoken = line
+    .replace(/\(([^()]{1,120})\)/g, (whole, inner: string) => {
+      if (/\d/.test(inner)) return whole
+      acting.push(inner.trim())
+      return ' '
+    })
+    .replace(/^\s*(?:host|mc|vo|voice|người dẫn|nguoi dan|người nói|lời thoại|loi thoai|thoại|thoai|nhân vật\s*\d*|dẫn chuyện)\s*[:：]\s*/iu, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+  return { spoken, acting }
 }
 
 /** Chuyển bảng kịch bản (Word) thành kịch bản của app — mỗi hàng là một phân cảnh */
@@ -78,9 +125,14 @@ export function tablesToScripts(html: string): TableScript[] {
   const out: TableScript[] = []
   let cur: { title: string; lines: string[]; scenes: number } | null = null
   let cols: Partial<Record<ColKey, number>> | null = null
+  let header: HeaderInfo | null = null
   let pendingTitle = ''
   const push = (): void => {
-    if (cur && cur.scenes) out.push({ title: cur.title, text: cur.lines.join('\n'), scenes: cur.scenes })
+    if (cur && cur.scenes && header) {
+      const n = (k: ColKey): string | undefined => (header!.map[k] !== undefined ? header!.names[header!.map[k]!] : undefined)
+      const columns: ScriptColumns = { narration: n('narration')!, visual: n('visual'), text: n('text'), time: n('time'), scene: n('scene'), notes: header.notes.map((i) => header!.names[i]) }
+      out.push({ title: cur.title, text: cur.lines.join('\n'), scenes: cur.scenes, columns })
+    }
     cur = null
   }
   const parts = html.split(/<table[^>]*>/i)
@@ -94,7 +146,8 @@ export function tablesToScripts(html: string): TableScript[] {
       if (hm) {
         // hàng tiêu đề cột → bắt đầu kịch bản mới
         push()
-        cols = hm
+        cols = hm.map
+        header = hm
         cur = { title: pendingTitle || `Kịch bản ${out.length + 1}`, lines: [], scenes: 0 }
         pendingTitle = ''
         continue
@@ -109,15 +162,20 @@ export function tablesToScripts(html: string): TableScript[] {
       if (!cols || !cur) continue
       const c = cols as Partial<Record<ColKey, number>>
       const get = (k: ColKey): string => (c[k] !== undefined ? (cells[c[k]!] ?? '') : '')
-      const narration = get('narration')
-      const visual = get('visual')
+      // chỉ cột LỜI THOẠI là lời nói (căn lời, phụ đề); hình ảnh/diễn xuất/hook/bối cảnh… là gợi ý chèn cảnh & chữ
+      const { spoken: narration, acting } = splitStageDirections(get('narration'))
+      const scene = get('scene')
+      const notes = (header?.notes ?? []).map((i) => cells[i] ?? '').filter(Boolean)
+      const visual = [get('visual'), ...acting, ...notes].filter(Boolean).join(' · ')
       const text = get('text')
       const time = get('time')
       if (!narration && !visual && !text) continue
       const sc = cur as { title: string; lines: string[]; scenes: number }
       sc.scenes++
-      sc.lines.push(`# Cảnh ${sc.scenes}${time ? ` (${time.replace(/\s+/g, '')})` : ''}`)
-      if (visual) sc.lines.push(`[GỢI Ý HÌNH: ${visual.replace(/[\]\[]/g, ' ')}]`)
+      const label = scene && scene.length <= 40 ? scene.replace(/[\]\[#]/g, ' ').trim() : ''
+      sc.lines.push(`# ${label || `Cảnh ${sc.scenes}`}${time ? ` (${time.replace(/\s+/g, '')})` : ''}`)
+      const hint = [scene && !label ? scene : '', visual].filter(Boolean).join(' · ')
+      if (hint) sc.lines.push(`[GỢI Ý HÌNH: ${hint.replace(/[\]\[]/g, ' ')}]`)
       if (narration) sc.lines.push(narration.replace(/[\]\[]/g, ' '))
       for (const t of text.split(/\s*;\s*/).map((x) => x.trim()).filter(Boolean)) sc.lines.push(`[TEXT: ${t.replace(/[\]\[]/g, ' ')}]`)
       sc.lines.push('')
@@ -259,6 +317,24 @@ function extractDirectives(line: string): { text: string; directives: Directive[
   return { text, directives, fixedSec }
 }
 
+const LINE_LABEL_RE = /^(\p{L}[^:：[\]{}]{1,31})[:：]\s*(.+)$/u
+const VISUAL_LABEL = /^(hinh anh|hinh|dien xuat|goc may|goc quay|boi canh|ngu canh|canh quay|dao cu|mo ta|mo ta hinh|visual|shot|b-?roll|hanh dong|trang phuc|bo cuc)$/
+const TEXT_LABEL = /^(text|chu|text tren man hinh|chu tren man hinh|caption|tieu de|title|on-?screen text)$/
+const MUSIC_LABEL = /^(nhac|nhac nen|am thanh|sfx|music|bgm|hieu ung am thanh)$/
+
+/** Dòng dạng "Hình ảnh: …", "Diễn xuất: …", "Text: …" → chỉ dẫn (không phải lời đọc) */
+function labeledLine(line: string): Directive | null {
+  const m = LINE_LABEL_RE.exec(line)
+  if (!m) return null
+  const label = normalizeVi(m[1]).replace(/\s+/g, ' ').trim()
+  const value = m[2].trim()
+  if (!value) return null
+  if (VISUAL_LABEL.test(label)) return { type: 'note', value: `${VISUAL_HINT}${value}` }
+  if (TEXT_LABEL.test(label)) return { type: 'text', value }
+  if (MUSIC_LABEL.test(label)) return { type: 'music', value }
+  return null
+}
+
 /** Tiền tố của ghi chú là gợi ý hình */
 export const VISUAL_HINT = 'Gợi ý hình: '
 
@@ -302,8 +378,17 @@ export function parseScript(input: string): ParsedScene[] {
       if (fixedSec) c.fixedSec = fixedSec
       continue
     }
+    const labeled = labeledLine(line)
+    if (labeled) {
+      const c = st.cur
+      if (c && (hasMarkers || c.narration)) c.directives.push(labeled)
+      else st.pending.push(labeled)
+      continue
+    }
     const { text, directives, fixedSec } = extractDirectives(line)
-    const narration = text.replace(SPEAKER_RE, '').replace(/\s+/g, ' ').trim()
+    const split = splitStageDirections(text.replace(SPEAKER_RE, ''))
+    if (split.acting.length) directives.push({ type: 'note', value: `${VISUAL_HINT}${split.acting.join(' · ')}` })
+    const narration = split.spoken
     if (!narration) {
       // dòng chỉ có chỉ dẫn: thuộc phân cảnh đang mở (có đánh dấu) / đang có lời; nếu không → phân cảnh kế tiếp
       const c = st.cur

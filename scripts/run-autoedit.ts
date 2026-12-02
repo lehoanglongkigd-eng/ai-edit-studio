@@ -26,7 +26,8 @@ import { readScriptFile } from '../src/main/ai/script'
 import { resolveFfmpeg } from '../src/main/media/ffmpeg'
 import { exportProject } from '../src/main/render/exporter'
 import { analyzeVideo, detectBeats } from '../src/main/media/analyze'
-import { prepareARoll, prepareVoice } from '../src/main/media/voice-prep'
+import { inspectVoiceSource, prepareARoll, prepareVoice } from '../src/main/media/voice-prep'
+import { lookAt } from '../src/main/media/eye'
 
 function args(): Record<string, string[]> {
   const out: Record<string, string[]> = {}
@@ -105,6 +106,23 @@ async function main(): Promise<void> {
       providers: { llm, asr, tts, footage: [placeholderFootage(bins)] },
       analyze: (p) => analyzeVideo(bins, p),
       beats: (p) => detectBeats(bins, p),
+      // Mắt Thần (macOS, cần `npm run build:vision`): mặt người, chữ trên hình, người nói / video đã dựng
+      eye:
+        'no-eye' in a
+          ? undefined
+          : (x) =>
+              x.kind === 'audio'
+                ? Promise.resolve(null)
+                : lookAt(
+                    {
+                      nativeBin: existsSync(resolve('resources/vision/aies-vision')) ? resolve('resources/vision/aies-vision') : null,
+                      speech: (p) => inspectVoiceSource(bins, p),
+                      cuts: (p) => analyzeVideo(bins, p).then((r) => r.cuts),
+                    },
+                    x.path,
+                    x.kind,
+                    x.meta.duration ? x.meta.duration / 1e6 : undefined,
+                  ),
       prepareVoice: (p, outDir, o) => prepareVoice(bins, p, outDir, { denoise: o.clean, normalize: o.clean, compactPauses: o.compactPauses, maxPauseSec: o.maxPauseSec }),
       prepareARoll: (p, outDir, o) => prepareARoll(bins, p, outDir, { denoise: o.clean, normalize: o.clean, compactPauses: o.compactPauses, maxPauseSec: o.maxPauseSec, rnnoiseModel: resolve('resources/rnnoise/voice.rnnn') }, undefined, o.mux ?? true),
       onProgress: (stage, p, msg, level) => {

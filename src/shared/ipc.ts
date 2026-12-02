@@ -2,7 +2,7 @@
  * HỢP ĐỒNG IPC giữa Renderer (UI) ↔ Main (Node/FFmpeg/AI).
  * Renderer chỉ gọi qua `window.studio` (contextBridge) — không có quyền Node trực tiếp.
  */
-import type { AspectRatio, Asset, AssetKind, AssetMeta, Clip, Project, WordTiming } from './schema/project'
+import type { AspectRatio, Asset, AssetEye, AssetKind, AssetMeta, Clip, Project, WordTiming } from './schema/project'
 import type { PublicSettings, SettingsUpdate } from './schema/settings'
 import type { EditingStyle } from './schema/style'
 import type { ObservedStats } from './styles/learn'
@@ -18,6 +18,55 @@ export interface ProbeResult {
 }
 
 /** Kết quả nhận diện một nguồn voice (file âm thanh hoặc video tự quay) */
+export interface EyeRequestItem {
+  path: string
+  kind: 'video' | 'image'
+  durationSec?: number
+}
+
+/** Một phiên bản đã cất của kiểu edit (Bộ não Kiểu Edit) */
+export interface StyleVersion {
+  file: string
+  at: string
+  reason: string
+  version: number
+  samples: number
+  examples: number
+  corrections: number
+}
+
+/** Proxy xem trước: một video cần proxy */
+export interface ProxyItem {
+  path: string
+  width: number
+  height: number
+}
+
+export interface ProxyEvent {
+  path: string
+  /** null = tạo lỗi (xem trước dùng file gốc) */
+  proxy: string | null
+  /** số proxy còn đang chờ */
+  queued: number
+  error?: string
+}
+
+export interface EyeProgress {
+  done: number
+  total: number
+  label: string
+}
+
+export interface TalkingScan {
+  /** clip người nói (quay thô) — nên dùng làm voice + hình */
+  talking: { path: string; durationSec: number; eye: AssetEye }[]
+  /** video đã dựng sẵn (nhiều điểm cắt) — bỏ qua */
+  edited: string[]
+  videos: number
+  /** máy có Mắt Thần nhìn hình (macOS) hay chỉ nghe tiếng */
+  native: boolean
+}
+
 export interface VoiceSourceInfo {
   path: string
   isVideo: boolean
@@ -91,6 +140,8 @@ export type VoiceMode = 'files' | 'tts' | 'estimate'
 export interface ScriptVariantInfo {
   title: string
   scenes: number
+  /** tên cột trong file → dùng vào việc gì */
+  columns?: { narration: string; visual?: string; text?: string; time?: string; scene?: string; notes: string[] }
 }
 
 export interface AutoEditRequest {
@@ -174,6 +225,17 @@ export interface TextOverlay {
 }
 
 export type ExportQuality = 'draft' | 'standard' | 'high'
+
+/** Tăng tốc phần cứng dò được trên máy */
+export interface HwInfo {
+  /** bộ mã hoá H.264 phần cứng chạy được (null = không có → libx264) */
+  encoder: string | null
+  encoderLabel: string | null
+  /** -hwaccel cho giải mã */
+  decode: string | null
+  /** các encoder đã thử */
+  tried: string[]
+}
 
 export interface ExportRequest {
   project: Project
@@ -275,6 +337,15 @@ export interface StudioApi {
     beats(path: string): Promise<BeatInfo>
     /** Nhận diện nguồn voice: video/âm thanh, có giọng nói không */
     inspectVoice(paths: string[]): Promise<VoiceSourceInfo[]>
+    /** "Mắt Thần" xem media: mặt người, chữ trên hình, tiếng nói, điểm cắt → vai trò (có cache) */
+    eye(items: EyeRequestItem[]): Promise<(AssetEye | null)[]>
+    /** Quét thư mục/file media tìm clip NGƯỜI NÓI (quay thô) để dùng làm voice + hình, thay vì đọc TTS */
+    findTalking(folders: string[], files: string[]): Promise<TalkingScan>
+    /** Tiến độ Mắt Thần */
+    onEyeProgress(cb: (p: EyeProgress) => void): () => void
+    /** Proxy xem trước: trả về proxy đã có; video chưa có thì xếp hàng tạo nền (báo qua onProxyReady) */
+    proxies(items: ProxyItem[]): Promise<Record<string, string | null>>
+    onProxyReady(cb: (e: ProxyEvent) => void): () => void
     /** Đường dẫn thật của file kéo-thả (Electron webUtils) */
     pathForFile(file: File): string
   }
@@ -293,10 +364,17 @@ export interface StudioApi {
   }
   styles: {
     list(): Promise<EditingStyle[]>
-    save(style: EditingStyle): Promise<EditingStyle>
+    /** `reason`: ghi vào lịch sử phiên bản của Bộ não (vd "Tự học khi xuất video") */
+    save(style: EditingStyle, reason?: string): Promise<EditingStyle>
     remove(id: string): Promise<void>
+    /** nạp kiểu edit (.json), quy tắc (.txt/.md) hoặc cả bộ não (.aibrain) — trả về kiểu đầu tiên */
     importFile(): Promise<EditingStyle | null>
     exportFile(style: EditingStyle): Promise<string | null>
+    /** Bộ não Kiểu Edit: các phiên bản đã cất (mới nhất trước) */
+    versions(id: string): Promise<StyleVersion[]>
+    restore(id: string, file: string): Promise<EditingStyle>
+    /** xuất các kiểu edit thành một file bộ não .aibrain */
+    exportBrain(styles: EditingStyle[]): Promise<string | null>
   }
   settings: {
     get(): Promise<PublicSettings>
@@ -319,6 +397,8 @@ export interface StudioApi {
   }
   render: {
     exportVideo(req: ExportRequest): Promise<{ outPath: string }>
+    /** bộ mã hoá/giải mã phần cứng dò được trên máy */
+    hwInfo(): Promise<HwInfo>
     cancel(): Promise<void>
     onProgress(cb: (e: ProgressEvent) => void): () => void
     reveal(path: string): Promise<void>
@@ -341,6 +421,11 @@ export const IPC = {
   extractFrame: 'media:extractFrame',
   beats: 'media:beats',
   inspectVoice: 'media:inspectVoice',
+  mediaEye: 'media:eye',
+  findTalking: 'media:findTalking',
+  eyeProgress: 'media:eyeProgress',
+  mediaProxies: 'media:proxies',
+  proxyReady: 'media:proxyReady',
   scriptVariants: 'ai:scriptVariants',
   asrDetect: 'ai:asrDetect',
   aiOriginal: 'project:aiOriginal',
@@ -369,6 +454,9 @@ export const IPC = {
   stylesRemove: 'styles:remove',
   stylesImport: 'styles:import',
   stylesExport: 'styles:export',
+  stylesVersions: 'styles:versions',
+  stylesRestore: 'styles:restore',
+  stylesExportBrain: 'styles:exportBrain',
   settingsGet: 'settings:get',
   settingsUpdate: 'settings:update',
   autoEdit: 'ai:autoEdit',
@@ -378,6 +466,7 @@ export const IPC = {
   aiProgress: 'ai:progress',
   exportVideo: 'render:export',
   renderCancel: 'render:cancel',
+  hwInfo: 'render:hwInfo',
   renderProgress: 'render:progress',
   reveal: 'render:reveal',
 } as const

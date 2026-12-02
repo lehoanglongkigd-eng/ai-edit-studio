@@ -1,6 +1,7 @@
-import { Clapperboard, Copy, Download, FileUp, Save, Trash2 } from 'lucide-react'
+import { Brain, Clapperboard, Copy, Download, FileUp, Save, Trash2 } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import type { TextAnimationType, TransitionType } from '@shared/schema/project'
+import type { StyleVersion } from '@shared/ipc'
 import type { EditingStyle } from '@shared/schema/style'
 import { duplicateStyle } from '@shared/styles/builtins'
 import { api, cleanError } from '../api'
@@ -28,6 +29,72 @@ function ChipSet<T extends string>({ all, value, onChange }: { all: { value: T; 
 import { ColorField, Field, Modal, Section, Segmented, Select, Slider, Toggle, pct, secs } from './ui'
 
 type Draft = EditingStyle
+
+/** "Bộ não Kiểu Edit": tóm tắt những gì AI đã học + các phiên bản đã cất (quay lại được) */
+function BrainPanel({ style, dirty, onRestored }: { style: EditingStyle; dirty: boolean; onRestored: (s: EditingStyle) => void }) {
+  const [versions, setVersions] = useState<StyleVersion[] | null>(null)
+  const [showAll, setShowAll] = useState(false)
+  useEffect(() => {
+    setVersions(null)
+    void api.styles.versions(style.id).then(setVersions, () => setVersions([]))
+  }, [style.id, style.updatedAt])
+  const restore = async (v: StyleVersion): Promise<void> => {
+    if (dirty && !window.confirm('Các thay đổi chưa lưu của kiểu này sẽ mất. Quay lại phiên bản đã chọn?')) return
+    try {
+      const saved = await api.styles.restore(style.id, v.file)
+      onRestored(saved)
+      editor().notify(`Đã quay lại phiên bản v${v.version} (${new Date(v.at).toLocaleString('vi-VN')}). Bản vừa rồi vẫn được cất trong lịch sử.`, 'success')
+    } catch (e) {
+      editor().notify(cleanError(e), 'error')
+    }
+  }
+  const last = style.learning.history[style.learning.history.length - 1]
+  const list = versions ? (showAll ? versions : versions.slice(0, 5)) : []
+  return (
+    <Section title="🧠 Bộ não Kiểu Edit">
+      <div className="brain-stats">
+        <div>
+          <b>{style.learning.samples}</b>
+          <span>lần học</span>
+        </div>
+        <div>
+          <b>{style.examples?.length ?? 0}</b>
+          <span>bài học từ chỉnh sửa</span>
+        </div>
+        <div>
+          <b>{style.corrections?.length ?? 0}</b>
+          <span>từ sửa phụ đề</span>
+        </div>
+        <div>
+          <b>{versions?.length ?? '…'}</b>
+          <span>phiên bản đã cất</span>
+        </div>
+      </div>
+      <div className="hint" style={{ margin: '8px 0' }}>
+        {last ? `Học gần nhất: ${new Date(last.at).toLocaleString('vi-VN')} — ${last.ref.split(/[\\/]/).pop()}.` : 'Chưa học lần nào.'} Bộ não tự học mỗi lần bạn xuất video (tắt trong Cài đặt), mỗi lần học đều cất phiên bản cũ để quay lại.
+      </div>
+      {list.map((v) => (
+        <div key={v.file} className="version-row">
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <b>v{v.version}</b> · {new Date(v.at).toLocaleString('vi-VN')}
+            <div className="hint" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+              {v.reason} · học {v.samples} lần · {v.examples} bài học · {v.corrections} từ sửa
+            </div>
+          </div>
+          <button className="btn sm" onClick={() => void restore(v)} title="Khôi phục kiểu edit về đúng như lúc này">
+            Quay lại bản này
+          </button>
+        </div>
+      ))}
+      {versions && versions.length > 5 && (
+        <button className="btn sm ghost" onClick={() => setShowAll(!showAll)}>
+          {showAll ? 'Thu gọn' : `Xem cả ${versions.length} phiên bản`}
+        </button>
+      )}
+      {versions?.length === 0 && <div className="hint">Chưa có phiên bản cũ — phiên bản đầu tiên được cất ở lần lưu/học kế tiếp.</div>}
+    </Section>
+  )
+}
 
 export function StyleManager() {
   const styles = useEditor((s) => s.styles)
@@ -89,10 +156,22 @@ export function StyleManager() {
     }
   }
 
+  const exportBrain = async (): Promise<void> => {
+    // kiểu do người dùng tạo hoặc đã học (kiểu mặc định chưa học gì thì không cần mang theo)
+    const mine = styles.filter((x) => !x.builtIn || x.learning.samples > 0 || (x.examples?.length ?? 0) > 0)
+    if (!mine.length) return editor().notify('Chưa có kiểu edit nào được học hoặc tạo riêng để xuất.', 'info')
+    try {
+      const f = await api.styles.exportBrain(mine)
+      if (f) editor().notify(`Đã xuất bộ não (${mine.length} kiểu edit) → ${f}`, 'success')
+    } catch (e) {
+      editor().notify(cleanError(e), 'error')
+    }
+  }
+
   const d = draft
   return (
     <Modal
-      title="Kiểu edit — dạy AI cách dựng"
+      title="Kiểu edit & Bộ não — dạy AI cách dựng"
       icon={<Clapperboard size={16} color="var(--accent)" />}
       onClose={() => editor().set('dialog', null)}
       width={1000}
@@ -129,7 +208,10 @@ export function StyleManager() {
               <Copy size={12} /> Tạo kiểu mới (nhân bản)
             </button>
             <button className="btn sm" onClick={() => void imp()}>
-              <FileUp size={12} /> Nạp kiểu/quy tắc (.json .txt .md)
+              <FileUp size={12} /> Nạp bộ não / kiểu / quy tắc
+            </button>
+            <button className="btn sm" onClick={() => void exportBrain()} title="Gói các kiểu edit bạn đã tạo/đã học thành một file .aibrain — mang sang máy khác hoặc gửi đồng nghiệp">
+              <Brain size={12} /> Xuất bộ não (.aibrain)
             </button>
             {d && (
               <button className="btn sm" onClick={() => void api.styles.exportFile(d)}>
@@ -145,6 +227,7 @@ export function StyleManager() {
         </div>
         {d && (
           <div style={{ minWidth: 0 }}>
+            <BrainPanel style={styles.find((x) => x.id === d.id) ?? d} dirty={dirty} onRestored={(st) => void refresh(st.id)} />
             <Section title="Thông tin">
               <Field label="Tên">
                 <input className="input" value={d.name} onChange={(e) => edit((x) => void (x.name = e.target.value))} />

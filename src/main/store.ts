@@ -9,10 +9,11 @@ import { existsSync } from 'node:fs'
 import { mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { app, safeStorage } from 'electron'
-import type { RecentProject } from '@shared/ipc'
+import type { RecentProject, StyleVersion } from '@shared/ipc'
 import { AppSettingsSchema, DEFAULT_SETTINGS, SECRET_NAMES, type AppSettings, type PublicSettings, type SecretName, type SettingsUpdate } from '@shared/schema/settings'
 import { EditingStyleSchema, type EditingStyle } from '@shared/schema/style'
 import { BUILTIN_STYLES } from '@shared/styles/builtins'
+export { brainFile, parseBrainFile } from '@shared/styles/brain'
 
 export const paths = {
   get userData(): string {
@@ -131,18 +132,71 @@ export async function listStyles(): Promise<EditingStyle[]> {
   return [...byId.values()]
 }
 
-export async function saveStyle(style: EditingStyle): Promise<EditingStyle> {
+/** "Bộ não Kiểu Edit": mỗi lần lưu, bản cũ được cất vào styles/.history/<id>/ — quay lại được (giữ 40 bản gần nhất) */
+const MAX_VERSIONS = 40
+const historyDir = (id: string): string => join(paths.styles, '.history', id.replace(/[^a-zA-Z0-9_-]/g, '_'))
+
+async function snapshotStyle(id: string, reason: string): Promise<void> {
+  const f = styleFile(id)
+  if (!existsSync(f)) return
+  const cur = EditingStyleSchema.safeParse(await readJson(f, null))
+  if (!cur.success) return
+  const dir = historyDir(id)
+  await mkdir(dir, { recursive: true })
+  const at = new Date().toISOString()
+  await writeFile(join(dir, `${at.replace(/[:.]/g, '-')}.json`), JSON.stringify({ at, reason, style: cur.data }))
+  const files = (await readdir(dir)).filter((x) => x.endsWith('.json')).sort()
+  for (const old of files.slice(0, Math.max(0, files.length - MAX_VERSIONS))) await rm(join(dir, old), { force: true })
+}
+
+export async function saveStyle(style: EditingStyle, reason = 'Lưu'): Promise<EditingStyle> {
   const s = EditingStyleSchema.parse({ ...style, builtIn: false, updatedAt: new Date().toISOString() })
   await mkdir(paths.styles, { recursive: true })
+  await snapshotStyle(s.id, reason).catch(() => undefined)
   await writeFile(styleFile(s.id), JSON.stringify(s, null, 2))
   return s
 }
 
 export async function removeStyle(id: string): Promise<void> {
   const f = styleFile(id)
-  if (existsSync(f)) await rm(f)
-  else if (BUILTIN_STYLES.some((s) => s.id === id)) throw new Error('Không thể xoá kiểu edit mặc định.')
+  if (existsSync(f)) {
+    // vẫn giữ lịch sử phiên bản → khôi phục được nếu xoá nhầm
+    await snapshotStyle(id, 'Trước khi xoá').catch(() => undefined)
+    await rm(f)
+  } else if (BUILTIN_STYLES.some((s) => s.id === id)) throw new Error('Không thể xoá kiểu edit mặc định.')
 }
+
+/** Các phiên bản đã cất của một kiểu edit (mới nhất trước) */
+export async function listStyleVersions(id: string): Promise<StyleVersion[]> {
+  const dir = historyDir(id)
+  if (!existsSync(dir)) return []
+  const out: StyleVersion[] = []
+  for (const f of (await readdir(dir)).filter((x) => x.endsWith('.json')).sort().reverse()) {
+    const v = await readJson<{ at: string; reason: string; style: EditingStyle } | null>(join(dir, f), null)
+    const parsed = v ? EditingStyleSchema.safeParse(v.style) : null
+    if (!v || !parsed?.success) continue
+    const st = parsed.data
+    out.push({
+      file: f,
+      at: v.at,
+      reason: v.reason,
+      version: st.version,
+      samples: st.learning.samples,
+      examples: st.examples?.length ?? 0,
+      corrections: st.corrections?.length ?? 0,
+    })
+  }
+  return out
+}
+
+/** Quay lại một phiên bản (bản hiện tại cũng được cất trước khi ghi đè) */
+export async function restoreStyleVersion(id: string, file: string): Promise<EditingStyle> {
+  const v = await readJson<{ style: EditingStyle } | null>(join(historyDir(id), file.replace(/[\\/]/g, '')), null)
+  if (!v) throw new Error('Không tìm thấy phiên bản này.')
+  const st = EditingStyleSchema.parse(v.style)
+  return saveStyle({ ...st, id }, `Trước khi quay lại bản v${st.version}`)
+}
+
 
 // ---------- Recent ----------
 export async function listRecent(): Promise<RecentProject[]> {

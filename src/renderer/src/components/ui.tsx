@@ -80,9 +80,16 @@ export function Segmented<T extends string>({ value, options, onChange, accent }
   )
 }
 
-export function Toggle({ checked, onChange, label }: { checked: boolean; onChange: (v: boolean) => void; label?: ReactNode }) {
+export function Toggle({ checked, onChange, label, disabled }: { checked: boolean; onChange: (v: boolean) => void; label?: ReactNode; disabled?: boolean }) {
   return (
-    <span className={`toggle ${checked ? 'on' : ''}`} onClick={() => onChange(!checked)} role="switch" aria-checked={checked}>
+    <span
+      className={`toggle ${checked ? 'on' : ''}`}
+      onClick={() => !disabled && onChange(!checked)}
+      role="switch"
+      aria-checked={checked}
+      aria-disabled={disabled || undefined}
+      style={disabled ? { opacity: 0.55, cursor: 'default' } : undefined}
+    >
       <span className="sw" />
       {label}
     </span>

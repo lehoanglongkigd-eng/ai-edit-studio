@@ -20,6 +20,7 @@ import { StyleManager } from './components/StyleManager'
 import { Timeline } from './components/Timeline'
 import { buildDemoProject } from './demo'
 import { editor, useEditor } from './store/editor'
+import { useProxies } from './lib/proxy'
 
 /** Hỏi trước khi bỏ thay đổi chưa lưu */
 export function confirmDiscard(): boolean {
@@ -225,6 +226,8 @@ export function App() {
   const [info, setInfo] = useState<AppInfo | null>(null)
   const [upper, setUpper] = useState<number | null>(null)
   const editorRef = useRef<HTMLDivElement>(null)
+  // proxy xem trước cho video nặng (chạy nền)
+  useProxies()
 
   // Tự lưu bản khôi phục mỗi 20 giây khi có thay đổi; báo trạng thái chưa lưu cho main (hỏi khi đóng cửa sổ)
   useEffect(() => {

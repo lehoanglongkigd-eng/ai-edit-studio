@@ -1339,6 +1339,19 @@ textarea,
   position: absolute;
   bottom: 18px;
   right: 4px;
+  max-width: calc(100% - 8px);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 9.5px;
+  padding: 1px 5px;
+  backdrop-filter: blur(4px);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.35);
+}
+.media-item .seen.ai,
+.media-item .seen.accent,
+.media-item .seen.warn {
+  background-color: rgba(10, 10, 14, 0.72);
 }
 
 /* ───────── Tự cập nhật ───────── */
@@ -1525,7 +1538,55 @@ textarea,
 .aroll-box .hint {
   margin-top: 4px;
 }
+.aroll-box.eye {
+  border-color: rgba(45, 212, 191, 0.45);
+  background: rgba(45, 212, 191, 0.07);
+  display: block;
+}
+.cols-hint {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  margin-top: 4px;
+}
+.cols-hint b {
+  color: var(--text);
+  font-weight: 600;
+}
 .aroll-box.warn {
   border-color: rgba(245, 165, 36, 0.55);
   background: rgba(245, 165, 36, 0.08);
+}
+
+/* ───────── Bộ não Kiểu Edit ───────── */
+.brain-stats {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+}
+.brain-stats > div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--panel-3);
+  border: 1px solid var(--border);
+}
+.brain-stats b {
+  font-size: 18px;
+  color: var(--text);
+}
+.brain-stats span {
+  font-size: 11px;
+  color: var(--dim);
+}
+.version-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  margin-bottom: 6px;
 }

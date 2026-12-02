@@ -3,12 +3,13 @@ import { clearTextCache } from '../lib/textRaster'
 import { Download, FolderOpen } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { ASPECT_PRESETS } from '@shared/aspect'
-import type { ExportQuality, TextOverlay } from '@shared/ipc'
+import type { ExportQuality, HwInfo, TextOverlay } from '@shared/ipc'
 import { dirnameOf } from '@shared/paths'
 import type { AspectRatio, Project } from '@shared/schema/project'
 import { formatClock } from '@shared/time'
 import { cloneDeep, projectDuration, setAspectRatio } from '@shared/timeline/ops'
 import { api, cleanError, isDesktop } from '../api'
+import { autoLearnAfterExport } from '../lib/actions'
 import { exportTextOverlay } from '../lib/textRaster'
 import { editor, useEditor } from '../store/editor'
 import { Field, Modal, Segmented, Toggle } from './ui'
@@ -38,29 +39,49 @@ export function ExportDialog() {
   const file = useEditor((s) => s.file)
   const [outPath, setOutPath] = useState('')
   const [quality, setQuality] = useState<ExportQuality>('standard')
-  const [hardware, setHardware] = useState(false)
+  const [hardware, setHardwareState] = useState(true)
+  const [hw, setHw] = useState<HwInfo | null>(null)
+  const [notice, setNotice] = useState<string | null>(null)
+  const [elapsed, setElapsed] = useState<number | null>(null)
   const [both, setBoth] = useState(false)
   const [progress, setProgress] = useState<{ f: number; msg: string } | null>(null)
   const [done, setDone] = useState<string[]>([])
   const [error, setError] = useState<string | null>(null)
-  const [platform, setPlatform] = useState('')
   const ar = project.settings.aspectRatio
   const other: AspectRatio = ar === '16:9' ? '9:16' : '16:9'
 
   useEffect(() => {
+    void api.render.hwInfo().then(setHw, () => setHw(null))
+    void api.settings.get().then((st) => setHardwareState(st.render?.hardware ?? true), () => undefined)
+  }, [])
+  /** nhớ lựa chọn tăng tốc phần cứng cho lần sau */
+  const setHardware = (v: boolean): void => {
+    setHardwareState(v)
+    void api.settings
+      .get()
+      .then(({ secrets: _s, ...cur }) => api.settings.update({ settings: { ...cur, render: { hardware: v } } }))
+      .catch(() => undefined)
+  }
+
+  useEffect(() => {
     void api.app.info().then((info) => {
-      setPlatform(info.platform)
       const dir = file ? dirnameOf(file) : info.projectsDir
       const sep = dir.includes('\\') && !dir.includes('/') ? '\\' : '/'
       setOutPath(`${dir}${sep}${safe(project.name)}_${ar.replace(':', 'x')}.mp4`)
     })
-    return api.render.onProgress((e) => setProgress({ f: e.progress, msg: e.message }))
+    return api.render.onProgress((e) => {
+      if (e.level === 'warn') setNotice(e.message)
+      else setProgress({ f: e.progress, msg: e.message })
+    })
   }, [file, project.name, ar])
 
   const missing = useEditor((s) => s.missing)
   const run = async (): Promise<void> => {
     setError(null)
+    setNotice(null)
+    setElapsed(null)
     setDone([])
+    const t0 = Date.now()
     if (missing.length) {
       setError(`Còn ${missing.length} media bị thiếu — hãy "Tìm lại…" trên timeline trước khi xuất.`)
       return
@@ -80,7 +101,9 @@ export function ExportDialog() {
         outs.push(r.outPath)
       }
       setDone(outs)
+      setElapsed((Date.now() - t0) / 1000)
       editor().notify(`Đã xuất ${outs.length} video`, 'success')
+      void autoLearnAfterExport()
     } catch (e) {
       setError(cleanError(e))
     } finally {
@@ -141,11 +164,19 @@ export function ExportDialog() {
           ]}
         />
       </Field>
-      {platform === 'darwin' && (
-        <Field label="Tăng tốc">
-          <Toggle checked={hardware} onChange={setHardware} label="Mã hoá bằng phần cứng (VideoToolbox)" />
-        </Field>
-      )}
+      <Field label="Tăng tốc">
+        <div>
+          <Toggle
+            checked={hardware && Boolean(hw?.encoder)}
+            onChange={setHardware}
+            disabled={!hw?.encoder}
+            label={hw?.encoder ? `Dùng GPU: ${hw.encoderLabel} (mã hoá${hw.decode ? ' + giải mã' : ''})` : hw ? 'Máy này không có bộ mã hoá GPU dùng được' : 'Đang dò GPU…'}
+          />
+          <div className="hint" style={{ marginTop: 4 }}>
+            Luôn dựng song song nhiều khúc theo số nhân CPU. GPU lỗi giữa chừng → tự chuyển sang mã hoá phần mềm.
+          </div>
+        </div>
+      </Field>
       <Field label="Hai định dạng">
         <Toggle checked={both} onChange={setBoth} label={`Xuất thêm bản ${ASPECT_PRESETS[other].label} (${ASPECT_PRESETS[other].platform})`} />
       </Field>
@@ -160,6 +191,11 @@ export function ExportDialog() {
           </div>
         </div>
       )}
+      {notice && (
+        <div className="callout warn" style={{ marginTop: 12 }}>
+          {notice}
+        </div>
+      )}
       {error && (
         <div className="callout warn" style={{ marginTop: 12, whiteSpace: 'pre-wrap', maxHeight: 180, overflow: 'auto' }}>
           {error}
@@ -167,7 +203,10 @@ export function ExportDialog() {
       )}
       {done.map((d) => (
         <div key={d} className="callout" style={{ marginTop: 10, display: 'flex', gap: 8, alignItems: 'center' }}>
-          <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis' }}>✅ {d}</span>
+          <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis' }}>
+            ✅ {d}
+            {elapsed !== null && d === done[done.length - 1] && <span className="hint"> · xong trong {elapsed.toFixed(1)}s</span>}
+          </span>
           <button className="btn sm" onClick={() => void api.render.reveal(d)}>
             <FolderOpen size={12} /> Mở thư mục
           </button>

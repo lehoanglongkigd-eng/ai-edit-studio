@@ -12,6 +12,10 @@ import {
   type AutoEditRequest,
   type AutoEditResult,
   type DialogFilter,
+  type EyeProgress,
+  type ProxyEvent,
+  type ProxyItem,
+  type EyeRequestItem,
   type ExportRequest,
   type FootageRequest,
   type OpenedProject,
@@ -23,11 +27,13 @@ import {
   type ReferenceAnalysis,
   type RelinkResult,
   type ScriptVariantInfo,
+  type TalkingScan,
   type VoiceRegenRequest,
   type VoiceSourceInfo,
 } from '@shared/ipc'
 import { resolveAssetPath } from '@shared/paths'
-import { ProjectSchema, validateProjectIntegrity, type Project } from '@shared/schema/project'
+import { EYE_VERSION } from '@shared/eye'
+import { ProjectSchema, validateProjectIntegrity, type AssetEye, type Project } from '@shared/schema/project'
 import type { SettingsUpdate } from '@shared/schema/settings'
 import { EditingStyleSchema, type EditingStyle } from '@shared/schema/style'
 import { BUILTIN_STYLES } from '@shared/styles/builtins'
@@ -39,12 +45,30 @@ import { detectWhisperCpp } from './ai/providers/whisper-detect'
 import { resolveFfmpeg, type FfmpegBins } from './media/ffmpeg'
 import { runFfmpegCapture } from './media/ffmpeg'
 import { analyzeVideo, detectBeats, visionFrames, type VideoAnalysis } from './media/analyze'
-import { computeWaveform, detectSceneCuts, makeThumbnail, mapLimit, probeMedia, scanMediaFolder } from './media/probe'
+import { lookAt, type EyeServices } from './media/eye'
+import { computeWaveform, detectSceneCuts, kindFromExt, makeThumbnail, mapLimit, probeMedia, scanMediaFolder } from './media/probe'
 import { inspectVoiceSource, prepareARoll, prepareVoice } from './media/voice-prep'
 import { resourcePath } from './resources'
 import { allowPath } from './protocol'
 import { exportProject } from './render/exporter'
-import { addRecent, listRecent, listStyles, loadSettings, paths, publicSettings, removeStyle, saveStyle, secretSnapshot, updateSettings } from './store'
+import { detectHw } from './render/hw'
+import { ProxyQueue } from './media/proxy'
+import {
+  addRecent,
+  brainFile,
+  listRecent,
+  listStyles,
+  listStyleVersions,
+  loadSettings,
+  parseBrainFile,
+  paths,
+  publicSettings,
+  removeStyle,
+  restoreStyleVersion,
+  saveStyle,
+  secretSnapshot,
+  updateSettings,
+} from './store'
 
 async function bins(): Promise<FfmpegBins> {
   const s = await loadSettings()
@@ -55,6 +79,7 @@ const win = (e: IpcMainInvokeEvent): BrowserWindow | undefined => BrowserWindow.
 const safeName = (s: string): string => s.replace(/[\\/:*?"<>|]+/g, '-').replace(/\s+/g, ' ').trim().slice(0, 60) || 'Du-an'
 const runs = new Map<string, AbortController>()
 let renderCtrl: AbortController | null = null
+let proxyQueue: ProxyQueue | null = null
 
 function allowProjectAssets(p: Project, file: string | null): void {
   if (file) allowPath(dirname(file))
@@ -90,12 +115,30 @@ const rnnoiseModel = (): string | null => {
   return existsSync(p) ? p : null
 }
 
+/** Công cụ "Mắt Thần" native (Apple Vision) — chỉ có trên macOS */
+const visionBin = (): string | null => {
+  if (process.platform !== 'darwin') return null
+  const p = resourcePath('vision', 'aies-vision')
+  return existsSync(p) ? p : null
+}
+
+/** Mắt Thần có cache: hình (Vision) + tiếng nói + điểm cắt (dùng chung cache phân tích đoạn đẹp) */
+function eyeLooker(b: FfmpegBins): (path: string, kind: 'video' | 'image', durationSec?: number) => Promise<AssetEye> {
+  const svc: EyeServices = {
+    nativeBin: visionBin(),
+    speech: (p) => cached<VoiceSourceInfo>('voiceinfo', p, 'v1', () => inspectVoiceSource(b, p)),
+    cuts: (p) => cached<VideoAnalysis>('analysis', p, 'v1', () => analyzeVideo(b, p)).then((r) => r.cuts),
+  }
+  return (path, kind, durationSec) => cached<AssetEye>('eye', path, `v${EYE_VERSION}|${svc.nativeBin ? 'vision' : 'audio'}`, () => lookAt(svc, path, kind, durationSec))
+}
+
 function mediaServices(
   b: FfmpegBins,
   providers: Awaited<ReturnType<typeof buildProviders>>,
   settings?: Awaited<ReturnType<typeof loadSettings>>,
-): Pick<DirectorDeps, 'describe' | 'analyze' | 'beats' | 'prepareVoice' | 'prepareARoll'> {
+): Pick<DirectorDeps, 'describe' | 'analyze' | 'beats' | 'prepareVoice' | 'prepareARoll' | 'eye'> {
   const vision = providers.vision
+  const look = eyeLooker(b)
   const iso = settings?.voice?.isolate
   const isolate = iso?.enabled && iso.command.trim() ? { command: iso.command.trim(), args: iso.args, timeoutSec: iso.timeoutSec } : null
   return {
@@ -126,6 +169,7 @@ function mediaServices(
       : undefined,
     analyze: (p) => cached<VideoAnalysis>('analysis', p, 'v1', () => analyzeVideo(b, p)),
     beats: (p) => cached<BeatInfo>('beats', p, 'v1', () => detectBeats(b, p)),
+    eye: (a) => (a.kind === 'video' || a.kind === 'image' ? look(a.path, a.kind, a.meta.duration ? a.meta.duration / 1e6 : undefined) : Promise.resolve(null)),
   }
 }
 
@@ -255,6 +299,42 @@ export function registerIpc(): void {
       inspectVoiceSource(b, p).catch(() => ({ path: p, isVideo: false, hasAudio: false, durationSec: 0, speechRatio: 0 })),
     )
   })
+  ipcMain.handle(IPC.mediaEye, async (e, items: EyeRequestItem[]): Promise<(AssetEye | null)[]> => {
+    const look = eyeLooker(await bins())
+    let done = 0
+    return mapLimit(items, 2, async (it) => {
+      const r = await look(it.path, it.kind, it.durationSec).catch(() => null)
+      done++
+      if (!e.sender.isDestroyed()) e.sender.send(IPC.eyeProgress, { done, total: items.length, label: basename(it.path) } satisfies EyeProgress)
+      return r
+    })
+  })
+  ipcMain.handle(IPC.findTalking, async (e, folders: string[], files: string[]): Promise<TalkingScan> => {
+    const b = await bins()
+    const look = eyeLooker(b)
+    const scanned = (await Promise.all(folders.map((f) => scanMediaFolder(f).catch(() => [] as string[])))).flat()
+    const vids = [...new Set([...files, ...scanned].map((p) => resolve(p)))].filter((p) => kindFromExt(p) === 'video')
+    let done = 0
+    const seen = await mapLimit(vids, 2, async (p) => {
+      try {
+        const pr = await probeMedia(b, p)
+        const durationSec = (pr.meta.duration ?? 0) / 1e6
+        return { path: p, durationSec, eye: await look(p, 'video', durationSec) }
+      } catch {
+        return null
+      } finally {
+        done++
+        if (!e.sender.isDestroyed()) e.sender.send(IPC.eyeProgress, { done, total: vids.length, label: basename(p) } satisfies EyeProgress)
+      }
+    })
+    const ok = seen.filter((x): x is NonNullable<typeof x> => x !== null)
+    return {
+      talking: ok.filter((x) => x.eye.role === 'talking').sort((a, b) => a.path.localeCompare(b.path, undefined, { numeric: true })),
+      edited: ok.filter((x) => x.eye.role === 'edited').map((x) => x.path),
+      videos: vids.length,
+      native: visionBin() !== null,
+    }
+  })
   ipcMain.handle(IPC.aiOriginal, async (_e, file: string) => {
     const f = join(dirname(file), 'project.ai-original.json')
     if (!existsSync(f)) return null
@@ -380,17 +460,35 @@ export function registerIpc(): void {
 
   // ---------- Kiểu edit ----------
   ipcMain.handle(IPC.stylesList, () => listStyles())
-  ipcMain.handle(IPC.stylesSave, (_e, style: EditingStyle) => saveStyle(style))
+  ipcMain.handle(IPC.stylesSave, (_e, style: EditingStyle, reason?: string) => saveStyle(style, reason))
+  ipcMain.handle(IPC.stylesVersions, (_e, id: string) => listStyleVersions(id))
+  ipcMain.handle(IPC.stylesRestore, (_e, id: string, file: string) => restoreStyleVersion(id, file))
+  ipcMain.handle(IPC.stylesExportBrain, async (e, styles: EditingStyle[]) => {
+    const r = await dialog.showSaveDialog(win(e)!, {
+      title: 'Xuất Bộ não Kiểu Edit',
+      defaultPath: `Bo-nao-kieu-edit-${localStamp(new Date()).slice(0, 8)}.aibrain`,
+      filters: [{ name: 'Bộ não Kiểu Edit', extensions: ['aibrain'] }],
+    })
+    if (!r.filePath) return null
+    await writeFile(r.filePath, brainFile(styles, app.getVersion()))
+    return r.filePath
+  })
   ipcMain.handle(IPC.stylesRemove, (_e, id: string) => removeStyle(id))
   ipcMain.handle(IPC.stylesImport, async (e) => {
     const r = await dialog.showOpenDialog(win(e)!, {
-      title: 'Nạp kiểu edit / file quy tắc',
-      filters: [{ name: 'Kiểu edit (JSON) hoặc quy tắc (TXT/MD)', extensions: ['json', 'txt', 'md'] }],
+      title: 'Nạp kiểu edit / bộ não / file quy tắc',
+      filters: [{ name: 'Bộ não (.aibrain), kiểu edit (JSON) hoặc quy tắc (TXT/MD)', extensions: ['aibrain', 'json', 'txt', 'md'] }],
       properties: ['openFile'],
     })
     const f = r.filePaths[0]
     if (!f) return null
     const text = await readFile(f, 'utf8')
+    if (f.toLowerCase().endsWith('.aibrain')) {
+      // bộ não từ máy khác: ghi đè kiểu cùng id (bản cũ được cất vào lịch sử phiên bản → quay lại được)
+      const saved: EditingStyle[] = []
+      for (const st of parseBrainFile(text)) saved.push(await saveStyle(st, `Nạp bộ não ${basename(f)}`))
+      return saved[0] ?? null
+    }
     if (f.toLowerCase().endsWith('.json')) {
       const s = EditingStyleSchema.parse(JSON.parse(text))
       return saveStyle({ ...s, id: s.builtIn ? newId('style') : s.id })
@@ -464,7 +562,7 @@ export function registerIpc(): void {
     }
   })
   ipcMain.handle(IPC.scriptVariants, async (_e, path: string): Promise<ScriptVariantInfo[]> =>
-    (await readScriptVariants(path)).map((v) => ({ title: v.title, scenes: v.scenes })),
+    (await readScriptVariants(path)).map((v) => ({ title: v.title, scenes: v.scenes, columns: v.columns })),
   )
   ipcMain.handle(IPC.asrDetect, async () => detectWhisperCpp())
   ipcMain.handle(IPC.describeMedia, async (e, list: string[]): Promise<MediaDescription[]> => {
@@ -550,12 +648,16 @@ export function registerIpc(): void {
         overlays: req.textOverlays,
         quality: req.quality,
         hardware: req.hardware,
+        hw: req.hardware ? await detectHw(await bins()).catch(() => null) : null,
         resolvePath: (a) => resolveAssetPath(req.projectFile, a.path),
         bins: await bins(),
         tmpDir,
         signal: renderCtrl.signal,
         onProgress: (progress, message) => {
           if (!e.sender.isDestroyed()) e.sender.send(IPC.renderProgress, { runId: 'render', stage: 'render', progress, message, level: 'info' } satisfies ProgressEvent)
+        },
+        onNotice: (message) => {
+          if (!e.sender.isDestroyed()) e.sender.send(IPC.renderProgress, { runId: 'render', stage: 'render', progress: -1, message, level: 'warn' } satisfies ProgressEvent)
         },
       })
       allowPath(dirname(req.outPath))
@@ -565,5 +667,17 @@ export function registerIpc(): void {
     }
   })
   ipcMain.handle(IPC.renderCancel, () => renderCtrl?.abort())
+  ipcMain.handle(IPC.hwInfo, async () => detectHw(await bins()))
+
+  // ---------- Proxy xem trước ----------
+  ipcMain.handle(IPC.mediaProxies, async (_e, items: ProxyItem[]) => {
+    if (!proxyQueue) {
+      proxyQueue = new ProxyQueue(join(paths.cache, 'proxy'), bins, (ev) => {
+        for (const w of BrowserWindow.getAllWindows()) if (!w.webContents.isDestroyed()) w.webContents.send(IPC.proxyReady, ev satisfies ProxyEvent)
+      })
+      app.once('will-quit', () => proxyQueue?.stop())
+    }
+    return proxyQueue.request(items.filter((it) => existsSync(it.path)))
+  })
   ipcMain.handle(IPC.reveal, (_e, p: string) => shell.showItemInFolder(p))
 }

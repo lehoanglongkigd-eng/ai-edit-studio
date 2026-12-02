@@ -55,6 +55,7 @@ export function SettingsDialog() {
       const r = await api.settings.update({ settings, secrets: changed })
       setS(r)
       setSecrets({})
+      editor().set('proxyMode', r.preview?.proxy ?? 'auto')
       editor().notify('Đã lưu cài đặt', 'success')
       editor().set('dialog', null)
     } catch (e) {
@@ -457,6 +458,22 @@ export function SettingsDialog() {
             <div className="hint">Mỗi dòng một tham số. Biến: {'{prompt} {out} {seconds} {width} {height} {aspect}'} — script phải ghi file ra {'{out}'}.</div>
           </>
         )}
+      </Section>
+      <Section title="Xem trước, xuất video & Bộ não Kiểu Edit">
+        <Field label="Proxy xem trước">
+          <Toggle
+            checked={(s.preview?.proxy ?? 'auto') === 'auto'}
+            onChange={(v) => edit((x) => void (x.preview = { proxy: v ? 'auto' : 'off' }))}
+            label="Tự tạo bản nhẹ 540p cho video 4K / HEVC / ProRes / bitrate cao — xem & tua mượt"
+          />
+        </Field>
+        <div className="hint">Proxy chạy nền, lưu trong bộ nhớ đệm của app. Xuất video luôn dùng file gốc, không giảm chất lượng.</div>
+        <Field label="Xuất video">
+          <Toggle checked={s.render?.hardware !== false} onChange={(v) => edit((x) => void (x.render = { hardware: v }))} label="Tăng tốc phần cứng (GPU) nếu máy có" />
+        </Field>
+        <Field label="Bộ não Kiểu Edit">
+          <Toggle checked={s.brain?.autoLearn !== false} onChange={(v) => edit((x) => void (x.brain = { autoLearn: v }))} label="Tự học kiểu edit mỗi lần xuất video (lưu phiên bản, quay lại được)" />
+        </Field>
       </Section>
       <Section title="Cập nhật ứng dụng">
         <UpdateSettings autoCheck={s.updates?.autoCheck !== false} onAutoCheck={(v) => edit((x) => void (x.updates = { autoCheck: v }))} onSave={() => saveProject()} />

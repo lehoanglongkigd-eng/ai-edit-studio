@@ -3,38 +3,40 @@
  * Không giới hạn thời lượng: khúc mặc định 60s, tự chia nhỏ khi một khúc mở quá nhiều media.
  */
 import { mkdir, rm, writeFile } from 'node:fs/promises'
+import { cpus } from 'node:os'
 import { dirname, join } from 'node:path'
-import type { ExportQuality, TextOverlay } from '@shared/ipc'
+import type { ExportQuality, HwInfo, TextOverlay } from '@shared/ipc'
 import type { Asset, Project } from '@shared/schema/project'
 import { projectDuration } from '@shared/timeline/ops'
 import { filterScriptArgs, runFfmpeg, type FfmpegBins } from '../media/ffmpeg'
 import { buildAudioJob, buildVideoJob, countInputs, planWindows, type OverlayFile, type Window } from './graph'
+import { encoderArgs, softwareArgs, type HwEncoder } from './hw'
 
 export interface ExportOptions {
   project: Project
   outPath: string
   overlays: TextOverlay[]
   quality: ExportQuality
+  /** dùng GPU nếu máy có (encoder dò bằng detectHw); lỗi giữa chừng → tự chuyển về libx264 */
   hardware: boolean
+  hw?: HwInfo | null
+  /** giải mã media nguồn bằng phần cứng (mặc định: theo `hardware`) */
+  hwDecode?: boolean
+  /** báo khi phải chuyển về mã hoá phần mềm */
+  onNotice?: (message: string) => void
   resolvePath: (a: Asset) => string
   bins: FfmpegBins
   tmpDir: string
   signal?: AbortSignal
   onProgress?: (fraction: number, message: string) => void
+  /** độ dài khúc (giây) — mặc định chia đều theo số luồng song song, 8–60s */
   chunkSec?: number
+  /** số khúc dựng song song (mặc định theo số nhân CPU, tối đa 4) */
+  parallel?: number
   maxInputsPerChunk?: number
   keepTemp?: boolean
 }
 
-function videoCodecArgs(quality: ExportQuality, hardware: boolean): string[] {
-  if (hardware && process.platform === 'darwin') {
-    const br = { draft: '6M', standard: '12M', high: '20M' }[quality]
-    return ['-c:v', 'h264_videotoolbox', '-b:v', br, '-allow_sw', '1']
-  }
-  const preset = { draft: 'ultrafast', standard: 'veryfast', high: 'medium' }[quality]
-  const crf = { draft: '28', standard: '21', high: '18' }[quality]
-  return ['-c:v', 'libx264', '-preset', preset, '-crf', crf]
-}
 
 /** Chia khúc thích nghi: nếu một khúc cần mở quá nhiều media thì chia đôi */
 function adaptiveWindows(p: Project, base: Window[], overlays: Map<string, OverlayFile>, maxInputs: number, fps: number): Window[] {
@@ -88,63 +90,100 @@ export async function exportProject(o: ExportOptions): Promise<string> {
       overlays.set(t.clipId, { path, sequence, x: t.x, y: t.y, width: t.width, height: t.height })
     }
 
-    // 2) Âm thanh — một lượt
-    report(0.01, 'Đang trộn âm thanh…')
+    // 2) Âm thanh — một lượt, chạy SONG SONG với phần hình
     const audioPath = join(o.tmpDir, 'audio.m4a')
     const aj = buildAudioJob(p, total, o.resolvePath, { ducking: true })
-    if (aj.graph) {
-      const script = join(o.tmpDir, 'audio.ffgraph')
-      await writeFile(script, aj.graph)
-      await runFfmpeg(
-        o.bins,
-        [...aj.inputArgs, ...filterScriptArgs(o.bins, script), '-map', `[${aj.outLabel}]`, '-c:a', 'aac', '-b:a', '192k', '-ar', '48000', audioPath],
-        { signal: o.signal, onProgress: (us) => report(0.01 + 0.14 * (us / total), 'Đang trộn âm thanh…') },
-      )
-    } else {
-      await runFfmpeg(
-        o.bins,
-        ['-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=stereo', '-t', (total / 1e6).toFixed(6), '-c:a', 'aac', '-b:a', '128k', audioPath],
-        { signal: o.signal },
-      )
-    }
+    const audioTask = (async (): Promise<void> => {
+      if (aj.graph) {
+        const script = join(o.tmpDir, 'audio.ffgraph')
+        await writeFile(script, aj.graph)
+        await runFfmpeg(
+          o.bins,
+          [...aj.inputArgs, ...filterScriptArgs(o.bins, script), '-map', `[${aj.outLabel}]`, '-c:a', 'aac', '-b:a', '192k', '-ar', '48000', audioPath],
+          { signal: o.signal },
+        )
+      } else {
+        await runFfmpeg(
+          o.bins,
+          ['-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=stereo', '-t', (total / 1e6).toFixed(6), '-c:a', 'aac', '-b:a', '128k', audioPath],
+          { signal: o.signal },
+        )
+      }
+    })()
+    audioTask.catch(() => undefined) // lỗi được ném lại khi chờ bên dưới
+    report(0.02, 'Đang trộn âm thanh & dựng hình…')
 
-    // 3) Video theo khúc
+    // 3) Video theo khúc — dựng SONG SONG nhiều khúc (ffmpeg dựng hình gần như chỉ dùng 1 nhân CPU cho mỗi tiến trình)
     const fps = p.settings.fps
-    const windows = adaptiveWindows(p, planWindows(total, fps, o.chunkSec ?? 60), overlays, o.maxInputsPerChunk ?? 48, fps)
-    const chunkFiles: string[] = []
-    const codec = videoCodecArgs(o.quality, o.hardware)
-    for (let i = 0; i < windows.length; i++) {
-      const w = windows[i]
-      const job = buildVideoJob(p, w, o.resolvePath, overlays)
-      const script = join(o.tmpDir, `chunk_${String(i).padStart(4, '0')}.ffgraph`)
-      const out = join(o.tmpDir, `chunk_${String(i).padStart(4, '0')}.mp4`)
-      await writeFile(script, job.graph)
-      const base = 0.15 + 0.8 * (w.from / total)
-      const span = 0.8 * ((w.to - w.from) / total)
-      await runFfmpeg(
-        o.bins,
-        [
-          ...job.inputArgs,
-          ...filterScriptArgs(o.bins, script),
-          '-map',
-          `[${job.outLabel}]`,
-          '-frames:v',
-          String(job.frames),
-          '-r',
-          String(fps),
-          ...codec,
-          '-pix_fmt',
-          'yuv420p',
-          '-an',
-          out,
-        ],
-        {
-          signal: o.signal,
-          onProgress: (us) => report(base + span * Math.min(1, us / (w.to - w.from)), `Đang dựng hình ${i + 1}/${windows.length}…`),
-        },
-      )
-      chunkFiles.push(out)
+    const cores = Math.max(1, cpus().length)
+    const parallel = Math.max(1, Math.min(o.parallel ?? Math.floor(cores / 3), 4))
+    const chunkSec = o.chunkSec ?? Math.max(8, Math.min(60, Math.ceil(total / 1e6 / parallel)))
+    const windows = adaptiveWindows(p, planWindows(total, fps, chunkSec), overlays, o.maxInputsPerChunk ?? 48, fps)
+    const decodeThreads = Math.max(2, Math.min(4, Math.floor(cores / Math.min(parallel, windows.length))))
+    const chunkFiles = windows.map((_, i) => join(o.tmpDir, `chunk_${String(i).padStart(4, '0')}.mp4`))
+    const enc = o.hardware && o.hw?.encoder ? (o.hw.encoder as HwEncoder) : null
+    let codec = enc ? encoderArgs(enc, o.quality, p.settings.width, p.settings.height) : softwareArgs(o.quality)
+    let hwDecode = (o.hwDecode ?? o.hardware) ? (o.hw?.decode ?? null) : null
+    let usingHw = Boolean(enc)
+    const doneUs = windows.map(() => 0)
+    let finished = 0
+    const tick = (): void => {
+      const sum = doneUs.reduce((a, b) => a + b, 0)
+      const tag = usingHw ? ` · ${o.hw?.encoderLabel ?? 'GPU'}` : ''
+      const par = Math.min(parallel, windows.length) > 1 ? ` · ${Math.min(parallel, windows.length)} luồng song song` : ''
+      report(0.03 + 0.92 * (sum / total), `Đang dựng hình ${finished}/${windows.length} khúc${par}${tag}…`)
     }
+    const renderChunk = async (i: number): Promise<void> => {
+      const w = windows[i]
+      const script = join(o.tmpDir, `chunk_${String(i).padStart(4, '0')}.ffgraph`)
+      const encode = async (): Promise<void> => {
+        doneUs[i] = 0
+        const job = buildVideoJob(p, w, o.resolvePath, overlays, { hwDecode, decodeThreads })
+        await writeFile(script, job.graph)
+        await runFfmpeg(
+          o.bins,
+          [...job.inputArgs, ...filterScriptArgs(o.bins, script), '-map', `[${job.outLabel}]`, '-frames:v', String(job.frames), '-r', String(fps), ...codec, '-pix_fmt', 'yuv420p', '-an', chunkFiles[i]],
+          {
+            signal: o.signal,
+            onProgress: (us) => {
+              doneUs[i] = Math.min(us, w.to - w.from)
+              tick()
+            },
+          },
+        )
+      }
+      try {
+        await encode()
+      } catch (e) {
+        if (o.signal?.aborted || (!usingHw && !hwDecode)) throw e
+        // GPU/driver lỗi giữa chừng → làm lại khúc này bằng phần mềm; các khúc sau cũng vậy
+        if (usingHw || hwDecode) o.onNotice?.('Tăng tốc phần cứng bị lỗi trên máy này → chuyển sang mã hoá phần mềm (chậm hơn nhưng chắc chắn).')
+        usingHw = false
+        hwDecode = null
+        codec = softwareArgs(o.quality)
+        await encode()
+      }
+      doneUs[i] = w.to - w.from
+      finished++
+      tick()
+    }
+    let next = 0
+    let failed: unknown = null
+    await Promise.all(
+      Array.from({ length: Math.min(parallel, windows.length) }, async () => {
+        while (next < windows.length && !failed) {
+          const i = next++
+          try {
+            await renderChunk(i)
+          } catch (e) {
+            failed ??= e
+          }
+        }
+      }),
+    )
+    if (failed) throw failed
+    report(0.95, 'Đang chờ trộn âm thanh…')
+    await audioTask
 
     // 4) Ghép khúc + mux âm thanh
     report(0.96, 'Đang ghép file…')

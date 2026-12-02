@@ -1,6 +1,7 @@
-import { Brain, Clapperboard, FileUp, Film, FolderOpen, GraduationCap, Music, Palette, Plus, Shuffle, Sparkles, Type, Wand2 } from 'lucide-react'
+import { Brain, Clapperboard, Eye, FileUp, Film, FolderOpen, GraduationCap, Music, Palette, Plus, Shuffle, Sparkles, Type, Wand2 } from 'lucide-react'
 import { useMemo, useState, type ReactElement } from 'react'
-import type { Asset, EffectType, TextKind, TransitionType } from '@shared/schema/project'
+import type { Asset, AssetEye, EffectType, TextKind, TransitionType } from '@shared/schema/project'
+import { EYE_ROLE_LABEL, EYE_ROLE_SHORT } from '@shared/eye'
 import { learnStyle } from '@shared/styles/learn'
 import { formatClock, sec } from '@shared/time'
 import { assetFromProbe, createEffectClip, createTextClip, defaultTextStyle } from '@shared/timeline/factory'
@@ -31,6 +32,16 @@ const ORIGIN_BADGE: Record<string, [string, string]> = {
   placeholder: ['Khung tạm', 'warn'],
 }
 
+/** Mắt Thần thấy gì (hiện khi rê chuột) */
+function eyeSummary(e: AssetEye): string {
+  const parts = [`Mắt Thần: ${EYE_ROLE_LABEL[e.role]}`]
+  if (e.face > 0) parts.push(`thấy mặt người ${Math.round(e.face * 100)}% khung hình`)
+  if (e.speech !== undefined) parts.push(`có tiếng nói ${Math.round(e.speech * 100)}%`)
+  if (e.cutsPerMin) parts.push(`${e.cutsPerMin} điểm cắt/phút`)
+  if (e.text.length) parts.push(`chữ trên hình: ${e.text.slice(0, 6).join(' · ')}`)
+  return parts.join(' — ')
+}
+
 function MediaItem({ asset, file }: { asset: Asset; file: string | null }) {
   const thumb = useThumb(asset, file)
   const apply = useEditor((s) => s.apply)
@@ -43,12 +54,18 @@ function MediaItem({ asset, file }: { asset: Asset; file: string | null }) {
         e.dataTransfer.setData(ASSET_DRAG_TYPE, asset.id)
         e.dataTransfer.effectAllowed = 'copy'
       }}
-      title={`${asset.name}${asset.description ? `\nAI thấy: ${asset.description}` : ''}${asset.origin.prompt ? `\nPrompt: ${asset.origin.prompt}` : ''}${asset.origin.license ? `\n${asset.origin.license}` : ''}`}
+      title={`${asset.name}${asset.eye ? `\n${eyeSummary(asset.eye)}` : ''}${asset.description ? `\nAI thấy: ${asset.description}` : ''}${asset.origin.prompt ? `\nPrompt: ${asset.origin.prompt}` : ''}${asset.origin.license ? `\n${asset.origin.license}` : ''}`}
       onDoubleClick={() => apply('Thêm media', (d) => void insertMedia(d, asset, editor().playhead))}
     >
       {thumb ? <img src={thumb} /> : <div className="ph">{asset.kind === 'audio' ? <Music size={22} /> : <Film size={22} />}</div>}
       {badge && <span className={`badge ${badge[1]} tag`}>{badge[0]}</span>}
-      {asset.description && asset.origin.type === 'local' && <span className="badge ai seen" title={asset.description}>👁</span>}
+      {asset.eye ? (
+        <span className={`badge seen ${asset.eye.role === 'talking' ? 'accent' : asset.eye.role === 'edited' ? 'warn' : 'ai'}`} title={eyeSummary(asset.eye)}>
+          👁 {EYE_ROLE_SHORT[asset.eye.role]}
+        </span>
+      ) : (
+        asset.description && asset.origin.type === 'local' && <span className="badge ai seen" title={asset.description}>👁</span>
+      )}
       <button className="add" title="Thêm vào timeline tại đầu phát" onClick={() => apply('Thêm media', (d) => void insertMedia(d, asset, editor().playhead))}>
         <Plus size={14} />
       </button>
@@ -107,8 +124,8 @@ function MediaTab({ kinds }: { kinds: Asset['kind'][] }) {
           <FolderOpen size={13} /> Thư mục
         </button>
         {kinds.includes('video') && (
-          <button className="btn sm" onClick={() => void describeAllMedia()} disabled={!isDesktop} title="AI thị giác xem & mô tả nội dung từng media để khớp hình theo ngữ nghĩa">
-            <Sparkles size={13} /> AI xem
+          <button className="btn sm" onClick={() => void describeAllMedia()} disabled={!isDesktop} title="Mắt Thần xem từng media (offline): ai là người nói, ảnh sản phẩm, ảnh chữ, video đã dựng, chữ trên hình — dùng để chọn hình minh hoạ & đặt chữ tránh mặt. Có cấu hình AI thị giác thì mô tả thêm nội dung.">
+            <Eye size={13} /> AI xem
           </button>
         )}
         <span className="spacer" />

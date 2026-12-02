@@ -154,6 +154,7 @@ export function buildVideoJob(
   win: Window,
   resolvePath: (a: Asset) => string,
   overlays: Map<string, OverlayFile>,
+  opts: { hwDecode?: string | null; decodeThreads?: number } = {},
 ): VideoJob {
   const W = p.settings.width
   const H = p.settings.height
@@ -201,10 +202,17 @@ export function buildVideoJob(
     const len = b - L
     const O = S(L - c.start) // stream time t → thời gian trong clip = t + O
     const path = resolvePath(asset)
+    const stillOnce = c.type !== 'video' && !/\.gif$/i.test(path)
+    const stillFrames = Math.ceil((len + 2 * fUs) / fUs)
     if (c.type === 'video') {
       const v = c as VideoClip
       const srcStart = v.sourceIn + (L - v.start) * v.speed
-      inputArgs.push('-threads', '2', '-ss', S(Math.max(0, srcStart)), '-t', S((len + 2 * fUs) * v.speed), '-i', path)
+      // giải mã phần cứng (nếu bật): ffmpeg tự quay về giải mã phần mềm khi file không hỗ trợ
+      if (opts.hwDecode && asset.kind === 'video') inputArgs.push('-hwaccel', opts.hwDecode)
+      inputArgs.push('-threads', String(opts.decodeThreads ?? 2), '-ss', S(Math.max(0, srcStart)), '-t', S((len + 2 * fUs) * v.speed), '-i', path)
+    } else if (stillOnce) {
+      // ảnh tĩnh: giải mã & thu phóng MỘT lần rồi lặp khung trong filter (nhanh hơn nhiều so với -loop 1 giải mã lại từng khung)
+      inputArgs.push('-i', path)
     } else {
       inputArgs.push('-loop', '1', '-framerate', String(F), '-t', S(len + 2 * fUs), '-i', path)
     }
@@ -223,21 +231,28 @@ export function buildVideoJob(
     const dw = even(rect.w)
     const dh = even(rect.h)
     const f: string[] = []
-    f.push(c.type === 'video' && (c as VideoClip).speed !== 1 ? `setpts=(PTS-STARTPTS)/${N((c as VideoClip).speed)}` : 'setpts=PTS-STARTPTS')
-    f.push(`fps=${F}`)
+    // ảnh tĩnh: thu phóng một lần (ở cỡ cần cho Ken Burns nếu có) rồi lặp thành chuỗi khung
+    const loopStill = (w: number, h: number): void => {
+      f.push(`scale=${w}:${h}:flags=bicubic,setsar=1`, `loop=loop=${stillFrames - 1}:size=1:start=0`, `setpts=N/${F}/TB`)
+    }
+    if (stillOnce) loopStill(c.kenBurns ? dw * 2 : dw, c.kenBurns ? dh * 2 : dh)
+    else {
+      f.push(c.type === 'video' && (c as VideoClip).speed !== 1 ? `setpts=(PTS-STARTPTS)/${N((c as VideoClip).speed)}` : 'setpts=PTS-STARTPTS')
+      f.push(`fps=${F}`)
+    }
     if (c.kenBurns) {
       const total = Math.max(1, Math.round(c.duration / fUs))
       const off = Math.round((L - c.start) / fUs)
       const pr = `min(1,(on+${off})/${total})`
       const kb0 = kenBurnsAt(c.kenBurns, 0)
       const kb1 = kenBurnsAt(c.kenBurns, 1)
-      f.push(`scale=${dw * 2}:${dh * 2}:flags=bicubic,setsar=1`)
+      if (!stillOnce) f.push(`scale=${dw * 2}:${dh * 2}:flags=bicubic,setsar=1`)
       f.push(
         `zoompan=z='${N(kb0.zoom)}+${N(kb1.zoom - kb0.zoom)}*${pr}':` +
           `x='(iw-iw/zoom)*(${N(kb0.fx)}+${N(kb1.fx - kb0.fx)}*${pr})':` +
           `y='(ih-ih/zoom)*(${N(kb0.fy)}+${N(kb1.fy - kb0.fy)}*${pr})':d=1:s=${dw}x${dh}:fps=${F}`,
       )
-    } else {
+    } else if (!stillOnce) {
       f.push(`scale=${dw}:${dh}:flags=bicubic,setsar=1`)
     }
     if (c.color) f.push(`eq=brightness=${N(c.color.brightness)}:contrast=${N(c.color.contrast)}:saturation=${N(c.color.saturation)}`)
@@ -356,11 +371,14 @@ export function buildVideoJob(
     const L = ov.sequence ? c.start : a > c.start && a < c.start + inDur ? c.start : a
     const pre = a - L
     if (ov.sequence) inputArgs.push('-f', 'concat', '-safe', '0', '-i', ov.sequence)
-    else inputArgs.push('-loop', '1', '-framerate', String(F), '-t', S(b - L + 2 * fUs), '-i', ov.path)
+    else inputArgs.push('-i', ov.path)
     const k = inputIndex++
     const kf = c.keyframes
     const O = S(L - c.start)
-    const f: string[] = ov.sequence ? [`fps=${F}`, 'setpts=PTS-STARTPTS', 'format=rgba'] : ['setpts=PTS-STARTPTS', 'format=rgba']
+    // ảnh chữ tĩnh: giải mã một lần rồi lặp khung trong filter
+    const f: string[] = ov.sequence
+      ? [`fps=${F}`, 'setpts=PTS-STARTPTS', 'format=rgba']
+      : ['format=rgba', `loop=loop=${Math.ceil((b - L + 2 * fUs) / fUs) - 1}:size=1:start=0`, `setpts=N/${F}/TB`]
     if (!kf?.opacity?.length && c.transform.opacity < 1) f.push(`colorchannelmixer=aa=${N(c.transform.opacity)}`)
     if (inDur > 0 && L < c.start + inDur) f.push(`fade=t=in:st=${S(c.start - L)}:d=${S(inDur)}:alpha=1`)
     if (outDur > 0 && b > clipEnd(c) - outDur) f.push(`fade=t=out:st=${S(clipEnd(c) - outDur - L)}:d=${S(outDur)}:alpha=1`)

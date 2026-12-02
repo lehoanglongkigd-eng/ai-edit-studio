@@ -9,3 +9,4 @@ examples/demo/output*/
 .claude/settings.local.json
 release-notes.md
 dist-release/
+resources/vision/

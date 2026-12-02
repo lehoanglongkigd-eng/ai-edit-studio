@@ -334,6 +334,32 @@ export const AssetOriginSchema = z.object({
   createdAt: z.string().optional(),
 })
 
+/** "Mắt Thần": kết quả đọc hiểu media (mặt người, chữ trên hình, nhãn nội dung, tiếng nói, điểm cắt) */
+export const AssetEyeSchema = z.object({
+  v: z.number().int(),
+  /** talking = người nói (clip quay thô) · person = có người · product = sản phẩm/đồ vật · graphic = ảnh chữ/đồ hoạ
+   *  · scene = cảnh · edited = video đã dựng sẵn (nhiều điểm cắt — không dùng làm voice/B-roll) */
+  role: z.enum(['talking', 'person', 'product', 'graphic', 'scene', 'edited']),
+  /** tỉ lệ khung hình thấy mặt người (0..1) */
+  face: z.number().min(0).max(1),
+  /** vùng mặt điển hình [x, y, w, h] (0..1, gốc trên-trái, theo hướng hiển thị) */
+  faceBox: z.array(z.number()).length(4).optional(),
+  /** tỉ lệ khung hình có người (mặt hoặc dáng người) */
+  people: z.number().min(0).max(1),
+  /** tỉ lệ thời gian có tiếng nói (video có âm thanh) */
+  speech: z.number().min(0).max(1).optional(),
+  /** số điểm cắt cảnh mỗi phút (video) */
+  cutsPerMin: z.number().min(0).optional(),
+  /** chữ đọc được trên hình (bao bì, thông số, mã sản phẩm…) */
+  text: z.array(z.string()),
+  /** nhãn nội dung (Apple Vision, tiếng Anh: people, cookware…) */
+  labels: z.array(z.string()),
+  /** vùng chủ thể nổi bật [x, y, w, h] */
+  subject: z.array(z.number()).length(4).optional(),
+  /** true = có phân tích hình bằng Apple Vision; false = chỉ tiếng nói/điểm cắt */
+  native: z.boolean(),
+})
+
 export const AssetSchema = z.object({
   id: z.string().min(1),
   kind: AssetKindSchema,
@@ -345,6 +371,7 @@ export const AssetSchema = z.object({
   tags: z.array(z.string()),
   /** Mô tả nội dung (người dùng nhập hoặc AI thị giác) — dùng để khớp với kịch bản */
   description: z.string().optional(),
+  eye: AssetEyeSchema.optional(),
 })
 
 export const DirectiveTypeSchema = z.enum(['footage', 'image', 'video', 'text', 'music', 'note'])
@@ -458,6 +485,7 @@ export type AssetKind = z.infer<typeof AssetKindSchema>
 export type AssetMeta = z.infer<typeof AssetMetaSchema>
 export type AssetOrigin = z.infer<typeof AssetOriginSchema>
 export type Asset = z.infer<typeof AssetSchema>
+export type AssetEye = z.infer<typeof AssetEyeSchema>
 export type Directive = z.infer<typeof DirectiveSchema>
 export type DirectiveType = z.infer<typeof DirectiveTypeSchema>
 export type Scene = z.infer<typeof SceneSchema>

@@ -329,6 +329,86 @@
           },
           "description": {
             "type": "string"
+          },
+          "eye": {
+            "type": "object",
+            "properties": {
+              "v": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "role": {
+                "type": "string",
+                "enum": [
+                  "talking",
+                  "person",
+                  "product",
+                  "graphic",
+                  "scene",
+                  "edited"
+                ]
+              },
+              "face": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "faceBox": {
+                "minItems": 4,
+                "maxItems": 4,
+                "type": "array",
+                "items": {
+                  "type": "number"
+                }
+              },
+              "people": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "speech": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "cutsPerMin": {
+                "type": "number",
+                "minimum": 0
+              },
+              "text": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "labels": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "subject": {
+                "minItems": 4,
+                "maxItems": 4,
+                "type": "array",
+                "items": {
+                  "type": "number"
+                }
+              },
+              "native": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "v",
+              "role",
+              "face",
+              "people",
+              "text",
+              "labels",
+              "native"
+            ]
           }
         },
         "required": [

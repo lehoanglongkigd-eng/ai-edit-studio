@@ -1,9 +1,10 @@
 /** Lệnh chỉnh sửa dùng chung cho menu chuột phải, phím tắt và thanh công cụ */
-import type { Asset, VisualClip } from '@shared/schema/project'
+import type { Asset, Project, VisualClip } from '@shared/schema/project'
 import { beatsOnTimeline, snapCutsToBeats } from '@shared/timeline/beat-ops'
 import { ensureTrack, sortClips } from '@shared/timeline/ops'
 import { analyzeProject, learnStyle } from '@shared/styles/learn'
 import { lessonsFromEdit, mergeLessons } from '@shared/styles/lessons'
+import { EYE_ROLE_LABEL, eyeDescription } from '@shared/eye'
 import { sec } from '@shared/time'
 import { assetFromProbe } from '@shared/timeline/factory'
 import { clipEnd, deleteClips, detachAudio, duplicateClip, findClip, insertFreezeFrame, replaceClipMedia, splitAtPlayhead } from '@shared/timeline/ops'
@@ -170,26 +171,68 @@ export async function redoSceneAction(sceneId: string): Promise<void> {
   }
 }
 
-/** AI thị giác mô tả nội dung media chưa có mô tả */
+/**
+ * "AI xem" media: (1) Mắt Thần (offline, có sẵn trên Mac) nhận vai từng media — người nói, có người, sản phẩm,
+ * ảnh chữ/đồ hoạ, cảnh, video đã dựng — và đọc chữ trên hình; (2) nếu đã cấu hình AI thị giác thì mô tả thêm nội dung.
+ */
 export async function describeAllMedia(): Promise<void> {
   const s = editor()
   if (!s.project) return
-  const targets = s.project.assets.filter((a) => a.kind !== 'audio' && !a.description && a.origin.type !== 'placeholder')
-  if (!targets.length) return s.notify('Mọi media đã có mô tả.', 'info')
-  s.set('busy', `AI thị giác đang xem ${targets.length} media…`)
+  const visual = s.project.assets.filter((a) => a.kind !== 'audio' && a.origin.type !== 'placeholder')
+  const unseen = visual.filter((a) => !a.eye)
+  const settings = await api.settings.get().catch(() => null)
+  const hasVision = Boolean(settings?.providers.vision && settings.providers.vision.type !== 'none')
+  const undescribed = hasVision ? visual.filter((a) => !a.description) : []
+  if (!unseen.length && !undescribed.length) {
+    return s.notify(hasVision ? 'Mọi media đã được xem.' : 'Mắt Thần đã xem hết media. Muốn AI mô tả kỹ hơn: cấu hình AI thị giác trong Cài đặt AI.', 'info')
+  }
+  const done: string[] = []
   try {
-    const byPath = new Map(targets.map((a) => [absPath(a, s.file), a.id]))
-    const res = await api.ai.describeMedia([...byPath.keys()])
-    editor().apply('Mô tả media bằng AI', (d) => {
-      for (const r of res) {
-        const a = d.assets.find((x) => x.id === byPath.get(r.path))
-        if (!a) continue
-        a.description = r.description
-        a.tags = [...new Set([...a.tags, ...r.tags])].slice(0, 16)
+    if (unseen.length) {
+      s.set('busy', `Mắt Thần đang xem ${unseen.length} media…`)
+      const off = api.media.onEyeProgress((p) => editor().set('busy', `Mắt Thần đang xem ${p.done}/${p.total}: ${p.label}`))
+      try {
+        const res = await api.media.eye(
+          unseen.map((a) => ({ path: absPath(a, s.file), kind: a.kind === 'image' ? 'image' : 'video', durationSec: a.meta.duration ? a.meta.duration / 1e6 : undefined })),
+        )
+        let n = 0
+        editor().apply('Mắt Thần xem media', (d) => {
+          unseen.forEach((u, i) => {
+            const eye = res[i]
+            const a = d.assets.find((x) => x.id === u.id)
+            if (!eye || !a) return
+            a.eye = eye
+            const extra = eyeDescription(eye)
+            if (extra && !(a.description ?? '').includes(extra)) a.description = [a.description, extra].filter(Boolean).join('. ')
+            n++
+          })
+        })
+        const roles = new Map<string, number>()
+        for (const e of res) if (e) roles.set(EYE_ROLE_LABEL[e.role], (roles.get(EYE_ROLE_LABEL[e.role]) ?? 0) + 1)
+        done.push(`Mắt Thần nhận ra ${n}/${unseen.length} media (${[...roles].map(([k, v]) => `${v} ${k.toLowerCase()}`).join(', ')})`)
+      } finally {
+        off()
       }
-    })
-    editor().notify(`AI đã mô tả ${res.length}/${targets.length} media — dùng để khớp hình khi dựng`, 'success')
+    }
+    if (undescribed.length) {
+      editor().set('busy', `AI thị giác đang mô tả ${undescribed.length} media…`)
+      const cur = editor()
+      const byPath = new Map(undescribed.map((a) => [absPath(a, cur.file), a.id]))
+      const res = await api.ai.describeMedia([...byPath.keys()])
+      editor().apply('Mô tả media bằng AI', (d) => {
+        for (const r of res) {
+          const a = d.assets.find((x) => x.id === byPath.get(r.path))
+          if (!a) continue
+          const seen = a.eye ? eyeDescription(a.eye) : ''
+          a.description = [r.description, seen].filter(Boolean).join('. ')
+          a.tags = [...new Set([...a.tags, ...r.tags])].slice(0, 16)
+        }
+      })
+      done.push(`AI thị giác mô tả ${res.length}/${undescribed.length} media`)
+    }
+    editor().notify(`${done.join(' · ')} — dùng để chọn hình minh hoạ và đặt chữ tránh mặt khi dựng`, 'success')
   } catch (e) {
+    if (done.length) editor().notify(done.join(' · '), 'success')
     fail(e)
   } finally {
     editor().set('busy', null)
@@ -222,26 +265,65 @@ export async function beatSyncAction(snap: boolean): Promise<void> {
   }
 }
 
-/** Học kiểu edit: thống kê dự án + (nếu có bản AI gốc) bài học few-shot & từ điển sửa lỗi */
-export async function learnFromProject(): Promise<void> {
+/** Dấu vân tay của dự án (để Bộ não không học lại cùng một bản) */
+function projectFingerprint(p: Project): string {
+  const str = JSON.stringify(p.tracks)
+  let h = 0x811c9dc5
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i)
+    h = Math.imul(h, 0x01000193)
+  }
+  return `${p.id}:${(h >>> 0).toString(36)}`
+}
+
+/**
+ * Học kiểu edit: thống kê dự án + (nếu có bản AI gốc) bài học few-shot & từ điển sửa lỗi.
+ * `auto` = Bộ não tự học sau khi xuất video: bỏ qua nếu bản này đã học rồi, hoặc là bản AI dựng chưa sửa gì.
+ */
+async function learnNow(auto: boolean): Promise<void> {
   const s = editor()
   if (!s.project) return
-  const style = s.styles.find((x) => x.id === (s.project!.style?.id ?? s.activeStyleId)) ?? s.styles[0]
-  const learned = learnStyle(style, analyzeProject(s.project), 'project', s.project.name)
-  let next = learned.style
-  const changes = [...learned.changes]
+  const project = s.project
+  const style = s.styles.find((x) => x.id === (project.style?.id ?? s.activeStyleId)) ?? s.styles[0]
+  if (!style) return
+  const fp = projectFingerprint(project)
+  if (auto && style.learning.history.some((h) => h.observed.fp === fp)) return
   try {
-    const orig = s.file ? await api.project.aiOriginal(s.file) : null
+    const orig = s.file ? await api.project.aiOriginal(s.file).catch(() => null) : null
+    if (auto && orig && JSON.stringify(orig.tracks) === JSON.stringify(project.tracks)) return
+    const learned = learnStyle(style, analyzeProject(project), 'project', project.name)
+    let next = learned.style
+    const changes = [...learned.changes]
     if (orig) {
-      const m = mergeLessons(next, lessonsFromEdit(orig, s.project))
+      const m = mergeLessons(next, lessonsFromEdit(orig, project))
       next = m.style
       changes.push(...m.changes)
       if (m.changes.length && next.version === style.version) next.version += 1
     }
-    const saved = await api.styles.save(next)
+    // đánh dấu bản đã học
+    const hist = next.learning.history.map((h, i, all) => (i === all.length - 1 ? { ...h, observed: { ...h.observed, fp } } : h))
+    next = { ...next, learning: { ...next.learning, history: hist } }
+    const saved = await api.styles.save(next, auto ? `Tự học khi xuất "${project.name}"` : `Học từ "${project.name}"`)
     editor().set('styles', [...editor().styles.filter((x) => x.id !== saved.id), saved])
-    editor().notify(changes.length ? `Kiểu "${style.name}" đã học:\n${changes.slice(0, 5).join('\n')}` : 'Không có khác biệt đáng kể để học.', 'success')
+    if (auto) {
+      editor().notify(
+        `🧠 Bộ não "${style.name}" đã tự học từ video vừa xuất${changes.length ? `:\n${changes.slice(0, 3).join('\n')}` : ''}\nXem / quay lại phiên bản cũ trong Kiểu edit.`,
+        'success',
+      )
+    } else {
+      editor().notify(changes.length ? `Kiểu "${style.name}" đã học:\n${changes.slice(0, 5).join('\n')}` : 'Không có khác biệt đáng kể để học.', 'success')
+    }
   } catch (e) {
-    fail(e)
+    if (auto) console.warn('Bộ não tự học lỗi', e)
+    else fail(e)
   }
+}
+
+export const learnFromProject = (): Promise<void> => learnNow(false)
+
+/** Gọi sau khi xuất video xong: tự học nếu bật trong Cài đặt (mặc định bật) */
+export async function autoLearnAfterExport(): Promise<void> {
+  const st = await api.settings.get().catch(() => null)
+  if (st?.brain?.autoLearn === false) return
+  await learnNow(true)
 }

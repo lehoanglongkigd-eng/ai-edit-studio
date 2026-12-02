@@ -44,6 +44,9 @@ jobs:
       - run: npm test
         if: startsWith(matrix.os, 'macos')
       - run: npm run build
+      # Mắt Thần (Apple Vision) — công cụ native cho macOS
+      - run: npm run build:vision
+        if: startsWith(matrix.os, 'macos')
       - name: Đóng gói
         shell: bash
         # Biến ký số rỗng (chưa đặt Secret) phải bỏ hẳn — electron-builder coi CSC_LINK rỗng là đường dẫn chứng chỉ → lỗi

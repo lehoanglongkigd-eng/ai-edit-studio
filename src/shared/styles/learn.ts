@@ -132,6 +132,17 @@ export function statsFromCutTimes(cutTimesSec: number[], durationSec: number): O
 const ema = (old: number, obs: number, rate: number): number => old + (obs - old) * rate
 const round2 = (x: number): number => Math.round(x * 100) / 100
 
+/** Giá trị lưu vào lịch sử học — schema chỉ nhận số/chuỗi/boolean nên danh sách được ghi thành chuỗi */
+function historyValue(v: unknown): number | string | boolean {
+  if (typeof v === 'number') return round2(v)
+  if (typeof v === 'string' || typeof v === 'boolean') return v
+  if (Array.isArray(v))
+    return v
+      .map((x) => (x && typeof x === 'object' && 'effect' in x ? `${(x as { effect: string }).effect}` : String(x)))
+      .join(', ')
+  return JSON.stringify(v)
+}
+
 /** Trộn đặc trưng quan sát được vào kiểu edit → trả về kiểu edit mới (version + 1) */
 export function learnStyle(
   style: EditingStyle,
@@ -232,7 +243,9 @@ export function learnStyle(
       source,
       ref,
       observed: Object.fromEntries(
-        Object.entries(obs).filter(([, v]) => v !== undefined).map(([k, v]) => [k, typeof v === 'number' ? round2(v) : (v as string | boolean)]),
+        Object.entries(obs)
+          .filter(([, v]) => v !== undefined)
+          .map(([k, v]) => [k, historyValue(v)]),
       ),
       changes,
     },

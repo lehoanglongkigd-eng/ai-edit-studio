@@ -1,8 +1,8 @@
-import { AlertTriangle, Clapperboard, FileText, FolderPlus, Mic, Plus, Sparkles, X } from 'lucide-react'
+import { AlertTriangle, Clapperboard, Eye, FileText, FolderPlus, Loader2, Mic, Plus, Sparkles, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { ASPECT_PRESETS } from '@shared/aspect'
 import { newId } from '@shared/ids'
-import type { AutoEditRequest, ProgressEvent, ScriptVariantInfo, VoiceMode, VoiceSourceInfo } from '@shared/ipc'
+import type { AutoEditRequest, EyeProgress, ProgressEvent, ScriptVariantInfo, TalkingScan, VoiceMode, VoiceSourceInfo } from '@shared/ipc'
 import type { PublicSettings } from '@shared/schema/settings'
 import type { AspectRatio } from '@shared/schema/project'
 import { api, cleanError, isDesktop } from '../api'
@@ -35,6 +35,33 @@ function Chip({ path, onRemove }: { path: string; onRemove: () => void }) {
       <span>{`\u200E${path}\u200E`}</span>
       <X size={12} style={{ cursor: 'pointer', flex: '0 0 auto' }} onClick={onRemove} />
     </span>
+  )
+}
+
+/** Cột nào của bảng kịch bản dùng vào việc gì — để thấy rõ app KHÔNG đọc cột hình ảnh/diễn xuất thành lời */
+function ColumnsHint({ c }: { c: NonNullable<ScriptVariantInfo['columns']> }) {
+  const ctx = [c.visual, c.scene, ...c.notes].filter(Boolean) as string[]
+  return (
+    <div className="hint cols-hint">
+      <span>
+        <b>{c.narration}</b> → lời người nói (chọn câu, phụ đề)
+      </span>
+      {ctx.length > 0 && (
+        <span>
+          <b>{ctx.join(', ')}</b> → gợi ý chèn cảnh
+        </span>
+      )}
+      {c.text && (
+        <span>
+          <b>{c.text}</b> → chữ trên màn hình
+        </span>
+      )}
+      {c.time && (
+        <span>
+          <b>{c.time}</b> → nhịp phân cảnh
+        </span>
+      )}
+    </div>
   )
 }
 
@@ -82,6 +109,11 @@ export function AutoEditDialog() {
   const [voiceInfo, setVoiceInfo] = useState<Record<string, VoiceSourceInfo>>({})
   const [cleanVoice, setCleanVoice] = useState(true)
   const [compactPauses, setCompactPauses] = useState(true)
+  // Mắt Thần quét media: clip người nói → dùng làm voice + hình (không đọc TTS)
+  const [scan, setScan] = useState<TalkingScan | null>(null)
+  const [scanProg, setScanProg] = useState<EyeProgress | null>(null)
+  const [autoVoices, setAutoVoices] = useState<string[]>([])
+  const voiceTouched = useRef(false)
   const [arollOn, setArollOn] = useState(true)
   const hasVideoVoice = voices.some((v) => voiceInfo[v]?.isVideo && voiceInfo[v]?.hasAudio)
   const [styleId, setStyleId] = useState(activeStyleId)
@@ -126,6 +158,37 @@ export function AutoEditDialog() {
     if (!isDesktop) return
     void api.settings.get().then(setSettings, () => undefined)
   }, [])
+  useEffect(() => {
+    if (!isDesktop || (!folders.length && !files.length)) {
+      setScan(null)
+      setScanProg(null)
+      return
+    }
+    let alive = true
+    setScanProg({ done: 0, total: 0, label: '' })
+    const off = api.media.onEyeProgress((p) => alive && setScanProg(p))
+    void api.media
+      .findTalking(folders, files)
+      .then((r) => {
+        if (!alive) return
+        setScan(r)
+        const add = r.talking.map((x) => x.path)
+        if (add.length && !voiceTouched.current) {
+          setVoices((cur) => [...new Set([...cur, ...add])].sort((a, b) => a.localeCompare(b, undefined, { numeric: true })))
+          setAutoVoices(add)
+          setVoiceMode('files')
+        }
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        off()
+        if (alive) setScanProg(null)
+      })
+    return () => {
+      alive = false
+      off()
+    }
+  }, [folders, files])
   useEffect(() => {
     // kịch bản bảng có thể chứa nhiều phương án → cho chọn
     setVariants([])
@@ -217,8 +280,8 @@ export function AutoEditDialog() {
               Đóng
             </button>
           )}
-          <button className="btn primary" disabled={!hasScript || Boolean(running)} onClick={() => void run()}>
-            <Sparkles size={14} /> {running ? 'Đang dựng…' : 'Bắt đầu dựng'}
+          <button className="btn primary" disabled={!hasScript || Boolean(running) || Boolean(scanProg)} onClick={() => void run()}>
+            <Sparkles size={14} /> {running ? 'Đang dựng…' : scanProg ? 'Mắt Thần đang xem…' : 'Bắt đầu dựng'}
           </button>
         </>
       }
@@ -248,6 +311,7 @@ export function AutoEditDialog() {
             </div>
           )}
           {!pasteMode && variants.length === 1 && <div className="hint">Kịch bản dạng bảng · {variants[0].scenes} phân cảnh</div>}
+          {!pasteMode && variants[variant]?.columns && <ColumnsHint c={variants[variant].columns!} />}
           {pasteMode && (
             <textarea
               className="textarea"
@@ -303,13 +367,79 @@ export function AutoEditDialog() {
           <h4>Voice</h4>
           <Segmented<VoiceMode>
             value={voiceMode}
-            onChange={setVoiceMode}
+            onChange={(m) => {
+              voiceTouched.current = true
+              setVoiceMode(m)
+            }}
             options={[
               { value: 'files', label: 'Có file voice' },
               { value: 'tts', label: 'AI đọc (TTS)' },
               { value: 'estimate', label: 'Chưa có — ước lượng' },
             ]}
           />
+          {scanProg && (
+            <div className="aroll-box eye">
+              <Loader2 size={13} className="spin" /> Mắt Thần đang xem clip trong media{scanProg.total ? ` ${scanProg.done}/${scanProg.total}` : '…'} — tìm clip người nói để dùng làm voice + hình
+              <button
+                className="btn sm"
+                style={{ marginLeft: 8 }}
+                onClick={() => {
+                  voiceTouched.current = true
+                  setScanProg(null)
+                }}
+              >
+                Bỏ qua
+              </button>
+            </div>
+          )}
+          {!scanProg && scan && (scan.talking.length > 0 || scan.edited.length > 0) && (
+            <div className="aroll-box eye">
+              <div style={{ display: 'flex', gap: 8, alignItems: 'flex-start' }}>
+                <Eye size={15} color="var(--accent)" style={{ flex: '0 0 auto', marginTop: 2 }} />
+                <div style={{ flex: 1 }}>
+                  {scan.talking.length > 0 ? (
+                    <>
+                      <b>Mắt Thần thấy {scan.talking.length} clip người nói trong media</b>
+                      <div className="hint" style={{ marginTop: 2 }}>
+                        {autoVoices.length
+                          ? 'Đã dùng làm voice + hình người nói (A-roll): AI nghe lời trong clip, chọn đúng câu theo cột lời thoại — không dùng giọng AI đọc kịch bản.'
+                          : 'Bấm "Dùng làm voice" để lấy lời nói và hình người nói trong các clip này thay cho giọng AI đọc.'}
+                        {scan.edited.length > 0 && ` Bỏ qua ${scan.edited.length} video đã dựng sẵn (nhiều điểm cắt).`}
+                        {!scan.native && ' Máy này chỉ nghe tiếng nói — Mắt Thần nhìn hình (mặt người, chữ) có trên macOS.'}
+                      </div>
+                    </>
+                  ) : (
+                    <div className="hint" style={{ margin: 0 }}>Mắt Thần: không thấy clip người nói; bỏ qua {scan.edited.length} video đã dựng sẵn.</div>
+                  )}
+                </div>
+                {scan.talking.length > 0 &&
+                  (autoVoices.length ? (
+                    <button
+                      className="btn sm"
+                      onClick={() => {
+                        voiceTouched.current = true
+                        setVoices((cur) => cur.filter((v) => !autoVoices.includes(v)))
+                        setAutoVoices([])
+                      }}
+                    >
+                      Không dùng
+                    </button>
+                  ) : (
+                    <button
+                      className="btn sm primary"
+                      onClick={() => {
+                        const add = scan.talking.map((x) => x.path)
+                        setVoices((cur) => [...new Set([...cur, ...add])].sort((a, b) => a.localeCompare(b, undefined, { numeric: true })))
+                        setAutoVoices(add)
+                        setVoiceMode('files')
+                      }}
+                    >
+                      Dùng làm voice
+                    </button>
+                  ))}
+              </div>
+            </div>
+          )}
           {voiceMode === 'files' && (
             <div style={{ marginTop: 8 }}>
               <button
@@ -317,6 +447,7 @@ export function AutoEditDialog() {
                 disabled={!isDesktop}
                 onClick={async () => {
                   const f = await api.dialog.openFiles({ title: 'Chọn file voice hoặc video có giọng nói', multi: true, filters: [{ name: 'Âm thanh / video có giọng', extensions: VOICE_EXTS }] })
+                  if (f.length) voiceTouched.current = true
                   setVoices([...new Set([...voices, ...f])].sort((a, b) => a.localeCompare(b, undefined, { numeric: true })))
                 }}
               >
@@ -324,7 +455,10 @@ export function AutoEditDialog() {
               </button>
               <div>
                 {voices.map((f) => (
-                  <VoiceChip key={f} path={f} info={voiceInfo[f]} onRemove={() => setVoices(voices.filter((x) => x !== f))} />
+                  <VoiceChip key={f} path={f} info={voiceInfo[f]} onRemove={() => {
+                      voiceTouched.current = true
+                      setVoices(voices.filter((x) => x !== f))
+                    }} />
                 ))}
               </div>
               <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap', marginTop: 6 }}>
@@ -364,8 +498,8 @@ export function AutoEditDialog() {
             </div>
           )}
           <div className="hint" style={{ marginTop: 6 }}>
-            {voiceMode === 'files' && 'Thêm file ghi âm hoặc VIDEO bạn tự quay — app tự nhận diện và tách giọng. 1 file cho cả video (AI tự căn lời theo giọng/khoảng lặng), hoặc nhiều file — mỗi phân cảnh 1 file (sắp theo tên 01, 02…).'}
-            {voiceMode === 'tts' && 'Mỗi phân cảnh tạo 1 đoạn voice bằng TTS trong Cài đặt AI (mặc định: giọng tiếng Việt có sẵn của máy).'}
+            {voiceMode === 'files' && 'Thêm file ghi âm hoặc VIDEO bạn tự quay — app tự nhận diện và tách giọng. Cột lời thoại của kịch bản chỉ dùng để chọn đúng câu nói và làm phụ đề, không đọc thành giọng AI.'}
+            {voiceMode === 'tts' && 'AI đọc cột lời thoại thành giọng nói (TTS trong Cài đặt AI). Chỉ chọn khi KHÔNG có clip người nói — các cột hình ảnh/diễn xuất/text không bao giờ bị đọc.'}
             {voiceMode === 'estimate' && 'Thời lượng ước theo tốc độ đọc; thêm voice sau, timeline tự căn nhịp lại.'} Thời lượng video luôn theo voice/kịch bản — không giới hạn cứng.
           </div>
         </div>

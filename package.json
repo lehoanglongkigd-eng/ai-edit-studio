@@ -11,6 +11,7 @@
     "dev": "electron-vite dev",
     "dev:web": "vite --config vite.web.config.mts",
     "build": "electron-vite build",
+    "build:vision": "node scripts/build-vision.mjs",
     "start": "electron-vite preview",
     "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
     "test": "vitest run",

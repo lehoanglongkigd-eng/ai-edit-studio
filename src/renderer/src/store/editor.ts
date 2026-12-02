@@ -57,6 +57,12 @@ export interface EditorState {
   busy: string | null
   /** trạng thái tự cập nhật ứng dụng */
   update: UpdateStatus | null
+  /** proxy xem trước: 'auto' = tự tạo cho video nặng */
+  proxyMode: 'auto' | 'off'
+  /** đường dẫn gốc → proxy đã sẵn sàng */
+  proxies: Record<string, string>
+  /** số proxy đang chờ tạo */
+  proxyQueued: number
   load(project: Project, file: string | null, missing?: string[], dirty?: boolean): void
   close(): void
   apply(label: string, recipe: (draft: Project) => void, opts?: { key?: string }): void
@@ -95,6 +101,9 @@ export const useEditor = create<EditorState>((set, get) => ({
   beats: [],
   busy: null,
   update: null,
+  proxyMode: 'auto',
+  proxies: {},
+  proxyQueued: 0,
 
   load(project, file, missing = [], dirty = false) {
     const total = projectDuration(project)

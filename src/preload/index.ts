@@ -1,6 +1,6 @@
 /** Cầu nối an toàn: chỉ lộ các hàm trong StudioApi cho renderer qua window.studio */
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
-import { IPC, type ProgressEvent, type StudioApi, type UpdateStatus } from '@shared/ipc'
+import { IPC, type EyeProgress, type ProxyEvent, type ProgressEvent, type StudioApi, type UpdateStatus } from '@shared/ipc'
 
 const inv =
   <A extends unknown[], R>(ch: string) =>
@@ -47,6 +47,11 @@ const api: StudioApi = {
     missing: inv(IPC.missing),
     beats: inv(IPC.beats),
     inspectVoice: inv(IPC.inspectVoice),
+    eye: inv(IPC.mediaEye),
+    findTalking: inv(IPC.findTalking),
+    onEyeProgress: sub<EyeProgress>(IPC.eyeProgress),
+    proxies: inv(IPC.mediaProxies),
+    onProxyReady: sub<ProxyEvent>(IPC.proxyReady),
     pathForFile: (file: File) => webUtils.getPathForFile(file),
   },
   project: {
@@ -66,6 +71,9 @@ const api: StudioApi = {
     remove: inv(IPC.stylesRemove),
     importFile: inv(IPC.stylesImport),
     exportFile: inv(IPC.stylesExport),
+    versions: inv(IPC.stylesVersions),
+    restore: inv(IPC.stylesRestore),
+    exportBrain: inv(IPC.stylesExportBrain),
   },
   settings: {
     get: inv(IPC.settingsGet),
@@ -84,6 +92,7 @@ const api: StudioApi = {
   },
   render: {
     exportVideo: inv(IPC.exportVideo),
+    hwInfo: inv(IPC.hwInfo),
     cancel: inv(IPC.renderCancel),
     onProgress: sub<ProgressEvent>(IPC.renderProgress),
     reveal: inv(IPC.reveal),
