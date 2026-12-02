@@ -80,7 +80,15 @@ Bản lỗi đã lỡ phát hành: **không xoá** bản đó. Hãy sửa lỗi 
 | Nền tảng | Chưa ký | Đã ký |
 |----------|---------|-------|
 | Windows | Tự cập nhật **được**. Lần cài đầu SmartScreen cảnh báo ("More info → Run anyway") | Không còn cảnh báo |
-| macOS | Lần cài đầu: chuột phải → Mở. Cập nhật: app báo bản mới, người dùng **tải DMG và cài đè** | **Tự cập nhật** hoàn toàn, không cảnh báo |
+| macOS | Lần cài đầu: mở app → macOS báo *không xác minh được* → **Cài đặt hệ thống → Quyền riêng tư & Bảo mật → Vẫn mở** (macOS cũ: chuột phải → Mở). Cập nhật: app báo bản mới, người dùng **tải DMG và cài đè** | **Tự cập nhật** hoàn toàn, không cảnh báo |
+
+**Mac báo "AI Edit Studio bị hỏng và không thể mở"** (bản 0.4.2 trở về trước, chưa ký ad-hoc): bấm *Huỷ*, mở Terminal chạy lệnh dưới rồi mở lại app:
+
+```bash
+xattr -dr com.apple.quarantine "/Applications/AI Edit Studio.app"
+```
+
+Từ bản 0.4.3, app được ký ad-hoc (chữ ký khớp nội dung) nên không còn báo "bị hỏng", chỉ cần bấm *Vẫn mở* như trên.
 
 Đã kiểm chứng trên máy: Mac từ chối tự cài bản chưa ký ("Code signature … did not pass validation"),
 nên app tự chuyển sang nút "Tải bản mới".

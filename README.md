@@ -138,7 +138,7 @@ API key được mã hoá bằng Keychain (macOS) / DPAPI (Windows).
 
 ## Giới hạn hiện tại (v0.4)
 
-- Ứng dụng chưa ký số: macOS cần chuột phải → Mở lần đầu; Windows SmartScreen cảnh báo. Tự cập nhật trên Mac cần ký Developer ID (đã kiểm chứng: Mac từ chối cài bản chưa ký). Khi chưa ký, app báo bản mới và mở link tải DMG để người dùng cài đè. Windows tự cập nhật được cả khi chưa ký.
+- Ứng dụng chưa ký số Apple (đã ký ad-hoc): macOS lần đầu báo "không xác minh được" → Cài đặt hệ thống → Quyền riêng tư & Bảo mật → **Vẫn mở** (xem [RELEASE.md](docs/RELEASE.md) nếu báo "bị hỏng"); Windows SmartScreen cảnh báo. Tự cập nhật trên Mac cần ký Developer ID (đã kiểm chứng: Mac từ chối cài bản chưa ký). Khi chưa ký, app báo bản mới và mở link tải DMG để người dùng cài đè. Windows tự cập nhật được cả khi chưa ký.
 - Tự cập nhật trên Windows dùng cơ chế chuẩn của electron-updater (NSIS) nhưng **chưa chạy thử trên máy Windows thật**. Trên Mac đã thử phát hiện bản mới, tải ngầm và chuyển sang tải tay với máy chủ cập nhật tạm.
 - Keyframe chưa kéo trực tiếp trên timeline (sửa qua Inspector); chữ chưa có keyframe thu phóng/xoay.
 - Karaoke chính xác theo từng từ khi có mốc từ của voice (ASR); nếu không, chia đều theo số ký tự.

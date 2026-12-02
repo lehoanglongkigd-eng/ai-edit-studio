@@ -50,6 +50,9 @@ module.exports = {
     target: ['dmg', 'zip'],
     icon: 'build/icon.png',
     hardenedRuntime: true,
+    // Chưa có chứng chỉ Apple Developer → ký ad-hoc ("-") cho chữ ký khớp nội dung app.
+    // Không ký, macOS báo app "bị hỏng"; ký ad-hoc thì chỉ báo "không xác minh được" kèm nút Mở.
+    identity: process.env.CSC_LINK ? undefined : '-',
     gatekeeperAssess: false,
     entitlements: 'build/entitlements.mac.plist',
     entitlementsInherit: 'build/entitlements.mac.plist',
