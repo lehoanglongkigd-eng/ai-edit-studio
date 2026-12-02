@@ -20,6 +20,15 @@ ghi chú phát hành trên GitHub và hiện trong app của người dùng ("C�
 - **Xuất video nhanh gấp ~3 lần**: dựng song song nhiều khúc theo số nhân CPU, ảnh tĩnh chỉ giải mã một lần, trộn âm thanh song song với hình; tăng tốc GPU (Mac: VideoToolbox; Windows: NVIDIA NVENC / Intel Quick Sync / AMD AMF — tự dò, lỗi thì tự chuyển về mã hoá phần mềm).
 - **Bộ não Kiểu Edit**: tự học sau mỗi lần xuất video (bỏ qua bản AI chưa sửa và bản đã học), mỗi lần học/lưu đều cất phiên bản cũ — xem và **quay lại** bất kỳ phiên bản nào; **xuất/nạp cả bộ não (.aibrain)** để mang sang máy khác hoặc gửi đồng nghiệp.
 - Sửa lỗi **Học từ dự án** không lưu được (âm thầm thất bại) khi dự án dùng từ 2 kiểu chuyển cảnh hoặc có hiệu ứng phủ.
+- **Chỉnh trực tiếp trên khung hình**: bấm vào hình/chữ trong khung xem trước để chọn, kéo để dời, kéo góc để phóng to/thu nhỏ, núm xoay để xoay; chữ có thêm khung chỉnh cỡ chữ & bề rộng dòng; tự hút vào giữa khung.
+- **Bộ chỉnh màu**: phơi sáng, tương phản, vùng sáng/tối, nhiệt độ, tint, bão hoà, hue, fade, tối góc + 12 bộ lọc dựng sẵn (Tươi sáng, Ẩm thực, Sản phẩm trong, Da đẹp, Điện ảnh…) với cường độ; xem trước ≡ khi xuất.
+- **Proxy theo từng file**: chuột phải media → tạo proxy / không dùng proxy cho file đó; nhãn **P** trên file đã có bản nhẹ.
+- **Kết nối Claude**: dán API key, bấm Kiểm tra & kết nối (key mã hoá trong Keychain/DPAPI) → bật chế độ **Claude đạo diễn toàn bộ**: Claude chọn chữ lớn trên màn hình, sticker, chuyển cảnh và tông màu từng cảnh, lời kêu gọi cuối video.
+- **Copy style từ video mẫu** (tab Kiểu edit): kéo thả video mẫu → app đo nhịp cắt, tông màu; có Claude thì xem khung hình để chép cả kiểu phụ đề (phông, màu, viền, nền, tô từng từ, vị trí), chữ tiêu đề, mức dùng sticker, chuyển cảnh, hiệu ứng phủ, zoom, nhạc → tạo kiểu edit mới và chọn luôn cho lần dựng AI sau.
+- **Bộ nhận diện thương hiệu** (tab Thương hiệu): đọc guideline PDF bằng Claude hoặc tự nhập màu, phông (nạp file phông riêng), logo, slogan, hotline, quy tắc; xuất/nạp file **.aibrand** để chia sẻ. Khi dựng AI: phụ đề/tiêu đề theo phông & màu thương hiệu, logo suốt video, hotline cuối video.
+- **Sticker**: thư viện sticker vẽ sẵn (bán hàng, chỉ dẫn, mạng xã hội, emoji…), đổi màu theo thương hiệu, nạp sticker/ảnh PNG của bạn; chuyển động (nảy, lắc, nhịp tim, trôi…) và hiệu ứng bật vào.
+- **Kiểu chữ & template dựng sẵn**: 16 kiểu chữ có sẵn + kiểu chữ theo thương hiệu + **Lưu kiểu chữ này** để dùng lại; 8 template (combo giảm giá, flash sale, freeship, hotline, intro logo, theo dõi, mở hộp, tính năng) và **lưu cụm clip đang chọn thành template**.
+- **Nhạc**: mở YouTube Audio Library, Pixabay Music, TikTok Commercial Music Library / nhạc thịnh hành, YouTube Music ngay trong app (đăng nhập 1 lần, app nhớ) — bài tải về tự vào dự án kèm nhãn giấy phép. **Kiểm tra bản quyền** nhạc: giấy phép nguồn tải, mã ISRC/hãng đĩa, tên file, tuỳ chọn nhận diện bài hát bằng AudD; nhãn ✓ / © / ? trên từng file và cảnh báo khi xuất video có nhạc bản quyền.
 
 ## [0.4.2] — 2026-12-02
 Bản phát hành đầu tiên trên GitHub (gồm toàn bộ tính năng 0.4.0; v0.4.0 và v0.4.1 là các lần build thử bị lỗi, không có bộ cài).

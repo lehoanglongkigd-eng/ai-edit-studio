@@ -10,10 +10,12 @@ import { absPath, api, assetSrc, isDesktop } from '../api'
 import { editor, useEditor } from '../store/editor'
 
 /**
- * Video cần proxy: chỉ những video ĐANG nằm trên timeline (thư viện media chỉ hiện ảnh thu nhỏ, không phát),
- * xếp theo thứ tự xuất hiện → đoạn đầu video xem mượt sớm nhất.
+ * Video cần proxy: video ĐANG nằm trên timeline (thư viện media chỉ hiện ảnh thu nhỏ, không phát) mà nặng
+ * (hoặc mọi video khi chế độ 'all'), cộng file được bật proxy thủ công; xếp theo thứ tự xuất hiện
+ * → đoạn đầu video xem mượt sớm nhất. File tắt proxy thủ công thì bỏ qua.
  */
-export function proxyCandidates(p: Project, file: string | null): { path: string; width: number; height: number }[] {
+export function proxyCandidates(p: Project, file: string | null, mode: 'auto' | 'all' | 'off' = 'auto'): { path: string; width: number; height: number }[] {
+  if (mode === 'off') return []
   const firstUse = new Map<string, number>()
   for (const t of p.tracks)
     for (const c of t.clips) {
@@ -21,11 +23,14 @@ export function proxyCandidates(p: Project, file: string | null): { path: string
       const cur = firstUse.get(c.assetId)
       if (cur === undefined || c.start < cur) firstUse.set(c.assetId, c.start)
     }
-  const assets = p.assets.filter((a) => firstUse.has(a.id)).sort((a, b) => firstUse.get(a.id)! - firstUse.get(b.id)!)
+  const order = (a: Asset): number => firstUse.get(a.id) ?? Number.MAX_SAFE_INTEGER
+  const assets = p.assets
+    .filter((a) => a.kind === 'video' && a.proxy !== 'off' && (a.proxy === 'on' || (firstUse.has(a.id) && (mode === 'all' || needsProxy(a.kind, a.meta)))))
+    .sort((a, b) => order(a) - order(b))
   const seen = new Set<string>()
   const out: { path: string; width: number; height: number }[] = []
   for (const a of assets) {
-    if (/^(data:|https?:|blob:)/.test(a.path) || !needsProxy(a.kind, a.meta)) continue
+    if (/^(data:|https?:|blob:)/.test(a.path)) continue
     const path = absPath(a, file)
     if (seen.has(path)) continue
     seen.add(path)
@@ -39,6 +44,7 @@ export function useProxies(): void {
   const project = useEditor((s) => s.project)
   const file = useEditor((s) => s.file)
   const mode = useEditor((s) => s.proxyMode)
+  const epoch = useEditor((s) => s.proxyEpoch)
 
   useEffect(() => {
     if (!isDesktop) return
@@ -51,7 +57,7 @@ export function useProxies(): void {
   }, [])
 
   // tính lại khi media hoặc timeline đổi; chỉ gọi main khi danh sách thực sự khác
-  const items = useMemo(() => (project ? proxyCandidates(project, file) : []), [project?.assets, project?.tracks, file])
+  const items = useMemo(() => (project ? proxyCandidates(project, file, mode) : []), [project?.assets, project?.tracks, file, mode])
   const key = items.map((i) => i.path).join('\n')
   useEffect(() => {
     if (!isDesktop || mode === 'off' || !items.length) {
@@ -78,7 +84,7 @@ export function useProxies(): void {
       alive = false
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key, mode])
+  }, [key, mode, epoch])
 }
 
 /** Hàm chọn nguồn cho Player: proxy nếu có & đang bật, không thì file gốc */
@@ -86,15 +92,16 @@ export function usePreviewResolver(): (a: Asset) => string {
   const file = useEditor((s) => s.file)
   const proxies = useEditor((s) => s.proxies)
   const mode = useEditor((s) => s.proxyMode)
+  const view = useEditor((s) => s.proxyView)
   return useMemo(
     () =>
       (a: Asset): string => {
-        if (mode === 'auto' && a.kind === 'video') {
+        if (view && mode !== 'off' && a.kind === 'video' && a.proxy !== 'off') {
           const p = proxies[absPath(a, file)]
           if (p) return mediaUrl(p)
         }
         return assetSrc(a, file)
       },
-    [file, proxies, mode],
+    [file, proxies, mode, view],
   )
 }

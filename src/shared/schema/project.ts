@@ -102,6 +102,23 @@ export const ColorAdjustSchema = z.object({
   brightness: z.number().min(-1).max(1),
   contrast: z.number().min(0).max(3),
   saturation: z.number().min(0).max(3),
+  /** phơi sáng (stop) */
+  exposure: z.number().min(-2).max(2).optional(),
+  /** nhiệt độ màu: âm = lạnh, dương = ấm */
+  temperature: z.number().min(-1).max(1).optional(),
+  /** sắc độ: âm = xanh lá, dương = tím hồng */
+  tint: z.number().min(-1).max(1).optional(),
+  highlights: z.number().min(-1).max(1).optional(),
+  shadows: z.number().min(-1).max(1).optional(),
+  /** xoay tông màu (độ) */
+  hue: z.number().min(-180).max(180).optional(),
+  /** phai màu (nâng điểm đen) */
+  fade: z.number().min(0).max(1).optional(),
+  /** tối góc */
+  vignette: z.number().min(0).max(1).optional(),
+  /** bộ lọc có sẵn đã áp (id) & cường độ */
+  look: z.string().optional(),
+  lookAmount: z.number().min(0).max(1).optional(),
 })
 
 /** Siêu dữ liệu AI gắn trên clip — để người dùng biết chỗ nào AI làm & học từ chỉnh sửa */
@@ -119,6 +136,15 @@ export const AiInfoSchema = z.object({
 })
 
 /** Keyframe: t tính từ ĐẦU CLIP (µs); ease áp cho đoạn bắt đầu tại keyframe này */
+export const MotionTypeSchema = z.enum(['none', 'bounce', 'wobble', 'pulse', 'float', 'spin', 'shake'])
+export const MotionSchema = z.object({
+  type: MotionTypeSchema,
+  /** nảy vào khi xuất hiện */
+  pop: z.boolean().optional(),
+  /** độ mạnh (1 = chuẩn) */
+  amount: z.number().min(0).max(3).optional(),
+})
+
 export const KeyframeSchema = z.object({
   t: TimeUs,
   v: z.number(),
@@ -150,6 +176,8 @@ const visualProps = {
   kenBurns: KenBurnsSchema.optional(),
   transitionIn: TransitionSchema.optional(),
   keyframes: KeyframesSchema.optional(),
+  /** chuyển động có sẵn (sticker…): trải thành keyframe khi vẽ/xuất */
+  motion: MotionSchema.optional(),
 }
 
 export const VideoClipSchema = z.object({
@@ -296,6 +324,7 @@ export const TrackRoleSchema = z.enum([
   'subtitle',
   'title',
   'effect',
+  'sticker', // sticker / ảnh trang trí nằm trên chữ
 ])
 
 export const TrackSchema = z.object({
@@ -322,6 +351,20 @@ export const AssetMetaSchema = z.object({
   hasVideo: z.boolean(),
   codec: z.string().optional(),
   sizeBytes: z.number().int().min(0).optional(),
+})
+
+/** Kết quả kiểm tra bản quyền nhạc */
+export const MusicRightsSchema = z.object({
+  /** licensed = có giấy phép dùng · copyrighted = nhạc thương mại có bản quyền · unknown = chưa rõ */
+  status: z.enum(['licensed', 'copyrighted', 'unknown']),
+  note: z.string(),
+  /** căn cứ: giấy phép nguồn tải, thẻ trong file, tên file, nhận diện bài hát (AudD), người dùng tự đánh dấu */
+  basis: z.enum(['license', 'tags', 'filename', 'fingerprint', 'manual']),
+  title: z.string().optional(),
+  artist: z.string().optional(),
+  label: z.string().optional(),
+  link: z.string().optional(),
+  checkedAt: z.string(),
 })
 
 export const AssetOriginSchema = z.object({
@@ -372,6 +415,10 @@ export const AssetSchema = z.object({
   /** Mô tả nội dung (người dùng nhập hoặc AI thị giác) — dùng để khớp với kịch bản */
   description: z.string().optional(),
   eye: AssetEyeSchema.optional(),
+  /** proxy xem trước: 'on' = luôn tạo bản nhẹ, 'off' = không dùng proxy cho file này */
+  proxy: z.enum(['on', 'off']).optional(),
+  /** bản quyền nhạc (âm thanh) */
+  rights: MusicRightsSchema.optional(),
 })
 
 export const DirectiveTypeSchema = z.enum(['footage', 'image', 'video', 'text', 'music', 'note'])
@@ -425,6 +472,8 @@ export const ProjectSettingsSchema = z.object({
   /** 'auto' = thời lượng theo nội dung (voice/kịch bản). 'fixed' chỉ khi người dùng tự chọn. */
   durationMode: z.enum(['auto', 'fixed']),
   fixedDuration: DurationUs.optional(),
+  /** Bộ nhận diện thương hiệu đang dùng cho video này (id trong thư viện) */
+  brandId: z.string().optional(),
 })
 
 export const ProjectSchema = z.object({
@@ -463,6 +512,8 @@ export type Keyframe = z.infer<typeof KeyframeSchema>
 export type KeyframeProp = z.infer<typeof KeyframePropSchema>
 export type Keyframes = z.infer<typeof KeyframesSchema>
 export type ColorAdjust = z.infer<typeof ColorAdjustSchema>
+export type MotionType = z.infer<typeof MotionTypeSchema>
+export type Motion = z.infer<typeof MotionSchema>
 export type AiInfo = z.infer<typeof AiInfoSchema>
 export type VideoClip = z.infer<typeof VideoClipSchema>
 export type ImageClip = z.infer<typeof ImageClipSchema>
@@ -484,6 +535,7 @@ export type Track = z.infer<typeof TrackSchema>
 export type AssetKind = z.infer<typeof AssetKindSchema>
 export type AssetMeta = z.infer<typeof AssetMetaSchema>
 export type AssetOrigin = z.infer<typeof AssetOriginSchema>
+export type MusicRights = z.infer<typeof MusicRightsSchema>
 export type Asset = z.infer<typeof AssetSchema>
 export type AssetEye = z.infer<typeof AssetEyeSchema>
 export type Directive = z.infer<typeof DirectiveSchema>

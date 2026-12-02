@@ -6,6 +6,9 @@ import type { AutoEditRequest, EyeProgress, ProgressEvent, ScriptVariantInfo, Ta
 import type { PublicSettings } from '@shared/schema/settings'
 import type { AspectRatio } from '@shared/schema/project'
 import { api, cleanError, isDesktop } from '../api'
+import { ClaudeConnect, claudeReady } from './ClaudeConnect'
+import { useLibrary } from '../store/library'
+import { hydrateStickers } from '../lib/stickerInsert'
 import { editor, useEditor } from '../store/editor'
 import { Modal, Segmented, Toggle } from './ui'
 
@@ -123,6 +126,9 @@ export function AutoEditDialog() {
   const [useLlm, setUseLlm] = useState(true)
   const [useVision, setUseVision] = useState(true)
   const [smartSegments, setSmartSegments] = useState(true)
+  const brands = useLibrary((x) => x.brands)
+  const [brandId, setBrandId] = useState<string>(editor().project?.settings.brandId ?? '')
+  const [direct, setDirect] = useState(true)
   const [running, setRunning] = useState<string | null>(null)
   const [progress, setProgress] = useState(0)
   const [log, setLog] = useState<ProgressEvent[]>([])
@@ -231,9 +237,13 @@ export function AutoEditDialog() {
       smartSegments,
       voicePrep: { clean: cleanVoice, compactPauses },
       aroll: voiceMode === 'files' && hasVideoVoice && arollOn,
+      ...(brandId ? { brandId } : {}),
+      direct: direct && claudeReady(settings),
     }
     try {
       const r = await api.ai.autoEdit(req)
+      // sticker do Claude chọn: vẽ file PNG trước khi mở dự án
+      await hydrateStickers(r.project, r.file || null).catch(() => 0)
       editor().load(r.project, r.file || null)
       editor().set('activeStyleId', style.id)
       editor().set('dialog', null)
@@ -286,6 +296,7 @@ export function AutoEditDialog() {
         </>
       }
     >
+      <ClaudeConnect settings={settings} onChange={setSettings} compact={claudeReady(settings)} />
       <div className="step">
         <div className="step-num">1</div>
         <div>
@@ -524,6 +535,22 @@ export function AutoEditDialog() {
             />
           </div>
           <div className="hint" style={{ margin: '6px 0' }}>{style?.description}</div>
+          <div className="cols-2" style={{ margin: '8px 0' }}>
+            <select className="select" value={brandId} onChange={(e) => setBrandId(e.target.value)} title="Bộ nhận diện: phông, màu, logo, hotline, quy tắc guideline">
+              <option value="">Không dùng bộ nhận diện thương hiệu</option>
+              {brands.map((b) => (
+                <option key={b.id} value={b.id}>
+                  Thương hiệu: {b.name}
+                </option>
+              ))}
+            </select>
+            <Toggle
+              checked={direct && claudeReady(settings)}
+              disabled={!claudeReady(settings)}
+              onChange={setDirect}
+              label="Claude đạo diễn toàn bộ (chữ, sticker, chuyển cảnh, màu, lời kêu gọi)"
+            />
+          </div>
           <div style={{ display: 'flex', gap: 18, flexWrap: 'wrap' }}>
             <Toggle checked={useLlm} onChange={setUseLlm} label="AI đọc hiểu kịch bản (LLM)" />
             <Toggle checked={genFootage} onChange={setGenFootage} label="Tự tạo/tìm footage khi thiếu hoặc kịch bản yêu cầu" />

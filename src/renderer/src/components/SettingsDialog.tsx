@@ -461,13 +461,21 @@ export function SettingsDialog() {
       </Section>
       <Section title="Xem trước, xuất video & Bộ não Kiểu Edit">
         <Field label="Proxy xem trước">
-          <Toggle
-            checked={(s.preview?.proxy ?? 'auto') === 'auto'}
-            onChange={(v) => edit((x) => void (x.preview = { proxy: v ? 'auto' : 'off' }))}
-            label="Tự tạo bản nhẹ 540p cho video 4K / HEVC / ProRes / bitrate cao — xem & tua mượt"
+          <Select
+            value={s.preview?.proxy ?? 'auto'}
+            onChange={(v) => edit((x) => void (x.preview = { proxy: v as 'auto' | 'all' | 'off' }))}
+            options={[
+              { value: 'auto', label: 'Tự động — video 4K / HEVC / ProRes / bitrate cao' },
+              { value: 'all', label: 'Mọi video trên timeline' },
+              { value: 'off', label: 'Tắt — luôn xem file gốc' },
+            ]}
           />
         </Field>
-        <div className="hint">Proxy chạy nền, lưu trong bộ nhớ đệm của app. Xuất video luôn dùng file gốc, không giảm chất lượng.</div>
+        <ProxyStorage />
+        <div className="hint">
+          Proxy là bản nhẹ 540p tạo nền, chỉ dùng để xem & tua mượt; xuất video luôn dùng file gốc. Bật/tắt proxy cho từng file: chuột phải vào media trong
+          thư viện. Nút "Proxy" trên trình phát chuyển nhanh giữa proxy và file gốc.
+        </div>
         <Field label="Xuất video">
           <Toggle checked={s.render?.hardware !== false} onChange={(v) => edit((x) => void (x.render = { hardware: v }))} label="Tăng tốc phần cứng (GPU) nếu máy có" />
         </Field>
@@ -493,5 +501,35 @@ export function SettingsDialog() {
         </Field>
       </Section>
     </Modal>
+  )
+}
+
+function ProxyStorage() {
+  const [st, setSt] = useState<{ count: number; bytes: number } | null>(null)
+  const load = (): void => void api.media.proxyStats().then(setSt, () => setSt(null))
+  useEffect(load, [])
+  if (!st) return null
+  return (
+    <Field label="Bộ nhớ proxy">
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+        <span className="hint" style={{ margin: 0 }}>
+          {st.count} file · {(st.bytes / 1024 / 1024).toFixed(st.bytes > 1e9 ? 0 : 1)} MB
+        </span>
+        <button
+          className="btn sm"
+          disabled={!st.count}
+          onClick={async () => {
+            const n = await api.media.proxyClear()
+            editor().set('proxies', {})
+            editor().set('proxyQueued', 0)
+            editor().set('proxyEpoch', editor().proxyEpoch + 1)
+            editor().notify(`Đã xoá ${n} proxy — app sẽ tạo lại khi cần.`, 'success')
+            load()
+          }}
+        >
+          Xoá toàn bộ proxy
+        </button>
+      </div>
+    </Field>
   )
 }

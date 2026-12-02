@@ -2,6 +2,7 @@
  * Điều phối xuất video: âm thanh 1 lượt → video theo khúc → ghép concat + mux.
  * Không giới hạn thời lượng: khúc mặc định 60s, tự chia nhỏ khi một khúc mở quá nhiều media.
  */
+import { expandMotions } from '@shared/motion'
 import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { cpus } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -58,7 +59,8 @@ function adaptiveWindows(p: Project, base: Window[], overlays: Map<string, Overl
 }
 
 export async function exportProject(o: ExportOptions): Promise<string> {
-  const p = o.project
+  // chuyển động có sẵn (sticker…) → keyframe, giống Preview
+  const p = expandMotions(o.project)
   const total = projectDuration(p)
   if (total <= 0) throw new Error('Dự án trống — chưa có clip nào để xuất.')
   await mkdir(o.tmpDir, { recursive: true })

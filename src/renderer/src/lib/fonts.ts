@@ -31,11 +31,16 @@ export async function loadFonts(styles: Pick<TextStyle, 'fontFamily' | 'fontWeig
   const seen = new Set<string>()
   const jobs: Promise<unknown>[] = []
   for (const st of styles) {
-    if (!findFont(st.fontFamily)) continue
-    const spec = canvasFont(st, 40).replace(st.fontFamily, `"${firstFamily(st.fontFamily)}"`)
-    if (seen.has(spec)) continue
-    seen.add(spec)
-    jobs.push(document.fonts.load(spec, SAMPLE).catch(() => undefined))
+    // mọi họ phông trong chuỗi: phông thương hiệu (đã đăng ký) + phông dự phòng có sẵn trong app
+    for (const fam of st.fontFamily.split(',').map((x) => firstFamily(x)).filter(Boolean)) {
+      const f = findFont(`"${fam}"`)
+      if (!f && /^(sans-serif|serif|monospace|cursive|system-ui)$/i.test(fam)) continue
+      const w = f ? nearestWeight(f, st.fontWeight) : st.fontWeight
+      const spec = `${st.italic ? 'italic ' : ''}${w} 40px "${fam}"`
+      if (seen.has(spec)) continue
+      seen.add(spec)
+      jobs.push(document.fonts.load(spec, SAMPLE).catch(() => undefined))
+    }
   }
   await Promise.all(jobs)
   await document.fonts.ready

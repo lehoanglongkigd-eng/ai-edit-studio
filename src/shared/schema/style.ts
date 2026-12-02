@@ -70,6 +70,10 @@ export const EditingStyleSchema = z.object({
     /** 0..1 → mức zoom 1.0..1.3 */
     kenBurnsStrength: z.number().min(0).max(1),
     colorPreset: z.enum(['none', 'vivid', 'warm', 'cool', 'mono']),
+    /** Bộ lọc màu (id trong COLOR_LOOKS) — ưu tiên hơn colorPreset; chép từ video mẫu */
+    colorLook: z.string().optional(),
+    /** Mức dùng sticker (Claude đạo diễn dựa vào đây) */
+    stickers: z.enum(['none', 'few', 'many']).optional(),
     /** Hiệu ứng phủ toàn video AI tự thêm (hạt phim, viền điện ảnh, tối góc…) */
     overlays: z.array(z.object({ effect: EffectTypeSchema, intensity: z.number().min(0).max(1) })).optional(),
   }),

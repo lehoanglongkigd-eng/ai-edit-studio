@@ -66,6 +66,7 @@ const TRACK_NAMES: Record<TrackRole, string> = {
   subtitle: 'Phụ đề',
   title: 'Tiêu đề',
   effect: 'Hiệu ứng',
+  sticker: 'Sticker',
 }
 
 export function createTrack(type: TrackType, role: TrackRole, name?: string): Track {

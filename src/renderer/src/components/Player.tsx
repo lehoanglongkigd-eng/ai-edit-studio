@@ -6,10 +6,12 @@ import type { AspectRatio } from '@shared/schema/project'
 import { formatTimecode, frameUs } from '@shared/time'
 import { projectDuration, setAspectRatio } from '@shared/timeline/ops'
 import { visualSpans } from '@shared/timeline/render-model'
+import { expandMotions } from '@shared/motion'
 import { absPath } from '../api'
 import { usePreviewResolver } from '../lib/proxy'
 import { MediaPool, drawFrame, syncMedia } from '../lib/compositor'
 import { editor, useEditor } from '../store/editor'
+import { Stage } from './Stage'
 import { IconButton, Segmented } from './ui'
 
 const PREVIEW_SCALE = 0.5
@@ -32,11 +34,14 @@ export function Player() {
   const apply = useEditor((s) => s.apply)
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const pool = useMemo(() => new MediaPool(), [])
-  const spans = useMemo(() => visualSpans(project), [project])
+  // chuyển động có sẵn (sticker…) trải thành keyframe — giống hệt khi xuất video
+  const view = useMemo(() => expandMotions(project), [project])
+  const spans = useMemo(() => visualSpans(view), [view])
   // proxy nhẹ cho video nặng (nếu đã tạo xong), không thì file gốc
   const resolve = usePreviewResolver()
-  const proxyCount = useEditor((s) => (s.proxyMode === 'auto' ? project.assets.filter((a) => a.kind === 'video' && s.proxies[absPath(a, file)]).length : 0))
-  const proxyQueued = useEditor((s) => (s.proxyMode === 'auto' ? s.proxyQueued : 0))
+  const proxyCount = useEditor((s) => (s.proxyMode !== 'off' ? project.assets.filter((a) => a.kind === 'video' && a.proxy !== 'off' && s.proxies[absPath(a, file)]).length : 0))
+  const proxyQueued = useEditor((s) => (s.proxyMode !== 'off' ? s.proxyQueued : 0))
+  const proxyView = useEditor((s) => s.proxyView)
   const total = projectDuration(project)
   const [guides, setGuides] = useState(false)
   const W = project.settings.width
@@ -59,10 +64,10 @@ export function Player() {
       if (!cv) return
       const ctx = cv.getContext('2d')
       if (!ctx) return
-      drawFrame(ctx, project, t, pool, resolve, spans, { labels: true, scale: PREVIEW_SCALE })
-      syncMedia(project, t, isPlaying, pool, resolve, spans)
+      drawFrame(ctx, view, t, pool, resolve, spans, { labels: true, scale: PREVIEW_SCALE })
+      syncMedia(view, t, isPlaying, pool, resolve, spans)
     },
-    [project, pool, resolve, spans],
+    [view, pool, resolve, spans],
   )
 
   useEffect(() => {
@@ -120,16 +125,23 @@ export function Player() {
       <div className="panel-head">
         Trình phát
         <span className="spacer" />
-        {proxyQueued > 0 ? (
-          <span className="badge warn" title="Đang tạo bản nhẹ 540p cho video nặng (4K/HEVC…) để xem & tua mượt. Xuất video vẫn dùng file gốc.">
+        {proxyQueued > 0 && (
+          <span className="badge warn" title="Đang tạo bản nhẹ 540p để xem & tua mượt. Xuất video vẫn dùng file gốc.">
             Đang tạo proxy… còn {proxyQueued}
           </span>
-        ) : (
-          proxyCount > 0 && (
-            <span className="badge ok" title="Xem trước dùng bản nhẹ 540p cho video nặng. Xuất video vẫn dùng file gốc (tắt trong Cài đặt).">
-              Proxy {proxyCount}
-            </span>
-          )
+        )}
+        {proxyCount > 0 && (
+          <button
+            className={`badge badge-btn ${proxyView ? 'ok' : ''}`}
+            onClick={() => editor().set('proxyView', !proxyView)}
+            title={
+              proxyView
+                ? `Đang xem bằng proxy (bản nhẹ 540p) cho ${proxyCount} video — bấm để xem file gốc. Xuất video luôn dùng file gốc.`
+                : 'Đang xem file gốc — bấm để xem bằng proxy cho mượt.'
+            }
+          >
+            {proxyView ? `Proxy ${proxyCount}` : 'Xem file gốc'}
+          </button>
         )}
         <span className="badge">
           {W}×{H} · {project.settings.fps}fps
@@ -143,8 +155,8 @@ export function Player() {
             width={Math.round(W * PREVIEW_SCALE)}
             height={Math.round(H * PREVIEW_SCALE)}
             style={{ width: box.w, height: box.h, display: 'block' }}
-            onClick={() => editor().setPlaying(!editor().playing)}
           />
+          <Stage width={box.w} height={box.h} />
           {guides && project.settings.aspectRatio === '9:16' && <div className="safe-guide" style={{ left: '6%', right: '16%', top: '9%', bottom: '22%' }} title="Vùng an toàn TikTok/Reels" />}
           {guides && project.settings.aspectRatio === '16:9' && <div className="safe-guide" style={{ left: '5%', right: '5%', top: '5%', bottom: '5%' }} />}
         </div>

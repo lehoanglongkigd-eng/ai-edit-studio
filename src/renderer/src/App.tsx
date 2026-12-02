@@ -20,7 +20,10 @@ import { StyleManager } from './components/StyleManager'
 import { Timeline } from './components/Timeline'
 import { buildDemoProject } from './demo'
 import { editor, useEditor } from './store/editor'
+import { library } from './store/library'
+import { hydrateStickers } from './lib/stickerInsert'
 import { useProxies } from './lib/proxy'
+import { onMusicDownloaded } from './lib/music'
 
 /** Hỏi trước khi bỏ thay đổi chưa lưu */
 export function confirmDiscard(): boolean {
@@ -34,6 +37,11 @@ async function openProject(file?: string): Promise<void> {
   try {
     const r = await api.project.open(file)
     if (!r) return
+    // sticker thiếu file (vd chép dự án sang máy khác) → vẽ lại từ công thức
+    if (r.missing.length && (await hydrateStickers(r.project, r.file).catch(() => 0))) {
+      const fixed = new Set(r.project.assets.filter((a) => a.origin.provider === 'sticker' && a.origin.prompt).map((a) => a.id))
+      r.missing = r.missing.filter((id) => !fixed.has(id))
+    }
     editor().load(r.project, r.file, r.missing)
     if (r.missing.length) editor().notify(`${r.missing.length} media không tìm thấy (đã đổi chỗ/xoá?). Bấm "Tìm lại…" trên timeline.`, 'error')
     else if (r.warnings.length) editor().notify(`Mở dự án kèm ${r.warnings.length} cảnh báo:\n${r.warnings.slice(0, 3).join('\n')}`, 'info')
@@ -256,8 +264,12 @@ export function App() {
     }
   }, [])
 
+  // nhạc tải từ thư viện nhạc trong app → thêm vào dự án kèm nhãn giấy phép
+  useEffect(() => api.music.onDownloaded((d) => void onMusicDownloaded(d)), [])
+
   useEffect(() => {
     void api.app.info().then(setInfo)
+    void library().load().catch(() => undefined)
     void api.styles.list().then((list) => {
       editor().set('styles', list)
       if (!list.some((s) => s.id === editor().activeStyleId) && list[0]) editor().set('activeStyleId', list[0].id)

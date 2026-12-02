@@ -7,6 +7,8 @@ import { resolveAssetPath } from '@shared/paths'
 import type { Asset } from '@shared/schema/project'
 import { DEFAULT_SETTINGS, type PublicSettings } from '@shared/schema/settings'
 import type { EditingStyle } from '@shared/schema/style'
+import type { LibraryKind } from '@shared/library'
+import { MUSIC_SOURCES } from '@shared/music'
 import { BUILTIN_STYLES } from '@shared/styles/builtins'
 import { buildDemoProject } from './demo'
 
@@ -15,9 +17,10 @@ export const isDesktop = typeof window !== 'undefined' && Boolean(window.studio)
 function mockApi(): StudioApi {
   const progressSubs = new Set<(e: ProgressEvent) => void>()
   let styles: EditingStyle[] = [...BUILTIN_STYLES]
+  const lib: Partial<Record<LibraryKind, unknown[]>> = {}
   const settings: PublicSettings = {
     ...structuredClone(DEFAULT_SETTINGS),
-    secrets: { anthropic: false, llm: false, asr: false, tts: false, pexels: false, image: false, vision: false, fpt: false, elevenlabs: false, pixabay: false, replicate: false },
+    secrets: { anthropic: false, llm: false, asr: false, tts: false, pexels: false, image: false, vision: false, fpt: false, elevenlabs: false, pixabay: false, replicate: false, audd: false },
   }
   const desktopOnly = (): never => {
     throw new Error('Chức năng này chỉ có trong ứng dụng desktop (npm run dev).')
@@ -61,6 +64,8 @@ function mockApi(): StudioApi {
       onEyeProgress: () => () => undefined,
       proxies: async () => ({}),
       onProxyReady: () => () => undefined,
+      proxyStats: async () => ({ count: 0, bytes: 0 }),
+      proxyClear: async () => 0,
       inspectVoice: async (paths) => paths.map((p) => ({ path: p, isVideo: /\.(mp4|mov|mkv|webm)$/i.test(p), hasAudio: true, durationSec: 151, speechRatio: 0.62 })),
       pathForFile: () => '',
     },
@@ -151,11 +156,39 @@ function mockApi(): StudioApi {
       describeMedia: async () => desktopOnly(),
       redoScene: async () => desktopOnly(),
       scriptVariants: async () => [],
+      testClaude: async () => ({ ok: false, message: 'Chỉ có trên bản desktop.' }),
+      copyStyle: async () => desktopOnly(),
       detectWhisper: async () => null,
       onProgress: (cb) => {
         progressSubs.add(cb)
         return () => progressSubs.delete(cb)
       },
+    },
+    music: {
+      openLibrary: async () => desktopOnly(),
+      openExternal: async (id) => {
+        const src = MUSIC_SOURCES.find((s) => s.id === id)
+        if (src) window.open(src.url, '_blank', 'noopener')
+      },
+      checkRights: async () => desktopOnly(),
+      onDownloaded: () => () => undefined,
+    },
+    library: {
+      list: async (k) => lib[k] ?? [],
+      save: async (k, item) => {
+        lib[k] = [...(lib[k] ?? []).filter((x) => (x as { id: string }).id !== item.id), item]
+      },
+      remove: async (k, id) => {
+        lib[k] = (lib[k] ?? []).filter((x) => (x as { id: string }).id !== id)
+      },
+      stickerFile: async (_key, png) => `data:image/png;base64,${png}`,
+      customStickers: async () => [],
+      importStickers: async () => [],
+      removeSticker: async () => undefined,
+      importFile: async () => [],
+      importBrand: async () => null,
+      exportBrand: async () => null,
+      brandFromPdf: async () => desktopOnly(),
     },
     render: {
       exportVideo: async () => desktopOnly(),

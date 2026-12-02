@@ -1,8 +1,12 @@
-import { AlertTriangle, AudioLines, Brain, FileAudio, GraduationCap, ImagePlus, Mic, RefreshCw, Sparkles, Type, Video, Wand2 } from 'lucide-react'
+import { AlertTriangle, AudioLines, BookmarkPlus, Brain, FileAudio, GraduationCap, ImagePlus, Mic, RefreshCw, Sparkles, Type, Video, Wand2 } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { ASPECT_PRESETS, resolveLayout } from '@shared/aspect'
 import { dirnameOf } from '@shared/paths'
-import type { AspectRatio, AudioClip, Clip, EffectClip, Fit, KeyframeProp, Project, TextAnimationType, TextClip, TextKind, Track, TransitionType, VisualClip } from '@shared/schema/project'
+import type { AspectRatio, AudioClip, Clip, EffectClip, Fit, KeyframeProp, MotionType, Project, TextAnimationType, TextClip, TextKind, Track, TransitionType, VisualClip } from '@shared/schema/project'
+import { MOTION_LABEL } from '@shared/motion'
+import { newId } from '@shared/ids'
+import type { TextPreset } from '@shared/library'
+import { library } from '../store/library'
 import { evalKeyframes, keyframeAt, keyframeTimes, removeKeyframe, setKeyframe } from '@shared/timeline/keyframes'
 import { formatClock, sec } from '@shared/time'
 import { assetFromProbe, defaultTransform } from '@shared/timeline/factory'
@@ -18,6 +22,7 @@ import { FontPicker } from './FontPicker'
 import { findFont, nearestWeight } from '@shared/fonts'
 
 const WEIGHT_LABEL: Record<number, string> = { 400: 'Thường', 500: 'Vừa', 600: 'Hơi đậm', 700: 'Đậm', 800: 'Rất đậm', 900: 'Đậm nhất' }
+import { ColorPanel } from './ColorPanel'
 import { ColorField, Field, Section, Segmented, Select, Slider, Toggle, pct, secs } from './ui'
 
 
@@ -319,6 +324,7 @@ function VisualInspector({ clip, track, project }: { clip: VisualClip; track: Tr
           </Field>
         )}
       </Section>
+      <MotionSection clip={clip} />
       <Section title="Hiệu ứng & màu">
         <Field label="Zoom chậm">
           <Toggle
@@ -344,18 +350,88 @@ function VisualInspector({ clip, track, project }: { clip: VisualClip; track: Tr
             </Field>
           </>
         )}
-        <Field label="Độ sáng">
-          <Slider value={clip.color?.brightness ?? 0} min={-0.5} max={0.5} step={0.01} onChange={(v) => upd('Độ sáng', { color: { brightness: v, contrast: clip.color?.contrast ?? 1, saturation: clip.color?.saturation ?? 1 } }, 'br')} />
-        </Field>
-        <Field label="Tương phản">
-          <Slider value={clip.color?.contrast ?? 1} min={0.5} max={1.8} step={0.01} onChange={(v) => upd('Tương phản', { color: { brightness: clip.color?.brightness ?? 0, contrast: v, saturation: clip.color?.saturation ?? 1 } }, 'ct')} />
-        </Field>
-        <Field label="Bão hoà">
-          <Slider value={clip.color?.saturation ?? 1} min={0} max={2} step={0.01} onChange={(v) => upd('Bão hoà', { color: { brightness: clip.color?.brightness ?? 0, contrast: clip.color?.contrast ?? 1, saturation: v } }, 'sat')} />
-        </Field>
       </Section>
+      <ColorPanel clip={clip} />
       <AiBox clip={clip} />
     </>
+  )
+}
+
+const MOTIONS = (Object.keys(MOTION_LABEL) as MotionType[]).map((m) => ({ value: m, label: MOTION_LABEL[m] }))
+
+/** Chuyển động có sẵn (sticker, logo, ảnh, video): nhún nhảy, lắc lư, phập phồng… + nảy vào */
+function MotionSection({ clip }: { clip: VisualClip }) {
+  const upd = useUpd(clip)
+  const m = clip.motion
+  const set = (next: { type?: MotionType; pop?: boolean; amount?: number }, key?: string): void => {
+    const merged = { type: m?.type ?? 'none', pop: m?.pop ?? false, amount: m?.amount ?? 1, ...next }
+    const empty = merged.type === 'none' && !merged.pop
+    upd('Chuyển động', { motion: empty ? null : { type: merged.type, pop: merged.pop, amount: merged.amount } }, key)
+  }
+  return (
+    <Section title="Chuyển động">
+      <Field label="Kiểu">
+        <Select<MotionType> value={m?.type ?? 'none'} options={MOTIONS} onChange={(v) => set({ type: v })} />
+      </Field>
+      {m && m.type !== 'none' && (
+        <Field label="Mức">
+          <Slider value={m.amount ?? 1} min={0.2} max={3} step={0.05} onChange={(v) => set({ amount: v }, 'motion-amt')} format={pct} parse={(s) => Number(s) / 100} />
+        </Field>
+      )}
+      <Field label="Nảy vào">
+        <Toggle checked={Boolean(m?.pop)} onChange={(v) => set({ pop: v })} label="Phóng to rồi bật về khi xuất hiện" />
+      </Field>
+    </Section>
+  )
+}
+
+function SaveTextPreset({ clip }: { clip: TextClip }) {
+  const [name, setName] = useState<string | null>(null)
+  const save = async (): Promise<void> => {
+    const n = (name ?? '').trim() || clip.text.split('\n')[0].slice(0, 24) || 'Kiểu chữ'
+    const preset: TextPreset = {
+      id: newId('tp'),
+      name: n,
+      kind: clip.kind,
+      sample: clip.text.split('\n')[0].slice(0, 40) || n,
+      style: JSON.parse(JSON.stringify(clip.style)) as TextClip['style'],
+      transform: { x: clip.transform.x, y: clip.transform.y, scale: clip.transform.scale },
+      ...(clip.animationIn ? { animationIn: { ...clip.animationIn } } : {}),
+      ...(clip.animationOut ? { animationOut: { ...clip.animationOut } } : {}),
+      createdAt: new Date().toISOString(),
+    }
+    try {
+      await library().save('textPresets', preset)
+      editor().notify(`Đã lưu kiểu chữ "${n}" — xem ở tab Văn bản › Kiểu của tôi.`, 'success')
+      setName(null)
+    } catch (e) {
+      editor().notify(`Không lưu được kiểu chữ: ${cleanError(e)}`, 'error')
+    }
+  }
+  if (name === null)
+    return (
+      <button className="btn sm block" style={{ marginTop: 8 }} onClick={() => setName('')}>
+        <BookmarkPlus size={12} /> Lưu kiểu chữ này
+      </button>
+    )
+  return (
+    <div style={{ display: 'flex', gap: 6, marginTop: 8 }}>
+      <input
+        className="input"
+        autoFocus
+        placeholder="Tên kiểu chữ…"
+        value={name}
+        onChange={(e) => setName(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') void save()
+          if (e.key === 'Escape') setName(null)
+        }}
+        style={{ flex: 1, minWidth: 0 }}
+      />
+      <button className="btn sm primary" onClick={() => void save()}>
+        Lưu
+      </button>
+    </div>
   )
 }
 
@@ -378,7 +454,7 @@ function TextInspector({ clip, project }: { clip: TextClip; project: Project }) 
   return (
     <>
       <Section title={<span><Type size={12} /> Văn bản</span>} right={<span className="badge">{formatClock(clip.duration)}</span>}>
-        <textarea className="textarea" value={clip.text} onChange={(e) => upd('Sửa chữ', { text: e.target.value }, 'text')} rows={3} />
+        <textarea className="textarea" data-text-edit value={clip.text} onChange={(e) => upd('Sửa chữ', { text: e.target.value }, 'text')} rows={3} />
         <Field label="Loại">
           <Select<TextKind>
             value={clip.kind}
@@ -454,6 +530,7 @@ function TextInspector({ clip, project }: { clip: TextClip; project: Project }) 
           </Field>
         )}
         {st.highlight && <div className="hint">{clip.words?.length ? `Theo mốc ${clip.words.length} từ của voice.` : 'Chưa có mốc từ của voice — chia đều theo số ký tự.'}</div>}
+        <SaveTextPreset clip={clip} />
       </Section>
       <LayoutSection clip={clip} ar={project.settings.aspectRatio} withFit={false} />
       <Section title="Hoạt ảnh">
@@ -747,7 +824,7 @@ export function Inspector() {
       )
   }
   return (
-    <div className="panel">
+    <div className="panel inspector">
       <div className="panel-head">{ref ? 'Thuộc tính' : selection.length > 1 ? 'Nhiều clip' : 'Chi tiết dự án'}</div>
       <div className="panel-body">{body}</div>
     </div>

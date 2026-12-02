@@ -1,6 +1,6 @@
 /** Cầu nối an toàn: chỉ lộ các hàm trong StudioApi cho renderer qua window.studio */
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
-import { IPC, type EyeProgress, type ProxyEvent, type ProgressEvent, type StudioApi, type UpdateStatus } from '@shared/ipc'
+import { IPC, type EyeProgress, type MusicDownload, type ProxyEvent, type ProgressEvent, type StudioApi, type UpdateStatus } from '@shared/ipc'
 
 const inv =
   <A extends unknown[], R>(ch: string) =>
@@ -52,6 +52,8 @@ const api: StudioApi = {
     onEyeProgress: sub<EyeProgress>(IPC.eyeProgress),
     proxies: inv(IPC.mediaProxies),
     onProxyReady: sub<ProxyEvent>(IPC.proxyReady),
+    proxyStats: inv(IPC.mediaProxyStats),
+    proxyClear: inv(IPC.mediaProxyClear),
     pathForFile: (file: File) => webUtils.getPathForFile(file),
   },
   project: {
@@ -87,8 +89,29 @@ const api: StudioApi = {
     describeMedia: inv(IPC.describeMedia),
     redoScene: inv(IPC.redoScene),
     scriptVariants: inv(IPC.scriptVariants),
+    testClaude: inv(IPC.testClaude),
+    copyStyle: inv(IPC.copyStyle),
     detectWhisper: inv(IPC.asrDetect),
     onProgress: sub<ProgressEvent>(IPC.aiProgress),
+  },
+  music: {
+    openLibrary: inv(IPC.musicOpenLibrary),
+    openExternal: inv(IPC.musicOpenExternal),
+    checkRights: inv(IPC.musicCheckRights),
+    onDownloaded: sub<MusicDownload>(IPC.musicDownloaded),
+  },
+  library: {
+    list: inv(IPC.libList),
+    save: inv(IPC.libSave),
+    remove: inv(IPC.libRemove),
+    stickerFile: inv(IPC.libStickerFile),
+    customStickers: inv(IPC.libCustomStickers),
+    importStickers: inv(IPC.libImportStickers),
+    removeSticker: inv(IPC.libRemoveSticker),
+    importFile: inv(IPC.libImportFile),
+    importBrand: inv(IPC.libImportBrand),
+    exportBrand: inv(IPC.libExportBrand),
+    brandFromPdf: inv(IPC.libBrandFromPdf),
   },
   render: {
     exportVideo: inv(IPC.exportVideo),

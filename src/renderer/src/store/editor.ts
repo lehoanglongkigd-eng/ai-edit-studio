@@ -14,7 +14,7 @@ import { findClip, projectDuration } from '@shared/timeline/ops'
 enablePatches()
 setAutoFreeze(true)
 
-export type Panel = 'media' | 'audio' | 'text' | 'effects' | 'transitions' | 'styles' | 'ai'
+export type Panel = 'media' | 'audio' | 'text' | 'stickers' | 'templates' | 'effects' | 'transitions' | 'brand' | 'styles' | 'ai'
 export type DialogName = null | 'autoEdit' | 'styles' | 'export' | 'settings'
 
 interface HistoryEntry {
@@ -57,8 +57,12 @@ export interface EditorState {
   busy: string | null
   /** trạng thái tự cập nhật ứng dụng */
   update: UpdateStatus | null
-  /** proxy xem trước: 'auto' = tự tạo cho video nặng */
-  proxyMode: 'auto' | 'off'
+  /** proxy xem trước: 'auto' = tự tạo cho video nặng, 'all' = mọi video */
+  proxyMode: 'auto' | 'all' | 'off'
+  /** Player đang xem bằng proxy (true) hay file gốc */
+  proxyView: boolean
+  /** tăng khi xoá proxy → yêu cầu tạo lại */
+  proxyEpoch: number
   /** đường dẫn gốc → proxy đã sẵn sàng */
   proxies: Record<string, string>
   /** số proxy đang chờ tạo */
@@ -102,6 +106,8 @@ export const useEditor = create<EditorState>((set, get) => ({
   busy: null,
   update: null,
   proxyMode: 'auto',
+  proxyView: true,
+  proxyEpoch: 0,
   proxies: {},
   proxyQueued: 0,
 

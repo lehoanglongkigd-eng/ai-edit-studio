@@ -1,15 +1,26 @@
-import { Brain, Clapperboard, Eye, FileUp, Film, FolderOpen, GraduationCap, Music, Palette, Plus, Shuffle, Sparkles, Type, Wand2 } from 'lucide-react'
-import { useMemo, useState, type ReactElement } from 'react'
-import type { Asset, AssetEye, EffectType, TextKind, TransitionType } from '@shared/schema/project'
+import { Brain, Clapperboard, Copy, Eye, FileUp, Film, FolderOpen, Gauge, GraduationCap, LayoutTemplate, Loader2, Music, Palette, Plus, ShieldCheck, Shuffle, Sparkles, Sticker, SwatchBook, Type, Wand2 } from 'lucide-react'
+import { useEffect, useMemo, useState, type MouseEvent as ReactMouseEvent, type ReactElement } from 'react'
+import type { Asset, AssetEye, EffectType, TransitionType } from '@shared/schema/project'
 import { EYE_ROLE_LABEL, EYE_ROLE_SHORT } from '@shared/eye'
 import { learnStyle } from '@shared/styles/learn'
 import { formatClock, sec } from '@shared/time'
-import { assetFromProbe, createEffectClip, createTextClip, defaultTextStyle } from '@shared/timeline/factory'
+import { assetFromProbe, createEffectClip } from '@shared/timeline/factory'
 import { addAsset, ensureTrack, findClip, insertMedia, placeClip } from '@shared/timeline/ops'
-import { api, cleanError, isDesktop } from '../api'
+import { absPath, api, cleanError, isDesktop } from '../api'
+import { ContextMenu, type MenuItem } from './ContextMenu'
 import { describeAllMedia, learnFromProject } from '../lib/actions'
 import { useThumb } from '../lib/media'
 import { editor, useEditor, type Panel } from '../store/editor'
+import { activeBrand, library, useLibrary } from '../store/library'
+import type { TextPreset } from '@shared/library'
+import { addTextPreset, brandTextPresets, BUILTIN_TEXT_PRESETS, presetCss } from '../lib/textPresets'
+import { loadFonts } from '../lib/fonts'
+import { StickerTab } from './StickerTab'
+import { BrandTab } from './BrandTab'
+import { ClaudeConnect } from './ClaudeConnect'
+import { MusicTab, rightsBadge } from './MusicTab'
+import { checkAssetsRights, markLicensed } from '../lib/music'
+import { TemplatesTab } from './TemplatesTab'
 import { TransitionThumb } from './TransitionThumb'
 import { GROUP_LABEL, TRANSITION_CATALOG, type TransitionGroup } from '@shared/timeline/transitions'
 import { EFFECT_CATALOG } from '@shared/timeline/effects'
@@ -19,8 +30,11 @@ const TABS: { id: Panel; label: string; icon: ReactElement }[] = [
   { id: 'media', label: 'Media', icon: <Film size={17} /> },
   { id: 'audio', label: 'Âm thanh', icon: <Music size={17} /> },
   { id: 'text', label: 'Văn bản', icon: <Type size={17} /> },
+  { id: 'stickers', label: 'Sticker', icon: <Sticker size={17} /> },
+  { id: 'templates', label: 'Template', icon: <LayoutTemplate size={17} /> },
   { id: 'effects', label: 'Hiệu ứng', icon: <Palette size={17} /> },
   { id: 'transitions', label: 'Chuyển cảnh', icon: <Shuffle size={17} /> },
+  { id: 'brand', label: 'Thương hiệu', icon: <SwatchBook size={17} /> },
   { id: 'styles', label: 'Kiểu edit', icon: <Clapperboard size={17} /> },
   { id: 'ai', label: 'AI dựng', icon: <Sparkles size={17} /> },
 ]
@@ -46,19 +60,76 @@ function MediaItem({ asset, file }: { asset: Asset; file: string | null }) {
   const thumb = useThumb(asset, file)
   const apply = useEditor((s) => s.apply)
   const badge = ORIGIN_BADGE[asset.origin.type]
+  const rb = asset.kind === 'audio' ? rightsBadge(asset.rights?.status) : null
+  const abs = absPath(asset, file)
+  const proxyReady = useEditor((s) => asset.kind === 'video' && s.proxyMode !== 'off' && asset.proxy !== 'off' && Boolean(s.proxies[abs]))
+  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null)
+  const setProxy = (v: Asset['proxy']): void =>
+    apply(v === 'on' ? 'Bật proxy cho file' : v === 'off' ? 'Tắt proxy cho file' : 'Proxy tự động', (d) => {
+      const a = d.assets.find((x) => x.id === asset.id)
+      if (!a) return
+      if (v) a.proxy = v
+      else delete a.proxy
+    })
+  const items: MenuItem[] = [
+    { label: 'Thêm vào timeline tại đầu phát', icon: <Plus size={13} />, onClick: () => apply('Thêm media', (d) => void insertMedia(d, asset, editor().playhead)) },
+    ...(asset.kind === 'audio' && asset.origin.type !== 'tts'
+      ? ([
+          { separator: true, label: '' },
+          {
+            label: 'Kiểm tra bản quyền',
+            icon: <ShieldCheck size={13} />,
+            disabled: !isDesktop,
+            onClick: () =>
+              void checkAssetsRights([asset], false).then(
+                ({ rights }) => {
+                  const r = rights.get(asset.id)
+                  if (r) editor().notify(`${asset.name}: ${r.note}`, r.status === 'copyrighted' ? 'error' : 'info')
+                },
+                (e) => editor().notify(cleanError(e), 'error'),
+              ),
+          },
+          { label: 'Đánh dấu: đã có giấy phép dùng nhạc này', onClick: () => markLicensed(asset.id, 'Người dùng xác nhận đã có giấy phép (tự sáng tác / đã mua / thư viện miễn phí)') },
+        ] as MenuItem[])
+      : []),
+    ...(asset.kind === 'video'
+      ? ([
+          { separator: true, label: '' },
+          {
+            label: proxyReady ? 'Proxy: đã có bản nhẹ 540p ✓' : asset.proxy === 'on' ? 'Proxy: đang tạo…' : 'Tạo proxy cho file này (bản nhẹ 540p)',
+            icon: <Gauge size={13} />,
+            disabled: proxyReady || asset.proxy === 'on' || editor().proxyMode === 'off',
+            onClick: () => setProxy('on'),
+          },
+          asset.proxy === 'off'
+            ? { label: 'Dùng lại proxy tự động', onClick: () => setProxy(undefined) }
+            : { label: 'Không dùng proxy cho file này', onClick: () => setProxy('off') },
+        ] as MenuItem[])
+      : []),
+    ...(isDesktop && !/^(data:|https?:|blob:)/.test(asset.path) ? [{ separator: true, label: '' }, { label: 'Hiện trong thư mục', icon: <FolderOpen size={13} />, onClick: () => void api.render.reveal(abs) }] : []),
+  ]
   return (
     <div
       className="media-item"
+      onContextMenu={(e) => {
+        e.preventDefault()
+        setMenu({ x: e.clientX, y: e.clientY })
+      }}
       draggable
       onDragStart={(e) => {
         e.dataTransfer.setData(ASSET_DRAG_TYPE, asset.id)
         e.dataTransfer.effectAllowed = 'copy'
       }}
-      title={`${asset.name}${asset.eye ? `\n${eyeSummary(asset.eye)}` : ''}${asset.description ? `\nAI thấy: ${asset.description}` : ''}${asset.origin.prompt ? `\nPrompt: ${asset.origin.prompt}` : ''}${asset.origin.license ? `\n${asset.origin.license}` : ''}`}
+      title={`${asset.name}${asset.eye ? `\n${eyeSummary(asset.eye)}` : ''}${asset.description ? `\nAI thấy: ${asset.description}` : ''}${asset.origin.prompt ? `\nPrompt: ${asset.origin.prompt}` : ''}${asset.origin.license ? `\n${asset.origin.license}` : ''}${asset.rights ? `\nBản quyền: ${asset.rights.note}` : ''}`}
       onDoubleClick={() => apply('Thêm media', (d) => void insertMedia(d, asset, editor().playhead))}
     >
       {thumb ? <img src={thumb} /> : <div className="ph">{asset.kind === 'audio' ? <Music size={22} /> : <Film size={22} />}</div>}
       {badge && <span className={`badge ${badge[1]} tag`}>{badge[0]}</span>}
+      {rb && (
+        <span className={`badge ${rb[1]} rights-badge`} title={`${rb[2]}: ${asset.rights?.note ?? ''}`}>
+          {rb[0]} {rb[2]}
+        </span>
+      )}
       {asset.eye ? (
         <span className={`badge seen ${asset.eye.role === 'talking' ? 'accent' : asset.eye.role === 'edited' ? 'warn' : 'ai'}`} title={eyeSummary(asset.eye)}>
           👁 {EYE_ROLE_SHORT[asset.eye.role]}
@@ -69,10 +140,16 @@ function MediaItem({ asset, file }: { asset: Asset; file: string | null }) {
       <button className="add" title="Thêm vào timeline tại đầu phát" onClick={() => apply('Thêm media', (d) => void insertMedia(d, asset, editor().playhead))}>
         <Plus size={14} />
       </button>
+      {proxyReady && (
+        <span className="badge ok proxy-badge" title="Đã có proxy 540p — xem & tua mượt (xuất vẫn dùng file gốc)">
+          P
+        </span>
+      )}
       <div className="meta">
         <span>{asset.name}</span>
         {asset.meta.duration ? <span>{formatClock(asset.meta.duration, 0)}</span> : null}
       </div>
+      {menu && <ContextMenu x={menu.x} y={menu.y} items={items} onClose={() => setMenu(null)} />}
     </div>
   )
 }
@@ -152,53 +229,75 @@ function MediaTab({ kinds }: { kinds: Asset['kind'][] }) {
   )
 }
 
-const TEXT_PRESETS: { kind: TextKind; label: string; sample: string; patch?: (s: ReturnType<typeof defaultTextStyle>) => void }[] = [
-  { kind: 'title', label: 'Tiêu đề lớn', sample: 'Tiêu đề' },
-  { kind: 'subtitle', label: 'Phụ đề', sample: 'Phụ đề mặc định' },
-  {
-    kind: 'caption',
-    label: 'Chữ có nền',
-    sample: 'Chú thích',
-    patch: (s) => {
-      s.fontSize = 46
-      s.stroke = { color: '#000000', width: 0 }
-      s.background = { color: 'rgba(0,0,0,0.65)', padding: 14, radius: 8 }
-    },
-  },
-  {
-    kind: 'lower-third',
-    label: 'Lower third',
-    sample: 'Tên nhân vật',
-    patch: (s) => {
-      s.fontSize = 44
-      s.align = 'left'
-      s.stroke = { color: '#000000', width: 0 }
-      s.background = { color: 'rgba(34,199,184,0.9)', padding: 12, radius: 4 }
-      s.color = '#06201d'
-    },
-  },
-]
+function PresetCard({ p, onContext }: { p: TextPreset; onContext?: (e: ReactMouseEvent) => void }) {
+  return (
+    <div className="preset text-preset" onClick={() => addTextPreset(p)} onContextMenu={onContext} title={`${p.name} — bấm để thêm tại đầu phát`}>
+      <div style={presetCss(p.style, p.kind === 'subtitle' ? 13 : 17)}>{p.sample.split('\n')[0]}</div>
+      <small>{p.name}</small>
+    </div>
+  )
+}
 
 function TextTab() {
-  const apply = useEditor((s) => s.apply)
-  const add = (p: (typeof TEXT_PRESETS)[number]): void => {
-    const s = editor()
-    const ar = s.project!.settings.aspectRatio
-    const c = createTextClip(p.sample, s.playhead, { kind: p.kind, aspectRatio: ar })
-    p.patch?.(c.style)
-    if (p.kind === 'lower-third') c.transform = { ...c.transform, x: 0.3, y: ar === '9:16' ? 0.62 : 0.78 }
-    apply('Thêm chữ', (d) => void placeClip(d, c, ensureTrack(d, 'text', p.kind === 'subtitle' ? 'subtitle' : 'title').id))
-    s.select([c.id])
-  }
+  const brandId = useEditor((s) => s.project?.settings.brandId)
+  const { brands, textPresets: mine } = useLibrary()
+  const brand = activeBrand(brandId, brands)
+  const [menu, setMenu] = useState<{ x: number; y: number; id: string } | null>(null)
+  const brandPresets = useMemo(() => (brand ? brandTextPresets(brand) : []), [brand])
+  useEffect(() => {
+    void loadFonts([...BUILTIN_TEXT_PRESETS, ...brandPresets, ...mine].map((p) => p.style))
+  }, [brandPresets, mine])
   return (
-    <div className="preset-grid">
-      {TEXT_PRESETS.map((p) => (
-        <div key={p.label} className="preset" onClick={() => add(p)}>
-          <div style={{ fontWeight: 800, fontSize: p.kind === 'title' ? 18 : 13 }}>{p.sample}</div>
-          <small>{p.label}</small>
-        </div>
-      ))}
-    </div>
+    <>
+      {brand && (
+        <>
+          <div className="preset-group" style={{ marginTop: 0 }}>
+            Thương hiệu · <span style={{ color: brand.primary }}>{brand.name}</span>
+          </div>
+          <div className="preset-grid">
+            {brandPresets.map((p) => (
+              <PresetCard key={p.id} p={p} />
+            ))}
+          </div>
+        </>
+      )}
+      {mine.length > 0 && (
+        <>
+          <div className="preset-group">Kiểu của tôi</div>
+          <div className="preset-grid">
+            {mine.map((p) => (
+              <PresetCard
+                key={p.id}
+                p={p}
+                onContext={(e) => {
+                  e.preventDefault()
+                  setMenu({ x: e.clientX, y: e.clientY, id: p.id })
+                }}
+              />
+            ))}
+          </div>
+        </>
+      )}
+      <div className="preset-group" style={brand || mine.length ? undefined : { marginTop: 0 }}>
+        Kiểu có sẵn
+      </div>
+      <div className="preset-grid">
+        {BUILTIN_TEXT_PRESETS.map((p) => (
+          <PresetCard key={p.id} p={p} />
+        ))}
+      </div>
+      <div className="hint" style={{ marginTop: 10 }}>
+        Muốn lưu kiểu chữ riêng: chọn một clip chữ → bảng bên phải → <b>Lưu kiểu chữ này</b>.
+      </div>
+      {menu && (
+        <ContextMenu
+          x={menu.x}
+          y={menu.y}
+          onClose={() => setMenu(null)}
+          items={[{ label: 'Xoá kiểu chữ này', danger: true, onClick: () => void library().remove('textPresets', menu.id) }]}
+        />
+      )}
+    </>
   )
 }
 
@@ -293,6 +392,7 @@ function StylesTab() {
 
   return (
     <>
+      <CopyStyleBox />
       <div className="hint" style={{ marginBottom: 8 }}>Kiểu edit dùng cho lần dựng AI tiếp theo:</div>
       {styles.map((s) => (
         <div key={s.id} className={`list-item ${s.id === active ? 'on' : ''}`} onClick={() => editor().set('activeStyleId', s.id)} style={{ alignItems: 'flex-start' }}>
@@ -320,9 +420,81 @@ function StylesTab() {
   )
 }
 
+const VIDEO_EXTS = ['mp4', 'mov', 'm4v', 'mkv', 'webm']
+
+/** Bỏ video mẫu vào → app chép phong cách dựng thành kiểu edit mới và chọn luôn cho lần dựng AI sau */
+function CopyStyleBox() {
+  const active = useEditor((s) => s.activeStyleId)
+  const [busy, setBusy] = useState<string | null>(null)
+  const [over, setOver] = useState(false)
+  const [last, setLast] = useState<{ name: string; changes: string[]; usedClaude: boolean } | null>(null)
+
+  const run = async (path: string): Promise<void> => {
+    if (busy) return
+    const name = path.split(/[\\/]/).pop() ?? path
+    setBusy(name)
+    setLast(null)
+    try {
+      const r = await api.ai.copyStyle(path, active ?? undefined)
+      editor().set('styles', [...editor().styles.filter((s) => s.id !== r.style.id), r.style])
+      editor().set('activeStyleId', r.style.id)
+      setLast({ name: r.style.name, changes: r.changes, usedClaude: r.usedClaude })
+      editor().notify(`Đã tạo kiểu edit "${r.style.name}" và chọn cho lần dựng AI tiếp theo.`, 'success')
+    } catch (e) {
+      editor().notify(cleanError(e), 'error')
+    } finally {
+      setBusy(null)
+    }
+  }
+  const pick = async (): Promise<void> => {
+    const files = await api.dialog.openFiles({ title: 'Chọn video mẫu để copy style', filters: [{ name: 'Video', extensions: VIDEO_EXTS }] })
+    if (files[0]) await run(files[0])
+  }
+  return (
+    <div style={{ marginBottom: 12 }}>
+      <div
+        className={`copy-drop ${over ? 'over' : ''} ${busy ? 'busy' : ''}`}
+        onClick={() => !busy && isDesktop && void pick()}
+        onDragOver={(e) => {
+          if (![...e.dataTransfer.types].includes('Files')) return
+          e.preventDefault()
+          setOver(true)
+        }}
+        onDragLeave={() => setOver(false)}
+        onDrop={(e) => {
+          e.preventDefault()
+          setOver(false)
+          const f = [...e.dataTransfer.files].find((x) => VIDEO_EXTS.includes(x.name.split('.').pop()?.toLowerCase() ?? ''))
+          const path = f ? api.media.pathForFile(f) : ''
+          if (path) void run(path)
+          else editor().notify('Hãy thả một file video (mp4, mov…)', 'error')
+        }}
+      >
+        {busy ? <Loader2 size={20} className="spin" color="var(--accent)" /> : <Copy size={20} color="var(--accent)" />}
+        <div style={{ minWidth: 0 }}>
+          <b>{busy ? 'Đang xem video mẫu…' : 'Copy style từ video mẫu'}</b>
+          <div className="hint">{busy ? `${busy} — đo nhịp cắt, tông màu, cho Claude xem khung hình…` : 'Kéo thả hoặc bấm chọn video mẫu — app chép nhịp cắt, phụ đề, tiêu đề, sticker, chuyển cảnh, màu để dựng y vậy.'}</div>
+        </div>
+      </div>
+      {last && (
+        <div className="callout" style={{ marginTop: 8 }}>
+          <b>{last.name}</b>
+          {!last.usedClaude && <div className="hint err-text">Chưa kết nối Claude — mới chép được nhịp cắt và tông màu. Kết nối Claude (tab AI) để chép cả chữ, sticker, chuyển cảnh.</div>}
+          <ul className="copy-changes">
+            {last.changes.map((c, i) => (
+              <li key={i}>{c}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </div>
+  )
+}
+
 function AiTab() {
   return (
     <div>
+      <ClaudeConnect settings={null} />
       <div className="callout ai" style={{ marginBottom: 12 }}>
         <b>AI dựng toàn bộ video</b>
         <div className="hint" style={{ marginTop: 6 }}>
@@ -360,10 +532,17 @@ export function ResourcePanel() {
       </div>
       <div className="panel-body">
         {panel === 'media' && <MediaTab kinds={['video', 'image']} />}
-        {panel === 'audio' && <MediaTab kinds={['audio']} />}
+        {panel === 'audio' && (
+          <MusicTab>
+            <MediaTab kinds={['audio']} />
+          </MusicTab>
+        )}
         {panel === 'text' && <TextTab />}
+        {panel === 'stickers' && <StickerTab />}
+        {panel === 'templates' && <TemplatesTab />}
         {panel === 'effects' && <EffectsTab />}
         {panel === 'transitions' && <TransitionsTab />}
+        {panel === 'brand' && <BrandTab />}
         {panel === 'styles' && <StylesTab />}
         {panel === 'ai' && <AiTab />}
       </div>

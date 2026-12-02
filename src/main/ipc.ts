@@ -25,6 +25,7 @@ import {
   type MediaDescription,
   type RedoSceneRequest,
   type ReferenceAnalysis,
+  type CopyStyleResult,
   type RelinkResult,
   type ScriptVariantInfo,
   type TalkingScan,
@@ -42,6 +43,8 @@ import { generateFootageAsset, redoScene, runDirector, synthesizeVoice, type Dir
 import { buildProviders } from './ai/providers/registry'
 import { readScriptFile, readScriptVariants } from './ai/script'
 import { detectWhisperCpp } from './ai/providers/whisper-detect'
+import { testClaude } from './ai/claude-check'
+import { copyStyleFromVideo } from './ai/copystyle'
 import { resolveFfmpeg, type FfmpegBins } from './media/ffmpeg'
 import { runFfmpegCapture } from './media/ffmpeg'
 import { analyzeVideo, detectBeats, visionFrames, type VideoAnalysis } from './media/analyze'
@@ -53,6 +56,9 @@ import { allowPath } from './protocol'
 import { exportProject } from './render/exporter'
 import { detectHw } from './render/hw'
 import { ProxyQueue } from './media/proxy'
+import { listLibrary, registerLibraryIpc } from './library'
+import { registerMusicIpc } from './music'
+import type { BrandKit } from '@shared/library'
 import {
   addRecent,
   brainFile,
@@ -66,6 +72,7 @@ import {
   removeStyle,
   restoreStyleVersion,
   saveStyle,
+  getSecret,
   secretSnapshot,
   updateSettings,
 } from './store'
@@ -182,6 +189,8 @@ interface RecoveryData {
 }
 
 export function registerIpc(): void {
+  registerLibraryIpc()
+  registerMusicIpc(bins)
   ipcMain.handle(IPC.appInfo, async (): Promise<AppInfo> => {
     const s = await loadSettings()
     let ff: FfmpegBins | null = null
@@ -540,8 +549,10 @@ export function registerIpc(): void {
       req.voicePaths.forEach((p) => allowPath(dirname(p)))
       allowPath(projectDir)
       const providers = await buildProviders(settings, await secretSnapshot(), b, style.footage.sourcePriority)
+      const brand = req.brandId ? ((await listLibrary('brands')) as BrandKit[]).find((x) => x.id === req.brandId) ?? null : null
+      if (req.direct && settings.providers.llm.type === 'none') throw new Error('Chế độ "Claude đạo diễn toàn bộ" cần kết nối Claude — dán API key ở thẻ Kết nối Claude.')
       const { project, warnings } = await runDirector(
-        { req, scriptText, style, projectDir, runId },
+        { req: { ...req, useLlm: req.useLlm || Boolean(req.direct) }, scriptText, style, projectDir, runId, brand },
         {
           bins: b,
           providers,
@@ -565,6 +576,17 @@ export function registerIpc(): void {
     (await readScriptVariants(path)).map((v) => ({ title: v.title, scenes: v.scenes, columns: v.columns })),
   )
   ipcMain.handle(IPC.asrDetect, async () => detectWhisperCpp())
+  ipcMain.handle(IPC.testClaude, (_e, key?: string, model?: string) => testClaude(key, model))
+  ipcMain.handle(IPC.copyStyle, async (_e, src: string, baseStyleId?: string): Promise<CopyStyleResult> => {
+    const [settings, styles, b] = await Promise.all([loadSettings(), listStyles(), bins()])
+    const base = styles.find((s) => s.id === baseStyleId) ?? styles[0]
+    if (!base) throw new Error('Chưa có kiểu edit gốc')
+    const llm = settings.providers.llm
+    const model = llm.type === 'anthropic' ? llm.model : settings.providers.vision?.type === 'anthropic' ? settings.providers.vision.model : undefined
+    const r = await copyStyleFromVideo({ bins: b, path: src, base, apiKey: await getSecret('anthropic'), model })
+    const saved = await saveStyle(r.style, `Copy style từ ${basename(src)}`)
+    return { style: saved, changes: r.changes, usedClaude: r.usedClaude }
+  })
   ipcMain.handle(IPC.describeMedia, async (e, list: string[]): Promise<MediaDescription[]> => {
     const settings = await loadSettings()
     const b = await bins()
@@ -678,6 +700,31 @@ export function registerIpc(): void {
       app.once('will-quit', () => proxyQueue?.stop())
     }
     return proxyQueue.request(items.filter((it) => existsSync(it.path)))
+  })
+  ipcMain.handle(IPC.mediaProxyStats, async () => {
+    const dir = join(paths.cache, 'proxy')
+    let count = 0
+    let bytes = 0
+    for (const f of await readdir(dir).catch(() => [] as string[])) {
+      if (!f.endsWith('.mp4') || f.endsWith('.part.mp4')) continue
+      const st = await stat(join(dir, f)).catch(() => null)
+      if (!st) continue
+      count++
+      bytes += st.size
+    }
+    return { count, bytes }
+  })
+  ipcMain.handle(IPC.mediaProxyClear, async () => {
+    proxyQueue?.stop()
+    proxyQueue = null
+    const dir = join(paths.cache, 'proxy')
+    let n = 0
+    for (const f of await readdir(dir).catch(() => [] as string[])) {
+      if (!f.endsWith('.mp4')) continue
+      await rm(join(dir, f), { force: true }).catch(() => undefined)
+      if (!f.endsWith('.part.mp4')) n++
+    }
+    return n
   })
   ipcMain.handle(IPC.reveal, (_e, p: string) => shell.showItemInFolder(p))
 }

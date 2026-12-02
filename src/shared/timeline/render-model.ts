@@ -332,7 +332,7 @@ export function effectClipsAt(p: Project, t: number): { clip: EffectClip; trackI
   return out
 }
 
-/** Chuỗi CSS filter cho canvas (preview) tương ứng hiệu chỉnh màu + hiệu ứng */
+/** Chuỗi CSS filter cho canvas (preview) của hiệu ứng làm mờ/đen trắng/sepia */
 export function cssFilterFor(clip: Clip | EffectClip): string {
   if (clip.type === 'effect') {
     const i = clip.intensity
@@ -347,10 +347,7 @@ export function cssFilterFor(clip: Clip | EffectClip): string {
         return ''
     }
   }
-  if ((clip.type === 'video' || clip.type === 'image') && clip.color) {
-    const c = clip.color
-    return `brightness(${1 + c.brightness}) contrast(${c.contrast}) saturate(${c.saturation})`
-  }
+  // màu của clip: xem colorFilter() (renderer) / ffmpegColorFilters() (export) — cùng công thức @shared/color
   return ''
 }
 

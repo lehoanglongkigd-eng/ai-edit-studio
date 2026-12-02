@@ -86,8 +86,11 @@ export function insertTrack(p: Project, track: Track): Track {
   let at: number
   if (track.type === 'audio') {
     at = p.tracks.length
+  } else if (track.type === 'video' && track.role === 'sticker') {
+    // sticker nằm trên chữ
+    at = Math.max(lastIndex((t) => t.type === 'text'), lastIndex((t) => t.type === 'video')) + 1
   } else if (track.type === 'video') {
-    at = lastIndex((t) => t.type === 'video') + 1
+    at = lastIndex((t) => t.type === 'video' && t.role !== 'sticker') + 1
   } else if (track.type === 'text') {
     const lt = lastIndex((t) => t.type === 'text')
     at = lt >= 0 ? lt + 1 : lastIndex((t) => t.type === 'video') + 1
@@ -144,7 +147,7 @@ export function compactTrack(track: Track, keepOrder = false): void {
   }
 }
 
-function markUserModified(clip: Clip): void {
+export function markUserModified(clip: Clip): void {
   if (clip.ai) clip.ai.userModified = true
 }
 

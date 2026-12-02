@@ -81,8 +81,8 @@ export const AppSettingsSchema = z.object({
   lastStyleId: z.string().optional(),
   /** Tự cập nhật ứng dụng */
   updates: z.object({ autoCheck: z.boolean() }).optional(),
-  /** Xem trước: proxy nhẹ cho video nặng (4K, HEVC, ProRes…) — chỉ dùng khi xem, xuất luôn dùng file gốc */
-  preview: z.object({ proxy: z.enum(['auto', 'off']) }).optional(),
+  /** Xem trước: proxy nhẹ — 'auto' = video nặng (4K, HEVC, ProRes…), 'all' = mọi video; xuất luôn dùng file gốc */
+  preview: z.object({ proxy: z.enum(['auto', 'all', 'off']) }).optional(),
   /** Xuất video: tăng tốc phần cứng (GPU) nếu máy có */
   render: z.object({ hardware: z.boolean() }).optional(),
   /** Bộ não Kiểu Edit: tự học kiểu edit sau mỗi lần xuất video */
@@ -95,7 +95,7 @@ export const AppSettingsSchema = z.object({
     .optional(),
 })
 
-export const SECRET_NAMES = ['anthropic', 'llm', 'asr', 'tts', 'pexels', 'image', 'vision', 'fpt', 'elevenlabs', 'pixabay', 'replicate'] as const
+export const SECRET_NAMES = ['anthropic', 'llm', 'asr', 'tts', 'pexels', 'image', 'vision', 'fpt', 'elevenlabs', 'pixabay', 'replicate', 'audd'] as const
 export type SecretName = (typeof SECRET_NAMES)[number]
 
 export type LlmProvider = z.infer<typeof LlmProviderSchema>

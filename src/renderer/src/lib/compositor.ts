@@ -5,11 +5,12 @@
 import { kenBurnsAt, placeRect } from '@shared/aspect'
 import type { Asset, EffectClip, Project, Track } from '@shared/schema/project'
 import { clipEnd } from '@shared/timeline/ops'
-import { cssFilterFor, spanStateAt, textStateAt, visualSpans, volumeAt, type VisualSpan } from '@shared/timeline/render-model'
+import { spanStateAt, textStateAt, visualSpans, volumeAt, type VisualSpan } from '@shared/timeline/render-model'
 import { rasterizeAt } from './textRaster'
 import { GLITCH_SHIFT, maskPath } from '@shared/timeline/transitions'
 import { bwContrast, colorMatrix, glowOpacity, glowSigma1080, grainAlpha, letterboxBar, rgbSplitPx, shakeAt, shakeZoom } from '@shared/timeline/effects'
-import { grainTile, matrixFilter, rgbSplitFilter } from './svgFx'
+import { colorFilter, grainTile, matrixFilter, rgbSplitFilter } from './svgFx'
+import { vignetteAngle } from '@shared/color'
 
 type Resolve = (a: Asset) => string
 
@@ -214,7 +215,7 @@ export function drawFrame(ctx: CanvasRenderingContext2D, p: Project, t: number, 
         const r = placeRect(sw, sh, W, H, st.fit, { ...tf, scale: tf.scale * st.scaleMul })
         ctx.save()
         ctx.globalAlpha = st.alpha
-        const f = [cssFilterFor(c), st.blur > 0 ? `blur(${(st.blur * blurK).toFixed(1)}px)` : ''].filter(Boolean).join(' ')
+        const f = [colorFilter(c.color), st.blur > 0 ? `blur(${(st.blur * blurK).toFixed(1)}px)` : ''].filter(Boolean).join(' ')
         ctx.filter = f || 'none'
         ctx.translate(r.x + r.w / 2 + st.offsetX, r.y + r.h / 2 + st.offsetY)
         if (st.mask) {
@@ -250,6 +251,7 @@ export function drawFrame(ctx: CanvasRenderingContext2D, p: Project, t: number, 
             ctx.globalAlpha = base
             ctx.filter = 'none'
           }
+          if (c.color?.vignette && c.color.vignette > 0.001) drawVignette(ctx, r.w, r.h, c.color.vignette)
           if (st.flash > 0) {
             // loé sáng trắng phủ lên hình mới, mờ dần
             ctx.filter = 'none'
@@ -288,6 +290,23 @@ export function drawFrame(ctx: CanvasRenderingContext2D, p: Project, t: number, 
       }
     }
   })
+  ctx.restore()
+}
+
+/** Tối góc trong khung của lớp (tâm 0,0) — cùng công thức vignette của FFmpeg: hệ số cos(góc·d)^4 */
+function drawVignette(ctx: CanvasRenderingContext2D, w: number, h: number, amount: number): void {
+  const R = Math.hypot(w / 2, h / 2)
+  const a = vignetteAngle(amount)
+  const g = ctx.createRadialGradient(0, 0, 0, 0, 0, R)
+  for (let i = 0; i <= 8; i++) {
+    const d = i / 8
+    const c = Math.cos(a * d)
+    g.addColorStop(d, `rgba(0,0,0,${(1 - c * c * c * c).toFixed(4)})`)
+  }
+  ctx.save()
+  ctx.filter = 'none'
+  ctx.fillStyle = g
+  ctx.fillRect(-w / 2, -h / 2, w, h)
   ctx.restore()
 }
 

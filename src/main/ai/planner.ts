@@ -4,30 +4,69 @@
  * Lời thoại KHÔNG bị LLM viết lại → giữ nguyên để căn với voice.
  */
 import { z } from 'zod'
-import type { AspectRatio, Asset } from '@shared/schema/project'
+import { TransitionTypeSchema, type AspectRatio, type Asset, type TransitionType } from '@shared/schema/project'
+import { COLOR_LOOKS } from '@shared/color'
+import { brandBrief, type BrandKit } from '@shared/library'
+import { STICKERS } from '@shared/stickers'
 import type { EditingStyle } from '@shared/schema/style'
 import { lessonsPrompt } from '@shared/styles/lessons'
 import type { LlmClient } from './providers/types'
 import type { ParsedScene } from './script'
 
+const SceneSchema = z.object({
+  index: z.number().int(),
+  title: z.string(),
+  visual: z.string(),
+  visualPromptEn: z.string(),
+  keywords: z.array(z.string()),
+  mood: z.string(),
+  assetIds: z.array(z.string()),
+  needsFootage: z.boolean(),
+  /** Nếu phải tạo footage AI: cảnh cần chuyển động (video) hay ảnh tĩnh là đủ */
+  footageKind: z.enum(['video', 'image']),
+})
+
 export const ScenePlanSchema = z.object({
+  scenes: z.array(SceneSchema),
+  musicMood: z.string(),
+})
+
+const STICKER_IDS = ['none', ...STICKERS.map((s) => s.id)] as [string, ...string[]]
+const LOOK_IDS = COLOR_LOOKS.map((l) => l.id) as [string, ...string[]]
+
+/** Chế độ "Claude đạo diễn toàn bộ": thêm chữ trên màn hình, sticker, chuyển cảnh, màu cho từng cảnh + lời kêu gọi cuối */
+export const DirectedPlanSchema = z.object({
   scenes: z.array(
-    z.object({
-      index: z.number().int(),
-      title: z.string(),
-      visual: z.string(),
-      visualPromptEn: z.string(),
-      keywords: z.array(z.string()),
-      mood: z.string(),
-      assetIds: z.array(z.string()),
-      needsFootage: z.boolean(),
-      /** Nếu phải tạo footage AI: cảnh cần chuyển động (video) hay ảnh tĩnh là đủ */
-      footageKind: z.enum(['video', 'image']),
+    SceneSchema.extend({
+      onScreenText: z.string(),
+      sticker: z.enum(STICKER_IDS),
+      transition: TransitionTypeSchema,
+      colorLook: z.enum(LOOK_IDS),
     }),
   ),
   musicMood: z.string(),
+  colorLook: z.enum(LOOK_IDS),
+  cta: z.string(),
 })
-export type ScenePlan = z.infer<typeof ScenePlanSchema>
+
+export interface ScenePlan {
+  scenes: (z.infer<typeof SceneSchema> & { onScreenText?: string; sticker?: string; transition?: TransitionType; colorLook?: string })[]
+  musicMood: string
+  /** có khi Claude đạo diễn toàn bộ */
+  colorLook?: string
+  cta?: string
+}
+
+const DIRECT_SYSTEM = `
+
+CHẾ ĐỘ ĐẠO DIỄN TOÀN BỘ — bạn quyết định luôn phần trình bày của từng phân cảnh:
+- onScreenText: chữ lớn trên màn hình (tiếng Việt, ≤ 6 từ, súc tích, gây chú ý: lợi ích, con số, giá, câu hỏi). KHÔNG chép lại lời thoại. Để "" nếu cảnh không cần chữ (đừng phân cảnh nào cũng có chữ — chừng 40–70% cảnh).
+- sticker: id sticker trong "stickerCatalog" hợp nội dung (giá/khuyến mãi → nhóm Bán hàng; chỉ vào chi tiết → Chỉ dẫn; kêu gọi theo dõi → Mạng xã hội; cảm xúc → emoji). Dùng tiết chế: tối đa ~1/3 số cảnh, còn lại "none" — trừ khi có "stickerAmount" (mức sticker chép từ video mẫu) thì theo đúng mức đó. Có "styleColorLook" → dùng làm colorLook chung.
+- transition: chuyển cảnh VÀO cảnh này, hợp nhịp & kiểu edit (video bán hàng nhanh: cut "none"/"zoom-in"/"slide-*"; cảm xúc: "fade"/"dissolve"). Cảnh đầu luôn "none". Không dùng quá 3 kiểu khác nhau trong một video.
+- colorLook: bộ lọc màu cho cảnh (thường giống colorLook chung; chỉ khác khi cảnh cần không khí riêng).
+- colorLook (chung): một bộ lọc thống nhất cho cả video (đồ ăn → "food", sản phẩm gia dụng → "product", da người → "skin", cảm xúc → "cinema"…; "none" nếu media đã đẹp).
+- cta: câu kêu gọi hành động cuối video (≤ 6 từ, vd "Mua ngay hôm nay!"), "" nếu không phù hợp.
+Nếu có "brand": tuân thủ guideline thương hiệu (màu, giọng văn, quy tắc) — chữ trên màn hình có thể dùng slogan/hotline khi hợp lý.`
 
 const SYSTEM = `Bạn là đạo diễn dựng phim (video editor) chuyên nghiệp cho video YouTube và mạng xã hội Việt Nam.
 Nhiệm vụ: đọc kịch bản đã chia phân cảnh và lên kế hoạch HÌNH ẢNH cho từng phân cảnh.
@@ -53,6 +92,7 @@ export async function planWithLlm(
   style: EditingStyle,
   aspect: AspectRatio,
   signal?: AbortSignal,
+  opts: { direct?: boolean; brand?: BrandKit | null } = {},
 ): Promise<ScenePlan> {
   const catalog = assets
     .filter((a) => a.kind !== 'audio')
@@ -79,11 +119,24 @@ export async function planWithLlm(
       },
       scenes: scenes.map((s, index) => ({ index, title: s.title, narration: s.narration, directives: s.directives })),
       assetCatalog: catalog,
+      ...(opts.brand ? { brand: brandBrief(opts.brand) } : {}),
+      ...(opts.direct
+        ? {
+            stickerCatalog: STICKERS.map((st) => ({ id: st.id, name: st.name, category: st.category })),
+            colorLooks: COLOR_LOOKS.map((l) => ({ id: l.id, name: l.name })),
+            ...(style.effects.colorLook && style.effects.colorLook !== 'none' ? { styleColorLook: style.effects.colorLook } : {}),
+            ...(style.effects.stickers
+              ? { stickerAmount: style.effects.stickers === 'many' ? 'nhiều — gần như cảnh nào cũng có sticker' : style.effects.stickers === 'few' ? 'ít — chỉ cảnh quan trọng' : 'không dùng sticker' }
+              : {}),
+          }
+        : {}),
     },
     null,
     1,
   )
-  const plan = await llm.json({ system: SYSTEM, prompt, schema: ScenePlanSchema, maxTokens: 64000, signal })
+  const plan: ScenePlan = opts.direct
+    ? await llm.json({ system: SYSTEM + DIRECT_SYSTEM, prompt, schema: DirectedPlanSchema, maxTokens: 64000, signal })
+    : await llm.json({ system: SYSTEM, prompt, schema: ScenePlanSchema, maxTokens: 64000, signal })
   const valid = new Set(catalog.map((c) => c.id))
   for (const s of plan.scenes) s.assetIds = s.assetIds.filter((id) => valid.has(id))
   return plan

@@ -4,6 +4,7 @@
  *   → tìm/tạo footage còn thiếu → phủ clip (chọn ĐOẠN ĐẸP trong video dài) → màu/Ken Burns
  *   → chuyển cảnh → B-roll bổ sung.
  */
+import { applyLook as lookColor, COLOR_LOOKS } from '@shared/color'
 import { seededRandom } from '@shared/ids'
 import { normalizeVi } from '@shared/text-vi'
 import type { AspectRatio, Asset, ColorAdjust, Directive, Scene, TransitionType, VisualClip } from '@shared/schema/project'
@@ -296,7 +297,8 @@ export class VisualPlanner {
 
   applyLook(c: VisualClip): void {
     const st = this.o.style
-    const color = COLOR_PRESETS[st.effects.colorPreset]
+    const look = st.effects.colorLook && st.effects.colorLook !== 'none' ? COLOR_LOOKS.find((l) => l.id === st.effects.colorLook) : undefined
+    const color = look ? lookColor(look, 0.85) : COLOR_PRESETS[st.effects.colorPreset]
     if (color) c.color = { ...color }
     const want = c.type === 'image' ? st.effects.kenBurnsOnImages : st.effects.kenBurnsOnVideo
     if (!want) return

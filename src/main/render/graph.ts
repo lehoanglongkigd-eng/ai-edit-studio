@@ -6,6 +6,7 @@
  * Mọi công thức hình học/chuyển cảnh/hoạt ảnh chữ dùng chung `@shared/timeline/render-model`
  * và `@shared/aspect` với Preview.
  */
+import { ffmpegColorFilters } from '@shared/color'
 import { even, kenBurnsAt, placeRect, resolveLayout } from '@shared/aspect'
 import type { Asset, AudioClip, EffectClip, Project, TextClip, Track, VideoClip } from '@shared/schema/project'
 import { keyframeExpr } from '@shared/timeline/keyframes'
@@ -255,7 +256,7 @@ export function buildVideoJob(
     } else if (!stillOnce) {
       f.push(`scale=${dw}:${dh}:flags=bicubic,setsar=1`)
     }
-    if (c.color) f.push(`eq=brightness=${N(c.color.brightness)}:contrast=${N(c.color.contrast)}:saturation=${N(c.color.saturation)}`)
+    f.push(...ffmpegColorFilters(c.color))
     f.push('format=rgba')
     const t0 = c.start - L // thời điểm (stream) bắt đầu chuyển cảnh vào
     const Pin = `clip((t-${S(t0)})/${S(Math.max(1, span.inDur))},0,1)` // tiến độ chuyển cảnh theo thời gian stream

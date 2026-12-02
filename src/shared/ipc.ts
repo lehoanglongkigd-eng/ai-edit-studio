@@ -2,10 +2,11 @@
  * HỢP ĐỒNG IPC giữa Renderer (UI) ↔ Main (Node/FFmpeg/AI).
  * Renderer chỉ gọi qua `window.studio` (contextBridge) — không có quyền Node trực tiếp.
  */
-import type { AspectRatio, Asset, AssetEye, AssetKind, AssetMeta, Clip, Project, WordTiming } from './schema/project'
+import type { AspectRatio, Asset, AssetEye, AssetKind, AssetMeta, Clip, MusicRights, Project, WordTiming } from './schema/project'
 import type { PublicSettings, SettingsUpdate } from './schema/settings'
 import type { EditingStyle } from './schema/style'
 import type { ObservedStats } from './styles/learn'
+import type { BrandKit, LibraryKind } from './library'
 
 /** Giao thức nội bộ để renderer đọc file media cục bộ (hỗ trợ Range cho tua video) */
 export const MEDIA_SCHEME = 'studio-media'
@@ -170,6 +171,10 @@ export interface AutoEditRequest {
   scriptVariant?: number
   /** Thư mục dự án (chứa project.json + footage AI tạo). Bỏ trống = tự tạo trong thư mục Projects */
   projectDir?: string
+  /** Bộ nhận diện thương hiệu (id trong thư viện): phông, màu, logo, hotline, quy tắc guideline */
+  brandId?: string
+  /** Claude đạo diễn toàn bộ: chữ trên màn hình, sticker, chuyển cảnh, màu từng cảnh, lời kêu gọi cuối */
+  direct?: boolean
 }
 
 export type DirectorStage = 'ingest' | 'script' | 'voice' | 'plan' | 'footage' | 'assemble' | 'done'
@@ -287,6 +292,23 @@ export interface ReferenceAnalysis {
   stats: ObservedStats
 }
 
+/** Bài nhạc vừa tải về từ thư viện nhạc trong app */
+export interface MusicDownload {
+  path: string
+  sourceId: string
+  sourceName: string
+  license: string
+  pageUrl?: string
+  isAudio: boolean
+}
+
+export interface CopyStyleResult {
+  style: EditingStyle
+  changes: string[]
+  /** true = Claude đã xem khung hình; false = chỉ chép nhịp cắt + tông màu */
+  usedClaude: boolean
+}
+
 export interface DialogFilter {
   name: string
   extensions: string[]
@@ -346,6 +368,10 @@ export interface StudioApi {
     /** Proxy xem trước: trả về proxy đã có; video chưa có thì xếp hàng tạo nền (báo qua onProxyReady) */
     proxies(items: ProxyItem[]): Promise<Record<string, string | null>>
     onProxyReady(cb: (e: ProxyEvent) => void): () => void
+    /** Số file & dung lượng proxy đang lưu */
+    proxyStats(): Promise<{ count: number; bytes: number }>
+    /** Xoá toàn bộ proxy (dừng các proxy đang tạo); trả về số file đã xoá */
+    proxyClear(): Promise<number>
     /** Đường dẫn thật của file kéo-thả (Electron webUtils) */
     pathForFile(file: File): string
   }
@@ -391,9 +417,40 @@ export interface StudioApi {
     redoScene(req: RedoSceneRequest): Promise<RedoSceneResult>
     /** Các phương án kịch bản trong file bảng (Word/Excel) — rỗng nếu không phải kịch bản bảng */
     scriptVariants(path: string): Promise<ScriptVariantInfo[]>
+    /** Kiểm tra kết nối Claude (key mới dán hoặc key đã lưu) */
+    testClaude(apiKey?: string, model?: string): Promise<{ ok: boolean; message: string }>
+    /** Copy style từ video mẫu → kiểu edit mới (đã lưu). Có Claude thì phân tích cả chữ/sticker/màu/chuyển cảnh */
+    copyStyle(path: string, baseStyleId?: string): Promise<CopyStyleResult>
     /** Tìm whisper.cpp + model đã cài trên máy (null nếu không có) */
     detectWhisper(): Promise<{ binaryPath: string; modelPath: string } | null>
     onProgress(cb: (e: ProgressEvent) => void): () => void
+  }
+  /** Nhạc: thư viện nhạc có giấy phép (đăng nhập TikTok/YouTube trong app), kiểm tra bản quyền */
+  music: {
+    /** Mở nguồn nhạc trong cửa sổ riêng của app (nhớ đăng nhập); bài tải về báo qua onDownloaded */
+    openLibrary(sourceId: string): Promise<void>
+    openExternal(sourceId: string): Promise<void>
+    /** Kiểm tra bản quyền; fingerprint = gửi 15 giây nhạc lên AudD để nhận diện bài (cần key AudD) */
+    checkRights(list: { path: string; license?: string; provider?: string }[], fingerprint: boolean): Promise<{ rights: MusicRights[]; errors: string[] }>
+    onDownloaded(cb: (d: MusicDownload) => void): () => void
+  }
+  /** Thư viện của tôi: kiểu chữ, template, bộ nhận diện thương hiệu, sticker */
+  library: {
+    list(kind: LibraryKind): Promise<unknown[]>
+    save(kind: LibraryKind, item: { id: string }): Promise<void>
+    remove(kind: LibraryKind, id: string): Promise<void>
+    /** Ghi PNG sticker đã vẽ (base64) cạnh dự án; trả về đường dẫn tuyệt đối */
+    stickerFile(key: string, pngBase64: string, projectFile: string | null): Promise<string>
+    /** Sticker của tôi (mới nhất trước) */
+    customStickers(): Promise<string[]>
+    importStickers(): Promise<string[]>
+    removeSticker(path: string): Promise<void>
+    /** Chọn & chép logo / phông chữ vào thư viện */
+    importFile(kind: 'logo' | 'font'): Promise<string[]>
+    importBrand(): Promise<BrandKit | null>
+    exportBrand(kit: BrandKit): Promise<string | null>
+    /** Claude đọc file guideline PDF → bản nháp bộ nhận diện (chưa lưu) */
+    brandFromPdf(path: string): Promise<{ kit: BrandKit; logoNotes: string[] }>
   }
   render: {
     exportVideo(req: ExportRequest): Promise<{ outPath: string }>
@@ -425,6 +482,8 @@ export const IPC = {
   findTalking: 'media:findTalking',
   eyeProgress: 'media:eyeProgress',
   mediaProxies: 'media:proxies',
+  mediaProxyStats: 'media:proxy-stats',
+  mediaProxyClear: 'media:proxy-clear',
   proxyReady: 'media:proxyReady',
   scriptVariants: 'ai:scriptVariants',
   asrDetect: 'ai:asrDetect',
@@ -469,4 +528,21 @@ export const IPC = {
   hwInfo: 'render:hwInfo',
   renderProgress: 'render:progress',
   reveal: 'render:reveal',
+  libList: 'lib:list',
+  libSave: 'lib:save',
+  libRemove: 'lib:remove',
+  libStickerFile: 'lib:stickerFile',
+  libCustomStickers: 'lib:customStickers',
+  libImportStickers: 'lib:importStickers',
+  libRemoveSticker: 'lib:removeSticker',
+  libImportFile: 'lib:importFile',
+  libImportBrand: 'lib:importBrand',
+  libExportBrand: 'lib:exportBrand',
+  libBrandFromPdf: 'lib:brandFromPdf',
+  musicOpenLibrary: 'music:openLibrary',
+  musicOpenExternal: 'music:openExternal',
+  musicCheckRights: 'music:checkRights',
+  musicDownloaded: 'music:downloaded',
+  testClaude: 'ai:testClaude',
+  copyStyle: 'ai:copyStyle',
 } as const

@@ -25,6 +25,7 @@ import {
   type Project,
   type Scene,
   type TextClip,
+  type Track,
   type VideoClip,
   type WordTiming,
 } from '@shared/schema/project'
@@ -45,6 +46,8 @@ import { detectSilences, mapLimit, probeMedia, scanMediaFolder } from '../media/
 import { alignProportional, alignWithWords, estimateSpeechSec, type AsrWord, type Span } from './align'
 import { looksLikeMusic } from './matcher'
 import { planWithLlm, type ScenePlan } from './planner'
+import { applyDirection } from './direction'
+import { brandTextStyle, type BrandKit } from '@shared/library'
 import type { AsrClient, FootageRequest, ProviderSet } from './providers/types'
 import { parseScript, VISUAL_HINT } from './script'
 import { dropHallucinations, selectTakes, splitSentences, tokens } from './takes'
@@ -80,6 +83,8 @@ export interface DirectorInput {
   style: EditingStyle
   projectDir: string
   runId: string
+  /** bộ nhận diện thương hiệu (phông, màu, logo, hotline, quy tắc) */
+  brand?: BrandKit | null
 }
 
 interface VoiceSeg {
@@ -240,7 +245,7 @@ export async function runDirector(input: DirectorInput, deps: DirectorDeps): Pro
   if (req.useLlm && providers.llm) {
     try {
       say(0.2, `AI (${providers.llm.id}) đang phân tích ${scenes.length} phân cảnh…`)
-      plan = await planWithLlm(providers.llm, parsed, project.assets, style, req.aspectRatio, deps.signal)
+      plan = await planWithLlm(providers.llm, parsed, project.assets, style, req.aspectRatio, deps.signal, { direct: req.direct, brand: input.brand })
     } catch (e) {
       warn(`AI đọc kịch bản lỗi → dùng phân tích cơ bản: ${(e as Error).message.slice(0, 200)}`)
     }
@@ -909,6 +914,8 @@ export async function runDirector(input: DirectorInput, deps: DirectorDeps): Pro
 
   // Phụ đề theo lời thoại & mốc từ
   const subs = style.text.subtitles
+  const brand = input.brand ?? null
+  const subStyle = brand ? brandTextStyle(subs.style, brand, 'body') : subs.style
   if (subs.enabled) {
     scenes.forEach((sc, i) => {
       const vi = voiceIntervals.get(i)
@@ -932,7 +939,7 @@ export async function runDirector(input: DirectorInput, deps: DirectorDeps): Pro
           kind: 'subtitle',
           duration: Math.max(1, ch.end - ch.start),
           sceneId: sc.id,
-          style: cloneDeep(subs.style),
+          style: cloneDeep(subStyle),
           ai: { generated: true, runId },
         })
         // phụ đề ở vị trí kiểu edit chọn; trùng mặt người (vd phụ đề giữa khung) → dời xuống dưới cằm
@@ -954,9 +961,15 @@ export async function runDirector(input: DirectorInput, deps: DirectorDeps): Pro
   }
   // Tiêu đề phân cảnh & chữ theo chỉ dẫn [TEXT: …]
   const titles = style.text.titles
+  const titleStyle = brand ? brandTextStyle(titles.style, brand, 'heading') : titles.style
+  const directed = Boolean(req.direct && plan?.scenes.some((ps) => ps.onScreenText !== undefined))
   scenes.forEach((sc, i) => {
     const texts = sc.directives.filter((d) => d.type === 'text').map((d) => d.value)
-    if (titles.showSceneTitles && sc.title && !texts.length) texts.push(sc.title)
+    // Claude đạo diễn: chữ trên màn hình do Claude viết (cảnh không cần chữ thì để trống)
+    const ost = plan?.scenes.find((ps) => ps.index === i)?.onScreenText?.trim()
+    if (directed) {
+      if (!texts.length && ost) texts.push(ost)
+    } else if (titles.showSceneTitles && sc.title && !texts.length) texts.push(sc.title)
     const S0 = sc.start + (i === 0 ? lead : 0)
     const S1 = sc.start + sc.duration
     // chữ nhắc tới mã/giá/từ khoá của câu nào → hiện lúc câu đó được nói; còn lại xếp nối tiếp
@@ -964,7 +977,7 @@ export async function runDirector(input: DirectorInput, deps: DirectorDeps): Pro
       const { text: tx, start: at, end } = slot
       const dur = end - at
       if (dur < sec(0.5)) continue
-      const clip = createTextClip(tx, at, { kind: 'title', duration: dur, sceneId: sc.id, style: cloneDeep(titles.style), ai: { generated: true, runId } })
+      const clip = createTextClip(tx, at, { kind: 'title', duration: dur, sceneId: sc.id, style: cloneDeep(titleStyle), ai: { generated: true, runId } })
       // không che mặt người (Mắt Thần biết vị trí mặt trong từng clip) & không đè phụ đề
       const st = clip.style
       const h = textBlockHeight(st.uppercase ? tx.toUpperCase() : tx, st.fontSize, st.lineHeight, st.maxWidth, req.aspectRatio)
@@ -975,6 +988,14 @@ export async function runDirector(input: DirectorInput, deps: DirectorDeps): Pro
       titleTrack.clips.push(clip)
     }
   })
+
+  // Claude đạo diễn (chuyển cảnh, màu, sticker) + thương hiệu (logo, kêu gọi, hotline)
+  let directionTracks: Track[] = []
+  if ((req.direct && plan) || brand) {
+    const d = await applyDirection({ plan, direct: Boolean(req.direct), brand, scenes, projectDir, relPath, W, H, ar: req.aspectRatio, total, runId, main, overlay, titleTrack, assets: project.assets })
+    directionTracks = d.tracks
+    if (d.notes.length) say(0.6, `${req.direct ? 'Claude đạo diễn' : 'Thương hiệu'}: ${d.notes.join(', ')}`)
+  }
 
   // Nhạc nền (tự lặp cho đủ thời lượng, có ducking khi xuất)
   if (music) {
@@ -1007,7 +1028,8 @@ export async function runDirector(input: DirectorInput, deps: DirectorDeps): Pro
       return tr
     })
   if (fxTracks.length) say(0.8, `Thêm hiệu ứng: ${fxTracks.map((t) => t.name.replace('Hiệu ứng: ', '')).join(', ')}`)
-  project.tracks = [main, overlay, ...fxTracks, titleTrack, subTrack, voiceTrack, musicTrack].filter((tr) => tr.clips.length > 0 || tr.role === 'main')
+  project.tracks = [main, overlay, ...fxTracks, titleTrack, subTrack, ...directionTracks, voiceTrack, musicTrack].filter((tr) => tr.clips.length > 0 || tr.role === 'main')
+  if (brand) project.settings.brandId = brand.id
   fitMusicToDuration(project, total)
   // Marker cần xem lại
   for (const tr of project.tracks) {

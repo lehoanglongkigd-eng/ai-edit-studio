@@ -10,6 +10,7 @@ import { formatClock } from '@shared/time'
 import { cloneDeep, projectDuration, setAspectRatio } from '@shared/timeline/ops'
 import { api, cleanError, isDesktop } from '../api'
 import { autoLearnAfterExport } from '../lib/actions'
+import { copyrightedInUse } from '../lib/music'
 import { exportTextOverlay } from '../lib/textRaster'
 import { editor, useEditor } from '../store/editor'
 import { Field, Modal, Segmented, Toggle } from './ui'
@@ -36,6 +37,7 @@ const safe = (s: string): string => s.replace(/[\\/:*?"<>|]+/g, '-').trim() || '
 
 export function ExportDialog() {
   const project = useEditor((s) => s.project)!
+  const risky = copyrightedInUse(project)
   const file = useEditor((s) => s.file)
   const [outPath, setOutPath] = useState('')
   const [quality, setQuality] = useState<ExportQuality>('standard')
@@ -189,6 +191,11 @@ export function ExportDialog() {
           <div className="progress">
             <div style={{ width: `${progress.f * 100}%` }} />
           </div>
+        </div>
+      )}
+      {risky.length > 0 && (
+        <div className="callout warn" style={{ marginTop: 12 }}>
+          <b>© Nhạc có bản quyền:</b> {risky.map((a) => a.name).join(', ')} — đăng lên TikTok/YouTube/Facebook có thể bị tắt tiếng, chặn hoặc khiếu nại. Nên thay bằng nhạc có giấy phép (tab Âm thanh).
         </div>
       )}
       {notice && (

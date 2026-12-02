@@ -2,6 +2,9 @@
  * Bộ lọc SVG cho canvas Preview (ctx.filter = 'url(#…)') — để hiệu ứng màu/lệch kênh
  * khớp đúng công thức FFmpeg (colorchannelmixer, rgbashift) khi xuất.
  */
+import type { ColorAdjust } from '@shared/schema/project'
+import { curveIsIdentity, curveTable, isNeutralColor, matrixIsIdentity, satHueMatrix } from '@shared/color'
+
 const NS = 'http://www.w3.org/2000/svg'
 let defs: SVGDefsElement | null = null
 const made = new Set<string>()
@@ -42,6 +45,34 @@ function prim(parent: SVGElement, tag: string, attrs: Record<string, string | nu
   for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, String(v))
   parent.appendChild(el)
 }
+
+/** Chỉnh màu clip (đường cong 3 kênh + bão hoà/tông màu) → filter url(); '' nếu trung tính */
+export function colorFilter(c: ColorAdjust | null | undefined): string {
+  if (!c || isNeutralColor(c)) return ''
+  const t = curveTable(c, 33)
+  const m = satHueMatrix(c)
+  const idCurve = curveIsIdentity(c)
+  const idMat = matrixIsIdentity(m)
+  if (idCurve && idMat) return ''
+  const key = `${t.map((row) => row.map((v) => Math.round(v * 1000).toString(36)).join('.')).join('_')}~${m.map((v) => Math.round(v * 1000)).join('.')}`
+  let id = colorIds.get(key)
+  if (!id) {
+    id = `aies-col-${colorIds.size + 1}`
+    colorIds.set(key, id)
+  }
+  return filterEl(id, (f) => {
+    if (!idCurve) {
+      const ct = document.createElementNS(NS, 'feComponentTransfer')
+      ;(['feFuncR', 'feFuncG', 'feFuncB'] as const).forEach((tag, i) => prim(ct, tag, { type: 'table', tableValues: t[i].map((v) => v.toFixed(4)).join(' ') }))
+      f.appendChild(ct)
+    }
+    if (!idMat) {
+      const [rr, rg, rb, gr, gg, gb, br, bg, bb] = m
+      prim(f, 'feColorMatrix', { type: 'matrix', values: `${rr} ${rg} ${rb} 0 0 ${gr} ${gg} ${gb} 0 0 ${br} ${bg} ${bb} 0 0 0 0 0 1 0` })
+    }
+  })
+}
+const colorIds = new Map<string, string>()
 
 /** Ma trận màu 3×3 (theo hàng) → filter url() */
 export function matrixFilter(m: number[]): string {
