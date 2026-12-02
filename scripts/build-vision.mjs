@@ -15,7 +15,8 @@ if (process.platform !== 'darwin') {
 }
 const out = join(root, 'resources', 'vision', 'aies-vision')
 mkdirSync(dirname(out), { recursive: true })
-// đích macOS 12 = mức tối thiểu của Electron; mỗi máy CI build đúng kiến trúc của nó (arm64 / x64)
-const arch = process.arch === 'arm64' ? 'arm64' : 'x86_64'
+// đích macOS 12 = mức tối thiểu của Electron; kiến trúc = của máy build, hoặc npm_config_arch khi build chéo
+// (vd. bản Apple Silicon build trên máy CI Intel)
+const arch = (process.env.npm_config_arch || process.arch) === 'arm64' ? 'arm64' : 'x86_64'
 execFileSync('xcrun', ['swiftc', '-O', '-target', `${arch}-apple-macos12.0`, join(root, 'native', 'vision', 'main.swift'), '-o', out], { stdio: 'inherit' })
 console.log(`[build-vision] ${out}`)

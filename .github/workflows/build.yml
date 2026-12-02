@@ -25,12 +25,19 @@ jobs:
       fail-fast: true
       matrix:
         include:
-          - os: macos-15 # Apple Silicon (arm64)
+          # Apple Silicon (arm64): máy Mac chip Apple của GitHub hay thiếu (job xếp hàng ~15 phút rồi bị huỷ)
+          # → build CHÉO trên máy Intel: FFmpeg / ffprobe / Mắt Thần lấy bản arm64, kiểm tra kiến trúc trước khi phát hành.
+          # Kiểm thử đầy đủ chạy ở job Intel (cùng mã nguồn).
+          - os: macos-15-intel
             target: --mac --arm64
+            cross: arm64
+            name: mac-arm64
           - os: macos-15-intel # Intel (x64)
             target: --mac --x64
+            name: mac-x64
           - os: windows-latest # Windows x64
             target: --win --x64
+            name: win-x64
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -39,14 +46,22 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+        env:
+          # build chéo: ffmpeg-static tải FFmpeg của kiến trúc đích (rỗng = kiến trúc máy build)
+          npm_config_arch: ${{ matrix.cross }}
+      - name: Gói ffprobe cho kiến trúc đích (build chéo)
+        if: matrix.cross
+        run: node scripts/cross-deps.mjs ${{ matrix.cross }}
       - run: npm run typecheck
       # Kiểm thử đầy đủ (FFmpeg thật) chạy trên máy Mac; Windows vẫn kiểm tra kiểu & build
       - run: npm test
-        if: startsWith(matrix.os, 'macos')
+        if: startsWith(matrix.os, 'macos') && !matrix.cross
       - run: npm run build
       # Mắt Thần (Apple Vision) — công cụ native cho macOS
       - run: npm run build:vision
         if: startsWith(matrix.os, 'macos')
+        env:
+          npm_config_arch: ${{ matrix.cross }}
       - name: Đóng gói
         shell: bash
         # Biến ký số rỗng (chưa đặt Secret) phải bỏ hẳn — electron-builder coi CSC_LINK rỗng là đường dẫn chứng chỉ → lỗi
@@ -67,9 +82,12 @@ jobs:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
           WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+      - name: Kiểm tra kiến trúc (build chéo)
+        if: matrix.cross
+        run: node scripts/check-mac-arch.mjs ${{ matrix.cross }}
       - uses: actions/upload-artifact@v4
         with:
-          name: release-${{ matrix.os }}
+          name: release-${{ matrix.name }}
           if-no-files-found: error
           path: |
             release/*/*.dmg

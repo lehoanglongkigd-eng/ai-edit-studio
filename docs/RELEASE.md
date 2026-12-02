@@ -36,7 +36,7 @@ File dự án có `schemaVersion`, nên bản mới luôn mở được dự án
 **Bước 5 — Bật quyền cho GitHub Actions đăng bản phát hành**: trên trang kho → *Settings → Actions → General* →
 *Workflow permissions* → chọn **Read and write permissions** → *Save*.
 
-**Bước 6 — Phát hành bản đầu tiên** (đã làm: bản **0.4.2**, tag `v0.4.2`). Tag `v0.4.0`, `v0.4.1`, `v0.4.3` là các lần build lỗi, không có bộ cài —
+**Bước 6 — Phát hành bản đầu tiên** (đã làm: bản **0.4.2**, tag `v0.4.2`). Tag `v0.4.0`, `v0.4.1`, `v0.4.3`, `v0.4.4` là các lần build lỗi, không có bộ cài —
 có thể xoá ở trang *Tags* của kho trên GitHub. Từ nay mỗi bản mới làm theo mục "Mỗi lần phát hành" bên dưới.
 **Người dùng cài bản này một lần bằng tay**; từ đó về sau app tự cập nhật.
 Các bộ cài cũ (0.3.0 trở về trước) chưa có bộ tự cập nhật.
@@ -73,9 +73,14 @@ Chỉ khi muốn **gửi bản mới cho người dùng** mới làm mục "Mỗ
    Xong thì tab **Releases** có bản mới, và app của người dùng sẽ nhận trong lần mở tiếp theo.
    Tag sai số phiên bản so với package.json → bước "Gom file phát hành" báo lỗi rõ ràng, không phát hành nhầm.
 
-Build lỗi vì GitHub không cấp được máy (thông báo *"The job was not acquired by Runner … even after multiple attempts"*,
-hay gặp với máy Mac chip Apple): trên trang lần chạy trong tab **Actions** bấm **Re-run failed jobs** (chạy lại đúng tag đó),
-hoặc phát hành số phiên bản tiếp theo.
+Build lỗi vì GitHub không cấp được máy (thông báo *"The job was not acquired by Runner … even after multiple attempts"*):
+trên trang lần chạy trong tab **Actions** bấm **Re-run failed jobs** (chạy lại đúng tag đó), hoặc phát hành số phiên bản tiếp theo.
+
+Bản Mac chip Apple (arm64) được **build chéo trên máy Mac Intel** của GitHub (từ 0.4.5), vì máy Mac chip Apple của GitHub
+hay thiếu và job bị huỷ (0.4.3, 0.4.4). Cách làm: `npm ci` với `npm_config_arch=arm64` (FFmpeg tải bản arm64),
+`scripts/cross-deps.mjs arm64` (cài thêm ffprobe arm64), Mắt Thần biên dịch với `-target arm64-apple-macos12.0`;
+sau khi đóng gói, `scripts/check-mac-arch.mjs arm64` kiểm tra Electron, FFmpeg, ffprobe, Mắt Thần đều là arm64 —
+sai kiến trúc thì dừng, không phát hành. Test chạy ở job Mac Intel (job build chéo bỏ qua test).
 
 Bản lỗi đã lỡ phát hành: **không xoá** bản đó. Hãy sửa lỗi rồi phát hành bản tiếp theo, vì app chỉ nâng lên, không hạ phiên bản.
 
@@ -84,7 +89,7 @@ Bản lỗi đã lỡ phát hành: **không xoá** bản đó. Hãy sửa lỗi 
 | Nền tảng | Chưa ký | Đã ký |
 |----------|---------|-------|
 | Windows | Tự cập nhật **được**. Lần cài đầu SmartScreen cảnh báo ("More info → Run anyway") | Không còn cảnh báo |
-| macOS | Lần cài đầu: mở app → macOS báo *không xác minh được* → **Cài đặt hệ thống → Quyền riêng tư & Bảo mật → Vẫn mở** (macOS cũ: chuột phải → Mở). Cập nhật (từ 0.4.4): **tự tải ngầm, tự thay app** khi khởi động lại hoặc tắt app; có thể hỏi mật khẩu Keychain một lần sau mỗi lần cập nhật. App chạy từ file .dmg / chưa kéo vào Applications / không có quyền ghi → báo bản mới + nút tải DMG | **Tự cập nhật** hoàn toàn, không cảnh báo |
+| macOS | Lần cài đầu: mở app → macOS báo *không xác minh được* → **Cài đặt hệ thống → Quyền riêng tư & Bảo mật → Vẫn mở** (macOS cũ: chuột phải → Mở). Cập nhật (từ 0.4.5): **tự tải ngầm, tự thay app** khi khởi động lại hoặc tắt app; có thể hỏi mật khẩu Keychain một lần sau mỗi lần cập nhật. App chạy từ file .dmg / chưa kéo vào Applications / không có quyền ghi → báo bản mới + nút tải DMG | **Tự cập nhật** hoàn toàn, không cảnh báo |
 
 **Mac báo "AI Edit Studio bị hỏng và không thể mở"** (bản 0.4.2 trở về trước, chưa ký ad-hoc): bấm *Huỷ*, mở Terminal chạy lệnh dưới rồi mở lại app:
 
@@ -92,10 +97,10 @@ Bản lỗi đã lỡ phát hành: **không xoá** bản đó. Hãy sửa lỗi 
 xattr -dr com.apple.quarantine "/Applications/AI Edit Studio.app"
 ```
 
-Từ bản 0.4.3, app được ký ad-hoc (chữ ký khớp nội dung) nên không còn báo "bị hỏng", chỉ cần bấm *Vẫn mở* như trên.
+Từ bản 0.4.5, app được ký ad-hoc (chữ ký khớp nội dung) nên không còn báo "bị hỏng", chỉ cần bấm *Vẫn mở* như trên.
 
 Đã kiểm chứng trên máy: Mac từ chối cài bằng Squirrel khi app chưa ký Developer ID ("Code signature … did not pass validation").
-Vì vậy từ 0.4.4 app ký ad-hoc dùng bộ cập nhật riêng (src/main/updater.ts): tải gói .zip đúng kiến trúc, kiểm tra sha512,
+Vì vậy từ 0.4.5 app ký ad-hoc dùng bộ cập nhật riêng (src/main/updater.ts): tải gói .zip đúng kiến trúc, kiểm tra sha512,
 chữ ký (codesign --verify --deep --strict), mã app và số phiên bản, giải nén sẵn vào `<dữ liệu app>/pending-update`;
 khi app thoát, script tách rời (MAC_SWAP_SCRIPT) thay thư mục .app rồi mở lại. Đã chạy thử đầu-cuối: bản đóng gói 0.4.4
 tự lên 0.4.5 qua máy chủ cục bộ (UPDATE_URL). Nhật ký: `<dữ liệu app>/logs/updater.log`.

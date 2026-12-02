@@ -3,7 +3,7 @@
 Mỗi lần phát hành, thêm một mục `## [x.y.z] — ngày` ở trên cùng. Nội dung mục đó được đăng làm
 ghi chú phát hành trên GitHub và hiện trong app của người dùng ("Có gì mới").
 
-## [0.4.4] — 2026-12-02
+## [0.4.5] — 2026-12-02
 - **Mac tự cập nhật**: từ bản này, máy Mac tự tải bản mới chạy ngầm. Bấm **Khởi động lại để cập nhật**, hoặc cứ tắt app, là bản mới tự thay vào thư mục Applications; không còn phải tải file .dmg và kéo thả. Bản mới được kiểm tra toàn vẹn (sha512) và chữ ký trước khi cài; lỗi giữa chừng thì giữ nguyên bản cũ. Sau mỗi lần cập nhật, Mac có thể hỏi mật khẩu máy một lần để mở API key đã lưu — chọn **Luôn cho phép**. (Lần này vẫn cần cài tay một lần từ bản 0.4.2.)
 - **Đổi tên thành NSV Edit**, logo Magic làm biểu tượng app. Dự án, cài đặt, bộ não Kiểu Edit, API key giữ nguyên. Trên Mac, app mới có tên "NSV Edit"; bản "AI Edit Studio" cũ có thể xoá sau khi mở bản mới.
 - **Dựng montage chỉ nhạc + video** (Dựng bằng AI → *Chỉ nhạc + video*): chọn thư mục video/ảnh + 1 bài nhạc, chọn độ dài (tự động / 15–60 giây). App đo chuyển động từng clip. Khi đã kết nối Claude, Claude xem lưới khung hình của mọi clip để hiểu video có gì, đoán chủ đề, chọn khoảnh khắc đáng giá, bỏ đoạn thừa và sắp mạch kể. Mỗi khoảnh khắc được canh đúng giây có hành động (vd lúc thả đồ ăn vào nồi), điểm cắt bắt theo nhịp nhạc, kết thúc tròn câu nhạc. App còn tự tông màu, chuyển cảnh, whoosh, chữ mở đầu và lời kêu gọi theo thương hiệu. Chưa kết nối Claude thì app tự chọn theo chuyển động và độ sáng hình. Tuỳ chọn giữ tiếng gốc của video.
@@ -36,8 +36,11 @@ ghi chú phát hành trên GitHub và hiện trong app của người dùng ("C�
 - **Kiểu chữ & template dựng sẵn**: 16 kiểu chữ có sẵn + kiểu chữ theo thương hiệu + **Lưu kiểu chữ này** để dùng lại; 8 template (combo giảm giá, flash sale, freeship, hotline, intro logo, theo dõi, mở hộp, tính năng) và **lưu cụm clip đang chọn thành template**.
 - **Nhạc**: mở YouTube Audio Library, Pixabay Music, TikTok Commercial Music Library / nhạc thịnh hành, YouTube Music ngay trong app (đăng nhập 1 lần, app nhớ) — bài tải về tự vào dự án kèm nhãn giấy phép. **Kiểm tra bản quyền** nhạc: giấy phép nguồn tải, mã ISRC/hãng đĩa, tên file, tuỳ chọn nhận diện bài hát bằng AudD; nhãn ✓ / © / ? trên từng file và cảnh báo khi xuất video có nhạc bản quyền.
 
+## [0.4.4] — không phát hành
+Bản build bị GitHub huỷ do thiếu máy Mac chip Apple; toàn bộ thay đổi nằm trong 0.4.5.
+
 ## [0.4.3] — không phát hành
-Bản build bị GitHub huỷ do thiếu máy Mac chip Apple; toàn bộ thay đổi nằm trong 0.4.4.
+Bản build bị GitHub huỷ do thiếu máy Mac chip Apple; toàn bộ thay đổi nằm trong 0.4.5.
 
 ## [0.4.2] — 2026-12-02
 Bản phát hành đầu tiên trên GitHub (gồm toàn bộ tính năng 0.4.0; v0.4.0 và v0.4.1 là các lần build thử bị lỗi, không có bộ cài).
