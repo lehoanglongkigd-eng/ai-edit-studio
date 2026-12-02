@@ -40,7 +40,9 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run typecheck
+      # Kiểm thử đầy đủ (FFmpeg thật) chạy trên máy Mac; Windows vẫn kiểm tra kiểu & build
       - run: npm test
+        if: startsWith(matrix.os, 'macos')
       - run: npm run build
       - name: Đóng gói
         run: npx electron-builder ${{ matrix.target }} --publish never
