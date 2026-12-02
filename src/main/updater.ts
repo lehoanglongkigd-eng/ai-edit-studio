@@ -3,20 +3,38 @@
  *
  * Nguồn cập nhật được ghi vào app lúc build (resources/app-update.yml — xem electron-builder.cjs):
  * GitHub Releases hoặc máy chủ web. Mỗi lần mở app (và 6 giờ/lần) kiểm tra bản mới:
- *  - Windows (NSIS) & Mac đã ký Developer ID: tải ngầm → "Khởi động lại để cập nhật" (cài im lặng).
- *  - Mac chưa ký số: Apple không cho tự thay app → báo bản mới + mở link tải DMG để cài đè.
+ *  - Windows (NSIS) & Mac đã ký Developer ID: electron-updater tải ngầm → "Khởi động lại để cập nhật" (cài im lặng).
+ *  - Mac chưa ký Developer ID (ký ad-hoc): Squirrel.Mac từ chối cài → app TỰ cập nhật bằng cách riêng:
+ *    tải .zip đúng kiến trúc, kiểm tra sha512 + chữ ký + mã app, giải nén sẵn; khi khởi động lại (hoặc tắt app)
+ *    một script tách rời đợi app thoát rồi thay thư mục .app trong Applications và mở lại.
+ *  - Không tự thay được (chạy từ .dmg, chưa kéo vào Applications, không có quyền ghi): báo bản mới + link tải DMG.
  * Dự án, kiểu edit, cài đặt, API key nằm ngoài thư mục app nên cập nhật không làm mất dữ liệu.
  * Nhật ký: <userData>/logs/updater.log
  */
-import { execFile } from 'node:child_process'
-import { appendFile, mkdir, readFile, stat, writeFile } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
+import { execFile, spawn } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { constants, createWriteStream } from 'node:fs'
+import { access, appendFile, mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { basename, dirname, join } from 'node:path'
+import { Readable, Transform } from 'node:stream'
+import { pipeline } from 'node:stream/promises'
 import { promisify } from 'node:util'
-import { app, BrowserWindow, ipcMain, shell } from 'electron'
-import { autoUpdater } from 'electron-updater'
+import { app, BrowserWindow, ipcMain, net, shell } from 'electron'
+import { autoUpdater, type UpdateInfo } from 'electron-updater'
 import { IPC, type UpdateStatus } from '@shared/ipc'
 import { loadSettings, paths } from './store'
-import { downloadUrlFor, friendlyUpdateError, parseUpdateConfig, plainNotes, type UpdateFeed } from './updater-core'
+import {
+  downloadUrlFor,
+  friendlyUpdateError,
+  MAC_SWAP_SCRIPT,
+  macBundleOf,
+  macLocationBlocker,
+  parseUpdateConfig,
+  pickMacZip,
+  plainNotes,
+  releaseAssetUrl,
+  type UpdateFeed,
+} from './updater-core'
 
 const FIRST_CHECK_DELAY_MS = 12_000
 const CHECK_EVERY_MS = 6 * 3600_000
@@ -26,6 +44,13 @@ let feed: UpdateFeed | null = null
 let interactive = false
 let running: Promise<UpdateStatus> | null = null
 let hooks: { isDirty: () => boolean; beforeQuit: () => void } = { isDirty: () => false, beforeQuit: () => undefined }
+/** auto: electron-updater tự cài · mac-self: Mac tự thay app (bộ riêng) · manual: báo bản mới + link tải */
+let mode: 'auto' | 'mac-self' | 'manual' = 'auto'
+let macManualReason: string | null = null
+/** Mac: bản mới đã giải nén & kiểm tra, chờ thay khi app thoát */
+let macPending: { version: string; app: string } | null = null
+const execFileP = promisify(execFile)
+const pendingDir = (): string => join(paths.userData, 'pending-update')
 
 function emit(patch: Partial<UpdateStatus>): UpdateStatus {
   status = { ...status, ...patch, current: app.getVersion(), interactive }
@@ -56,6 +81,117 @@ async function macSignedWithDeveloperId(): Promise<boolean> {
   } catch {
     return false
   }
+}
+
+/** Đọc một khoá trong Info.plist của một app */
+async function plistValue(bundle: string, key: string): Promise<string> {
+  const r = await execFileP('/usr/bin/plutil', ['-extract', key, 'raw', '-o', '-', join(bundle, 'Contents', 'Info.plist')])
+  return r.stdout.trim()
+}
+
+/** Mac chưa ký Developer ID: app có tự thay được chính nó không (vị trí + quyền ghi); trả lý do nếu không */
+async function macSelfUpdateBlocker(): Promise<string | null> {
+  const bundle = macBundleOf(app.getPath('exe'))
+  const where = macLocationBlocker(bundle)
+  if (where || !bundle) return where
+  try {
+    await access(dirname(bundle), constants.W_OK)
+    await access(bundle, constants.W_OK)
+  } catch {
+    return 'tài khoản máy này không có quyền ghi vào thư mục chứa app'
+  }
+  return null
+}
+
+/** Tải file về đĩa (theo dõi %, ngắt nếu 60 giây không nhận được dữ liệu); trả sha512 base64 */
+async function downloadTo(url: string, dest: string, size: number | undefined, onPercent: (p: number) => void): Promise<string> {
+  const ctrl = new AbortController()
+  let idle = setTimeout(() => ctrl.abort(), 60_000)
+  try {
+    const res = await net.fetch(url, { signal: ctrl.signal, cache: 'no-store' })
+    if (!res.ok || !res.body) throw new Error(`Máy chủ cập nhật trả lỗi HTTP ${res.status}`)
+    const total = size || Number(res.headers.get('content-length')) || 0
+    const hash = createHash('sha512')
+    let got = 0
+    let last = -1
+    const meter = new Transform({
+      transform(chunk: Buffer, _enc, cb) {
+        clearTimeout(idle)
+        idle = setTimeout(() => ctrl.abort(), 60_000)
+        hash.update(chunk)
+        got += chunk.length
+        const pct = total ? Math.min(99, Math.floor((got * 100) / total)) : 0
+        if (pct !== last) {
+          last = pct
+          onPercent(pct)
+        }
+        cb(null, chunk)
+      },
+    })
+    await pipeline(Readable.fromWeb(res.body as Parameters<typeof Readable.fromWeb>[0]), meter, createWriteStream(dest))
+    return hash.digest('base64')
+  } finally {
+    clearTimeout(idle)
+  }
+}
+
+/** Mac tự cập nhật: tải .zip → kiểm tra → giải nén sẵn; lỗi thì chuyển về cách tải tay */
+async function macSelfDownload(info: UpdateInfo): Promise<void> {
+  const version = info.version
+  emit({ state: 'downloading', version, percent: 0 })
+  try {
+    if (!feed) throw new Error('Không có nguồn cập nhật')
+    const file = pickMacZip(info.files, process.arch)
+    if (!file) throw new Error(`Bản ${version} không có gói .zip cho Mac ${process.arch}`)
+    const url = releaseAssetUrl(feed, version, file.url)
+    if (!url) throw new Error(`Tên file cập nhật không hợp lệ: ${file.url}`)
+    const dir = pendingDir()
+    await rm(dir, { recursive: true, force: true })
+    await mkdir(join(dir, 'staged'), { recursive: true })
+    const zip = join(dir, basename(file.url))
+    void log('info', `Mac tự cập nhật: tải ${url}`)
+    const sha = await downloadTo(url, zip, file.size, (percent) => emit({ state: 'downloading', version, percent }))
+    if (sha !== file.sha512) throw new Error('sha512 checksum mismatch')
+    const staged = join(dir, 'staged')
+    await execFileP('/usr/bin/ditto', ['-x', '-k', zip, staged])
+    await rm(zip, { force: true })
+    const name = (await readdir(staged)).find((n) => n.endsWith('.app'))
+    if (!name) throw new Error('Gói cập nhật không chứa ứng dụng .app')
+    const next = join(staged, name)
+    // đúng app này, đúng phiên bản, chữ ký nguyên vẹn
+    const current = macBundleOf(app.getPath('exe'))
+    if (!current) throw new Error('Không xác định được vị trí app')
+    const [idNow, idNew, verNew] = await Promise.all([plistValue(current, 'CFBundleIdentifier'), plistValue(next, 'CFBundleIdentifier'), plistValue(next, 'CFBundleShortVersionString')])
+    if (idNew !== idNow) throw new Error(`Gói cập nhật là app khác (${idNew})`)
+    if (verNew !== version) throw new Error(`Gói cập nhật sai phiên bản (${verNew} ≠ ${version})`)
+    await execFileP('/usr/bin/codesign', ['--verify', '--deep', '--strict', next])
+    await execFileP('/usr/bin/xattr', ['-dr', 'com.apple.quarantine', next]).catch(() => undefined)
+    macPending = { version, app: next }
+    void log('info', `Mac tự cập nhật: bản ${version} sẵn sàng (${next})`)
+    emit({ state: 'downloaded', version, percent: 100 })
+  } catch (e) {
+    void log('error', e)
+    macPending = null
+    mode = 'manual'
+    void rm(pendingDir(), { recursive: true, force: true }).catch(() => undefined)
+    emit({ state: 'available', version, autoInstall: false, percent: undefined, message: `Không tự cập nhật được (${friendlyUpdateError(e)}) — tải bản mới và cài đè.` })
+  }
+}
+
+/** Mac: chạy script tách rời — đợi app thoát, thay app trong Applications, (mở lại) */
+function macSelfInstall(relaunch: boolean): boolean {
+  const pending = macPending
+  const current = macBundleOf(app.getPath('exe'))
+  if (!pending || !current) return false
+  macPending = null
+  const target = join(dirname(current), basename(pending.app))
+  void log('info', `Mac tự cập nhật: thay ${current} → ${target} (mở lại: ${relaunch})`)
+  const child = spawn('/bin/sh', ['-c', MAC_SWAP_SCRIPT, 'nsv-update', String(process.pid), current, pending.app, target, relaunch ? '1' : '0', logPath()], {
+    detached: true,
+    stdio: 'ignore',
+  })
+  child.unref()
+  return true
 }
 
 function startDownload(): void {
@@ -94,9 +230,15 @@ export async function initUpdater(opts: { isDirty: () => boolean; beforeQuit: ()
   ipcMain.handle(IPC.updateInstall, () => {
     if (status.state !== 'downloaded') throw new Error('Chưa có bản cập nhật đã tải xong.')
     if (hooks.isDirty()) throw new Error('Hãy lưu dự án trước khi khởi động lại để cập nhật.')
+    if (mode === 'mac-self' && !macPending) throw new Error('Bản cập nhật chưa sẵn sàng — thử kiểm tra lại.')
     void log('info', `cài bản ${status.version}`)
     hooks.beforeQuit()
-    // Windows: cài im lặng vào đúng thư mục cũ rồi mở lại app; Mac: Squirrel thay app rồi mở lại
+    if (mode === 'mac-self') {
+      macSelfInstall(true)
+      setImmediate(() => app.quit())
+      return
+    }
+    // Windows: cài im lặng vào đúng thư mục cũ rồi mở lại app; Mac đã ký: Squirrel thay app rồi mở lại
     setImmediate(() => autoUpdater.quitAndInstall(true, true))
   })
   ipcMain.handle(IPC.updateOpenDownload, async () => {
@@ -118,9 +260,20 @@ export async function initUpdater(opts: { isDirty: () => boolean; beforeQuit: ()
 
   // --update-force-auto chỉ có hiệu lực trong chế độ smoke-test (kiểm thử luồng tải trên Mac chưa ký số)
   const forceAuto = process.argv.includes('--update-force-auto') && process.argv.some((x) => x.startsWith('--smoke-test='))
-  const autoInstall = forceAuto || process.platform !== 'darwin' || (await macSignedWithDeveloperId())
+  if (process.platform !== 'darwin' || forceAuto || (await macSignedWithDeveloperId())) mode = 'auto'
+  else {
+    macManualReason = await macSelfUpdateBlocker()
+    mode = macManualReason ? 'manual' : 'mac-self'
+    // bản tải dở / chưa cài từ lần trước
+    await rm(pendingDir(), { recursive: true, force: true }).catch(() => undefined)
+    // tắt app khi đã tải xong → tự thay bằng bản mới (giống Windows), lần mở sau là bản mới
+    app.on('will-quit', () => {
+      if (mode === 'mac-self') macSelfInstall(false)
+    })
+  }
+  const autoInstall = mode !== 'manual'
   autoUpdater.autoDownload = false
-  autoUpdater.autoInstallOnAppQuit = autoInstall
+  autoUpdater.autoInstallOnAppQuit = mode === 'auto'
   autoUpdater.allowPrerelease = false
   autoUpdater.allowDowngrade = false
   autoUpdater.logger = {
@@ -130,15 +283,22 @@ export async function initUpdater(opts: { isDirty: () => boolean; beforeQuit: ()
     debug: () => undefined,
   }
   autoUpdater.on('update-available', (info) => {
-    emit({ state: 'available', version: info.version, notes: plainNotes(info.releaseNotes), percent: undefined, message: undefined })
-    if (status.autoInstall) startDownload()
+    emit({
+      state: 'available',
+      version: info.version,
+      notes: plainNotes(info.releaseNotes),
+      percent: undefined,
+      message: mode === 'manual' && macManualReason ? `Máy này chưa tự cập nhật được: ${macManualReason}.` : undefined,
+    })
+    if (mode === 'auto') startDownload()
+    else if (mode === 'mac-self') void macSelfDownload(info)
   })
   autoUpdater.on('update-not-available', () => emit({ state: 'latest', version: undefined, notes: undefined, checkedAt: new Date().toISOString() }))
   autoUpdater.on('download-progress', (p) => emit({ state: 'downloading', percent: Math.round(p.percent) }))
   autoUpdater.on('update-downloaded', (info) => emit({ state: 'downloaded', version: info.version, percent: 100 }))
   autoUpdater.on('error', (e) => {
     void log('error', e)
-    if ((status.state === 'downloading' || status.state === 'downloaded') && process.platform === 'darwin') {
+    if (mode === 'auto' && (status.state === 'downloading' || status.state === 'downloaded') && process.platform === 'darwin') {
       // Mac từ chối thay app (thường do chưa ký số) → chuyển sang tải tay, không báo lỗi khó hiểu
       autoUpdater.autoInstallOnAppQuit = false
       emit({ state: 'available', autoInstall: false, percent: undefined, message: 'Máy này không tự cài được — tải bản mới và cài đè.' })
@@ -147,7 +307,7 @@ export async function initUpdater(opts: { isDirty: () => boolean; beforeQuit: ()
     emit({ state: 'error', message: friendlyUpdateError(e) })
   })
   emit({ state: 'idle', autoInstall })
-  void log('info', `khởi động ${app.getVersion()} · nguồn ${JSON.stringify(feed)} · tự cài: ${autoInstall}`)
+  void log('info', `khởi động ${app.getVersion()} · nguồn ${JSON.stringify(feed)} · cách cập nhật: ${mode}${macManualReason ? ` (${macManualReason})` : ''}`)
 
   const auto = async (): Promise<void> => {
     const s = await loadSettings()

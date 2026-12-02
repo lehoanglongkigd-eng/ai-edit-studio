@@ -37,6 +37,78 @@ export function downloadUrlFor(feed: UpdateFeed, version: string, platform: stri
   return file ? `${base}/${encodeURIComponent(file)}` : base
 }
 
+/** Một file trong latest*.yml (url là tên file tương đối, sha512 dạng base64) */
+export interface UpdateFile {
+  url: string
+  sha512: string
+  size?: number
+}
+
+/** Gói .zip của bản Mac đúng kiến trúc (arm64 / x64) — dùng cho bộ tự cập nhật riêng của Mac */
+export function pickMacZip(files: readonly UpdateFile[] | undefined, arch: string): UpdateFile | null {
+  const want = arch === 'arm64' ? 'arm64' : 'x64'
+  const re = new RegExp(`(?:-mac-${want}|-${want}-mac)\\.zip$`, 'i')
+  return (files ?? []).find((f) => re.test(f.url) && !!f.sha512) ?? null
+}
+
+/** Link tải một file của bản phát hành */
+export function releaseAssetUrl(feed: UpdateFeed, version: string, file: string): string | null {
+  if (/^https?:\/\//i.test(file)) return file
+  if (!/^\d+\.\d+\.\d+(?:-[\w.]+)?$/.test(version) || !/^[\w.-]+$/.test(file)) return null
+  if (feed.provider === 'github') return `https://github.com/${feed.owner}/${feed.repo}/releases/download/v${version}/${file}`
+  return `${feed.url.replace(/\/+$/, '')}/${encodeURIComponent(file)}`
+}
+
+/** Thư mục .app đang chạy, từ đường dẫn file chạy (…/X.app/Contents/MacOS/X) */
+export function macBundleOf(exePath: string): string | null {
+  return /^(\/.+?\.app)\/Contents\/MacOS\/[^/]+$/.exec(exePath)?.[1] ?? null
+}
+
+/** Lý do app không tự thay được chính nó (theo vị trí đang chạy); null = được */
+export function macLocationBlocker(bundle: string | null): string | null {
+  if (!bundle) return 'không xác định được vị trí app'
+  if (/\/AppTranslocation\//.test(bundle)) return 'app đang chạy từ vị trí tạm của macOS — hãy kéo NSV Edit vào thư mục Applications rồi mở lại'
+  if (bundle.startsWith('/Volumes/')) return 'app đang chạy thẳng từ file cài .dmg — hãy kéo NSV Edit vào thư mục Applications rồi mở lại'
+  return null
+}
+
+/**
+ * Script thay app trên Mac — chạy tách rời, đợi app thoát rồi mới thay:
+ *   $1 pid app đang chạy · $2 app cũ · $3 app mới (đã giải nén, kiểm tra) · $4 đích · $5 "1" = mở lại · $6 file log
+ * Dời app cũ sang bản sao lưu → chuyển app mới vào → (mở lại) → xoá bản sao lưu.
+ * Lỗi giữa chừng → trả app cũ về chỗ cũ.
+ */
+export const MAC_SWAP_SCRIPT = `
+PID="$1"; OLD="$2"; NEW="$3"; DST="$4"; RELAUNCH="$5"; LOG="$6"
+log() { printf '%s [thay app] %s\\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$1" >> "$LOG" 2>/dev/null; }
+i=0
+while kill -0 "$PID" 2>/dev/null; do
+  i=$((i+1))
+  if [ "$i" -gt 600 ]; then log "app chưa thoát sau 60 giây — bỏ qua lần cập nhật này"; exit 1; fi
+  sleep 0.1
+done
+if [ ! -d "$NEW" ]; then log "không thấy bản mới: $NEW"; exit 1; fi
+BAK="$OLD.nsv-old"
+rm -rf "$BAK"
+if ! mv "$OLD" "$BAK"; then
+  log "không dời được bản cũ: $OLD"
+  [ "$RELAUNCH" = "1" ] && open "$OLD"
+  exit 1
+fi
+if [ "$DST" != "$OLD" ] && [ -e "$DST" ]; then rm -rf "$DST"; fi
+if mv "$NEW" "$DST"; then
+  log "đã cài bản mới: $DST"
+  [ "$RELAUNCH" = "1" ] && open "$DST"
+  rm -rf "$BAK"
+  exit 0
+fi
+log "không chuyển được bản mới vào $DST — trả lại bản cũ"
+rm -rf "$DST"
+mv "$BAK" "$OLD"
+[ "$RELAUNCH" = "1" ] && open "$OLD"
+exit 1
+`
+
 /** Ghi chú phát hành (GitHub trả HTML) → văn bản thuần, an toàn để hiển thị */
 export function plainNotes(notes: string | { version: string; note: string | null }[] | null | undefined): string | undefined {
   const raw = Array.isArray(notes) ? notes.map((n) => `${n.version}\n${n.note ?? ''}`).join('\n\n') : (notes ?? '')
