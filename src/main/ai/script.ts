@@ -23,12 +23,127 @@ export interface ParsedScene {
   fixedSec?: number
 }
 
-export async function readScriptFile(path: string): Promise<string> {
+type Mammoth = { extractRawText(o: { path: string }): Promise<{ value: string }>; convertToHtml(o: { path: string }): Promise<{ value: string }> }
+async function mammothMod(): Promise<Mammoth> {
+  const m = (await import('mammoth')) as unknown as Mammoth & { default?: Mammoth }
+  return m.default ?? m
+}
+
+/** Một kịch bản đọc từ bảng trong file Word (có thể có nhiều kịch bản trong một file) */
+export interface TableScript {
+  title: string
+  /** kịch bản ở cú pháp của app (# phân cảnh, [TEXT: …], [GỢI Ý HÌNH: …]) */
+  text: string
+  scenes: number
+}
+
+const cellText = (html: string): string =>
+  html
+    .replace(/<br\s*\/?>/gi, ' ')
+    .replace(/<\/p>/gi, ' ')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&nbsp;/g, ' ')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&amp;/g, '&')
+    .replace(/\s+/g, ' ')
+    .trim()
+
+type ColKey = 'narration' | 'visual' | 'text' | 'time'
+const COL_PATTERNS: [ColKey, RegExp][] = [
+  ['narration', /(loi thoai|loi doc|loi dan|thoai|voice|narration|loi mc|loi host|noi dung doc|script)/],
+  ['text', /(text|chu tren|tren man hinh|on-?screen|caption|tieu de|title)/],
+  ['visual', /(hinh anh|dien xuat|canh quay|visual|shot|mo ta|hinh)/],
+  ['time', /(thoi luong|thoi gian|time|giay|luong)/],
+]
+
+/** Nhận diện hàng tiêu đề cột → vị trí từng cột (cần có cột lời thoại) */
+function headerMap(cells: string[]): Partial<Record<ColKey, number>> | null {
+  const map: Partial<Record<ColKey, number>> = {}
+  cells.forEach((c, i) => {
+    const n = normalizeVi(c)
+    if (!n || n.length > 40) return
+    for (const [key, re] of COL_PATTERNS) if (map[key] === undefined && re.test(n)) {
+      map[key] = i
+      break
+    }
+  })
+  return map.narration !== undefined ? map : null
+}
+
+/** Chuyển bảng kịch bản (Word) thành kịch bản của app — mỗi hàng là một phân cảnh */
+export function tablesToScripts(html: string): TableScript[] {
+  const out: TableScript[] = []
+  let cur: { title: string; lines: string[]; scenes: number } | null = null
+  let cols: Partial<Record<ColKey, number>> | null = null
+  let pendingTitle = ''
+  const push = (): void => {
+    if (cur && cur.scenes) out.push({ title: cur.title, text: cur.lines.join('\n'), scenes: cur.scenes })
+    cur = null
+  }
+  const parts = html.split(/<table[^>]*>/i)
+  parts.forEach((part, pi) => {
+    const [tableHtml, after] = pi === 0 ? ['', part] : (part.split(/<\/table>/i) as [string, string?])
+    for (const rowHtml of (tableHtml ?? '').split(/<tr[^>]*>/i).slice(1)) {
+      const cells = rowHtml.split(/<t[dh](?:\s[^>]*)?>/i).slice(1).map(cellText)
+      const filled = cells.filter(Boolean)
+      if (!filled.length) continue
+      const hm = headerMap(cells)
+      if (hm) {
+        // hàng tiêu đề cột → bắt đầu kịch bản mới
+        push()
+        cols = hm
+        cur = { title: pendingTitle || `Kịch bản ${out.length + 1}`, lines: [], scenes: 0 }
+        pendingTitle = ''
+        continue
+      }
+      if (filled.length === 1 && (!cols || cells.length < 2 || filled[0] === cells[0])) {
+        // hàng chỉ có một ô (tiêu đề "KỊCH BẢN 2: …") → tiêu đề cho kịch bản kế tiếp
+        if (filled[0].length < 160 && (!cols || cells.filter(Boolean).length === 1)) {
+          pendingTitle = filled[0]
+          continue
+        }
+      }
+      if (!cols || !cur) continue
+      const c = cols as Partial<Record<ColKey, number>>
+      const get = (k: ColKey): string => (c[k] !== undefined ? (cells[c[k]!] ?? '') : '')
+      const narration = get('narration')
+      const visual = get('visual')
+      const text = get('text')
+      const time = get('time')
+      if (!narration && !visual && !text) continue
+      const sc = cur as { title: string; lines: string[]; scenes: number }
+      sc.scenes++
+      sc.lines.push(`# Cảnh ${sc.scenes}${time ? ` (${time.replace(/\s+/g, '')})` : ''}`)
+      if (visual) sc.lines.push(`[GỢI Ý HÌNH: ${visual.replace(/[\]\[]/g, ' ')}]`)
+      if (narration) sc.lines.push(narration.replace(/[\]\[]/g, ' '))
+      for (const t of text.split(/\s*;\s*/).map((x) => x.trim()).filter(Boolean)) sc.lines.push(`[TEXT: ${t.replace(/[\]\[]/g, ' ')}]`)
+      sc.lines.push('')
+    }
+    // đoạn văn giữa các bảng: dòng cuối có chữ làm tiêu đề kịch bản kế tiếp
+    const paras = (after ?? '').split(/<\/p>/i).map(cellText).filter(Boolean)
+    if (paras.length) pendingTitle = paras[paras.length - 1].slice(0, 160)
+  })
+  push()
+  return out
+}
+
+/** Các kịch bản dạng bảng trong file Word (rỗng nếu không có bảng kịch bản) */
+export async function readScriptVariants(path: string): Promise<TableScript[]> {
+  if (extname(path).toLowerCase() !== '.docx') return []
+  const html = (await (await mammothMod()).convertToHtml({ path })).value
+  return tablesToScripts(html)
+}
+
+export async function readScriptFile(path: string, variant = 0): Promise<string> {
   const ext = extname(path).toLowerCase()
   if (ext === '.docx') {
-    const mammoth = (await import('mammoth')) as unknown as { extractRawText(o: { path: string }): Promise<{ value: string }> }
-    const mod = (mammoth as unknown as { default?: typeof mammoth }).default ?? mammoth
-    return (await mod.extractRawText({ path })).value
+    // kịch bản dạng bảng (Thời lượng | Hình ảnh | Lời thoại | Text) → mỗi hàng một phân cảnh
+    const tables = await readScriptVariants(path)
+    if (tables.length) return tables[Math.max(0, Math.min(variant, tables.length - 1))].text
+    return (await (await mammothMod()).extractRawText({ path })).value
   }
   const raw = (await readFile(path, 'utf8')).replace(/^﻿/, '')
   if (ext === '.srt' || ext === '.vtt') {
@@ -64,6 +179,11 @@ function extractDirectives(line: string): { text: string; directives: Directive[
   const directives: Directive[] = []
   let fixedSec: number | undefined
   const text = line.replace(DIRECTIVE_RE, (whole, tag: string, value: string) => {
+    // gợi ý hình (mô tả diễn xuất/khung hình) — dùng để khớp media, KHÔNG bắt buộc tạo footage
+    if (/^(goi y hinh|mo ta hinh|dien xuat)$/.test(normalizeVi(tag).replace(/\s+/g, ' ').trim())) {
+      directives.push({ type: 'note', value: `${VISUAL_HINT}${value.trim()}` })
+      return ' '
+    }
     const type = tagType(tag)
     if (!type) return whole
     let v = value.trim()
@@ -77,6 +197,9 @@ function extractDirectives(line: string): { text: string; directives: Directive[
   })
   return { text, directives, fixedSec }
 }
+
+/** Tiền tố của ghi chú là gợi ý hình */
+export const VISUAL_HINT = 'Gợi ý hình: '
 
 const MAX_SCENE_SYLLABLES = 120
 

@@ -89,7 +89,20 @@ export class VisualPlanner {
 
   constructor(private readonly o: PlannerOptions) {
     this.rnd = seededRandom(o.seed)
-    this.index = o.assets.filter((a) => a.kind !== 'audio' && a.origin.type !== 'placeholder').map(indexAsset)
+    // không lấy hình người nói (A-roll) / voice làm B-roll
+    this.index = o.assets.filter((a) => a.kind !== 'audio' && a.origin.type !== 'placeholder' && !a.tags.includes('aroll') && !a.tags.includes('voice')).map(indexAsset)
+  }
+
+  /** Hình local bất kỳ (ưu tiên video, ít dùng nhất) cho phân cảnh — thay khung tạm khi không tìm/tạo được footage */
+  fallbackPick(i: number): Candidate | undefined {
+    const sc = this.o.scenes[i]
+    const q = buildQuery(sc.narration, sc.visual, sc.keywords)
+    const best = rankAssets(q, this.index, { kinds: ['video', 'image'], usage: this.usage, avoidReuse: true, preferVideo: true })
+      .map((c) => ({ ...c, score: c.score + (c.asset.kind === 'video' ? 0.05 : 0) - 0.3 * (this.usage.get(c.asset.id) ?? 0) }))
+      .sort((a, b) => b.score - a.score)[0]
+    if (!best) return undefined
+    this.markUsed(best.asset.id)
+    return { ...best, score: Math.max(0.3, Math.min(1, best.score)), reason: `B-roll có sẵn (không tìm được footage khớp "${(sc.visual ?? sc.title ?? '').slice(0, 60)}")` }
   }
 
   /** Đánh dấu media đã dùng (vd ở các phân cảnh khác) để hạn chế lặp */

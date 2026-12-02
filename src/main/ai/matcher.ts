@@ -18,6 +18,13 @@ export interface IndexedAsset {
   asset: Asset
   tokens: string[]
   bigrams: Set<string>
+  /** mã sản phẩm trong tên file (vd "a091" từ "noi-lau-magic-a-091.jpg") */
+  codes: Set<string>
+}
+
+/** Mã sản phẩm dạng chữ + số ("A-091", "AC261", "MC 570") → khoá thường, không gạch: "a091", "ac261", "mc570" */
+export function productCodes(s: string): Set<string> {
+  return new Set([...s.matchAll(/(?<![\p{L}\d])([A-Za-z]{1,4})\s*-?\s*(\d{2,5})(?![\d])/gu)].map((m) => `${m[1]}${m[2]}`.toLowerCase()))
 }
 
 export function indexAsset(asset: Asset): IndexedAsset {
@@ -29,12 +36,14 @@ export function indexAsset(asset: Asset): IndexedAsset {
   const toks = tokenize(text).filter((t) => !GENERIC.has(t))
   const bigrams = new Set<string>()
   for (let i = 0; i + 1 < toks.length; i++) bigrams.add(`${toks[i]} ${toks[i + 1]}`)
-  return { asset, tokens, bigrams }
+  return { asset, tokens, bigrams, codes: productCodes(name.replace(/\.[^.]+$/, '')) }
 }
 
 export interface Query {
   unigrams: Set<string>
   bigrams: Set<string>
+  /** mã sản phẩm nhắc tới trong phân cảnh */
+  codes: Set<string>
 }
 
 export function buildQuery(...texts: (string | undefined | string[])[]): Query {
@@ -44,6 +53,7 @@ export function buildQuery(...texts: (string | undefined | string[])[]): Query {
   return {
     unigrams: new Set(g.filter((x) => !x.includes(' '))),
     bigrams: new Set(g.filter((x) => x.includes(' '))),
+    codes: productCodes(flat.join(' ')),
   }
 }
 
@@ -80,6 +90,8 @@ export function rankAssets(
   const out: Candidate[] = []
   for (const ia of index) {
     if (!opts.kinds.includes(ia.asset.kind)) continue
+    // ảnh/clip ghi rõ mã sản phẩm KHÁC sản phẩm phân cảnh đang nói → không dùng (dễ gây hiểu nhầm giá)
+    if (q.codes.size && ia.codes.size && ![...ia.codes].some((c) => q.codes.has(c))) continue
     let score = scoreAsset(q, ia)
     let reason = score > 0 ? `khớp từ khoá: ${ia.tokens.filter((t) => q.unigrams.has(t)).slice(0, 4).join(', ')}` : 'không khớp từ khoá'
     const rank = opts.suggested?.indexOf(ia.asset.id) ?? -1

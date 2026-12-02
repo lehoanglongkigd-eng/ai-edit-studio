@@ -71,26 +71,92 @@ export function openAiCompatibleAsr(cfg: { baseUrl: string; model: string; langu
   }
 }
 
+interface WhisperCppToken {
+  text: string
+  offsets?: { from: number; to: number }
+  /** mốc DTW (đơn vị 10 ms), -1 nếu không tính */
+  t_dtw?: number
+}
 interface WhisperCppJson {
-  transcription?: { offsets: { from: number; to: number }; text: string }[]
+  transcription?: { offsets: { from: number; to: number }; text: string; tokens?: WhisperCppToken[] }[]
+}
+
+/** Model whisper.cpp → preset DTW (mốc từ chính xác theo attention) */
+export function dtwPreset(modelPath: string): string | null {
+  const m = /ggml-(tiny|base|small|medium|large-v1|large-v2|large-v3-turbo|large-v3)(\.en)?\.bin$/i.exec(basename(modelPath))
+  return m ? `${m[1].toLowerCase().replace(/-/g, '.')}${m[2] ? '.en' : ''}` : null
+}
+
+/**
+ * Mốc từng từ từ JSON đầy đủ của whisper.cpp (-ojf): ghép token thành từ (token bắt đầu bằng dấu cách = từ mới),
+ * mốc theo DTW. Token đầu đoạn hay bị DTW kéo về đầu đoạn → lấy theo token kế / từ kế.
+ */
+export function wordsFromWhisperJson(j: WhisperCppJson): AsrWord[] {
+  const out: AsrWord[] = []
+  for (const seg of j.transcription ?? []) {
+    const segFrom = seg.offsets.from / 1000
+    const segTo = seg.offsets.to / 1000
+    const toks = (seg.tokens ?? []).filter((t) => t.text && !/^\[_?[A-Z_]+.*\]$/.test(t.text.trim()) && !t.text.startsWith('[_'))
+    if (!toks.length) {
+      // không có token (bản whisper cũ) → chia đều theo đoạn
+      const parts = seg.text.trim().split(/\s+/).filter(Boolean)
+      const d = (segTo - segFrom) / Math.max(1, parts.length)
+      parts.forEach((p, i) => out.push({ text: p, start: segFrom + i * d, end: segFrom + (i + 1) * d }))
+      continue
+    }
+    const time = (t: WhisperCppToken): number => (t.t_dtw !== undefined && t.t_dtw >= 0 ? t.t_dtw / 100 : (t.offsets?.from ?? seg.offsets.from) / 1000)
+    const words: { text: string; times: number[] }[] = []
+    for (const t of toks) {
+      if (!words.length || t.text.startsWith(' ')) words.push({ text: t.text.trim(), times: [time(t)] })
+      else {
+        const w = words[words.length - 1]
+        w.text += t.text
+        w.times.push(time(t))
+      }
+    }
+    // chữ bị cắt giữa byte UTF-8 → lấy chữ theo đoạn nếu số từ khớp
+    const segWords = seg.text.trim().split(/\s+/).filter(Boolean)
+    if (words.some((w) => w.text.includes('\ufffd')) && segWords.length === words.length) words.forEach((w, i) => (w.text = segWords[i]))
+    const starts = words.map((w) => (w.times.length > 1 && w.times[1] - w.times[0] > 0.35 ? w.times[1] - 0.08 : w.times[0]))
+    for (let i = 0; i < words.length; i++) {
+      if (i === 0 && words.length > 1 && words[0].times.length === 1 && starts[1] - starts[0] > 1.2) starts[0] = starts[1] - 0.35
+      if (i > 0 && starts[i] < starts[i - 1]) starts[i] = starts[i - 1]
+    }
+    words.forEach((w, i) => {
+      if (!w.text || /^[.,!?…-]+$/.test(w.text)) return
+      const last = w.times[w.times.length - 1]
+      const next = i + 1 < words.length ? starts[i + 1] : Math.min(segTo, last + 0.35)
+      const start = Math.max(segFrom, starts[i])
+      const end = Math.max(start + 0.05, Math.min(next, start + 1.2, Math.max(segTo, start + 0.05)))
+      out.push({ text: w.text, start: Math.round(start * 1000) / 1000, end: Math.round(end * 1000) / 1000 })
+    })
+  }
+  return out
 }
 
 export function whisperCppAsr(cfg: { binaryPath: string; modelPath: string; language: string }, bins: FfmpegBins): AsrClient {
   return {
     id: 'whisper.cpp',
     async transcribe(audioPath, { language, signal }) {
-      const base = join(tmpdir(), `aies-asr-${Date.now()}`)
+      const base = join(tmpdir(), `aies-asr-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`)
       const wav = `${base}.wav`
       await runFfmpegCapture(bins, ['-loglevel', 'error', '-i', audioPath, '-ar', '16000', '-ac', '1', '-c:a', 'pcm_s16le', wav], signal)
+      const lang = language || cfg.language || 'vi'
+      const dtw = dtwPreset(cfg.modelPath)
       try {
-        await run(cfg.binaryPath, ['-m', cfg.modelPath, '-f', wav, '-l', language || cfg.language || 'vi', '-ml', '1', '-sow', '-oj', '-of', base], {
-          signal,
-          timeoutMs: 3_600_000,
-        })
+        try {
+          // mốc từ DTW (cần tắt flash attention) — chính xác hơn nhiều, nhận ra từng lần đọc lại riêng
+          await run(cfg.binaryPath, ['-m', cfg.modelPath, '-f', wav, '-l', lang, '-nfa', ...(dtw ? ['-dtw', dtw] : []), '-ojf', '-of', base], { signal, timeoutMs: 3_600_000 })
+        } catch (e) {
+          if (signal?.aborted) throw e
+          // bản whisper.cpp cũ không có -nfa/-dtw → mốc theo từng đoạn ngắn
+          await run(cfg.binaryPath, ['-m', cfg.modelPath, '-f', wav, '-l', lang, '-ml', '1', '-sow', '-oj', '-of', base], { signal, timeoutMs: 3_600_000 })
+        }
         const j = JSON.parse(await readFile(`${base}.json`, 'utf8')) as WhisperCppJson
-        const words = (j.transcription ?? [])
-          .map((t) => ({ text: t.text.trim(), start: t.offsets.from / 1000, end: t.offsets.to / 1000 }))
-          .filter((w) => w.text && !/^\[.*\]$/.test(w.text))
+        const hasTokens = (j.transcription ?? []).some((t) => t.tokens?.length)
+        const words = hasTokens
+          ? wordsFromWhisperJson(j)
+          : (j.transcription ?? []).map((t) => ({ text: t.text.trim(), start: t.offsets.from / 1000, end: t.offsets.to / 1000 })).filter((w) => w.text && !/^\[.*\]$/.test(w.text))
         return { text: words.map((w) => w.text).join(' '), words }
       } finally {
         await rm(wav, { force: true })

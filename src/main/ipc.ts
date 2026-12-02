@@ -104,7 +104,7 @@ function mediaServices(
         maxPauseSec: o.maxPauseSec,
         rnnoiseModel: rnnoiseModel(),
         isolate,
-      }),
+      }, undefined, o.mux ?? true),
     prepareVoice: (path, outDir, o) =>
       prepareVoice(b, path, outDir, {
         denoise: o.clean,
@@ -424,7 +424,7 @@ export function registerIpc(): void {
       const b = await bins()
       const styles = await listStyles()
       const style = styles.find((s) => s.id === req.styleId) ?? styles[0]
-      const scriptText = req.scriptText?.trim() ? req.scriptText : req.scriptPath ? await readScriptFile(req.scriptPath) : ''
+      const scriptText = req.scriptText?.trim() ? req.scriptText : req.scriptPath ? await readScriptFile(req.scriptPath, req.scriptVariant ?? 0) : ''
       const stamp = new Date().toISOString().slice(0, 16).replace(/[-:T]/g, '')
       const projectDir = req.projectDir ? resolve(req.projectDir) : join(paths.projectsDir(settings), `${safeName(req.projectName)}-${stamp}`)
       req.mediaFolders.forEach(allowPath)

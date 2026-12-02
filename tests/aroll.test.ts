@@ -1,9 +1,9 @@
 /**
  * A-roll: dùng HÌNH người nói trong video tự quay — cắt lặng đồng bộ hình + tiếng, zoom xen kẽ, B-roll phủ lên.
  */
-import { mkdir } from 'node:fs/promises'
+import { copyFile, mkdir } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { beforeAll, describe, expect, it } from 'vitest'
 import { ProjectSchema, validateProjectIntegrity, type Scene, type VideoClip } from '@shared/schema/project'
 import { BUILTIN_STYLES } from '@shared/styles/builtins'
@@ -172,5 +172,78 @@ describe('A-roll — AI dựng trọn vẹn', () => {
     // xuất: tiếng người nói vào "bus giọng" → nhạc tự hạ (sidechain)
     const job = buildAudioJob(project, t, (a) => (a.path.startsWith('/') ? a.path : join(root, 'project', a.path)), { ducking: true })
     if (project.tracks.some((x) => x.role === 'music' && x.clips.length)) expect(job.graph).toContain('sidechaincompress')
+  }, 120_000)
+
+  it('nhiều clip quay lại nhiều lần → chọn take đạt cho từng câu, câu chưa quay thành cảnh B-roll + chữ', async () => {
+    const style = BUILTIN_STYLES.find((s) => s.id === 'style_vlog_talking')!
+    const a = join(root, 'src', 'take-a.mp4')
+    const b = join(root, 'src', 'take-b.mp4')
+    await copyFile(talking, a)
+    await copyFile(talking, b)
+    // mốc từ giả (theo âm thanh CHỈ gồm đoạn nói: 0–1,6s | lặng 0,3s | đoạn 2 từ ~1,9s…):
+    // clip A đọc hỏng "xin chào" ở đoạn 1 rồi đọc lại đủ câu ở đoạn 2; clip B đọc câu 2 ở đoạn 2
+    const at = (text: string, t0: number, step: number): { text: string; start: number; end: number }[] =>
+      text.split(' ').map((w, i) => ({ text: w, start: t0 + i * step, end: t0 + i * step + step * 0.8 }))
+    const wordsA = [...at('xin chào', 0, 0.5), ...at('xin chào các bạn hôm nay mình đi biển', 2.05, 0.4)]
+    const wordsB = at('biển xanh ở đây rất đẹp và trong', 2.05, 0.45)
+    const { project, warnings } = await runDirector(
+      {
+        req: {
+          projectName: 'Takes',
+          mediaFolders: [join(root, 'media')],
+          mediaFiles: [],
+          voicePaths: [a, b],
+          voiceMode: 'files',
+          styleId: style.id,
+          aspectRatio: '9:16',
+          generateFootage: true,
+          useLlm: false,
+          aroll: true,
+        },
+        scriptText:
+          '# Mở đầu\nXin chào các bạn, hôm nay mình đi biển.\n\n# Biển\nBiển xanh ở đây rất đẹp và trong.\n\n# Kết\nCảm ơn các bạn đã xem video.\n[TEXT: HẸN GẶP LẠI]',
+        style,
+        projectDir: join(root, 'project-takes'),
+        runId: 'run_takes1',
+      },
+      {
+        bins,
+        providers: {
+          llm: null,
+          asr: { id: 'fake', transcribe: async (p) => ({ text: '', words: basename(p).startsWith('take-a') ? wordsA : wordsB }) },
+          tts: null,
+          footage: [placeholderFootage(bins)],
+        },
+        onProgress: () => undefined,
+        prepareARoll: (p, outDir, o) =>
+          prepareARoll(bins, p, outDir, { denoise: o.clean, normalize: o.clean, compactPauses: o.compactPauses, maxPauseSec: o.maxPauseSec }, undefined, o.mux ?? true),
+      },
+    )
+    expect(() => ProjectSchema.parse(project)).not.toThrow()
+    expect(validateProjectIntegrity(project).errors).toEqual([])
+    const arollAssets = project.assets.filter((x) => x.tags.includes('aroll'))
+    expect(arollAssets).toHaveLength(2)
+    const main = project.tracks.find((t) => t.role === 'main')!
+    const [s0, s1, s2] = project.scenes
+    const inScene = (sid: string) => main.clips.filter((c) => c.sceneId === sid) as VideoClip[]
+    // câu 1: lấy lần đọc đạt (từ ~3,5s), bỏ lần đọc hỏng ở đầu clip
+    const c0 = inScene(s0.id)
+    expect(c0.length).toBeGreaterThanOrEqual(1)
+    expect(c0[0].assetId).toBe(arollAssets[0].id)
+    expect(c0[0].sourceIn).toBeGreaterThan(sec(3))
+    // câu 2: clip B
+    expect(inScene(s1.id).every((c) => c.assetId === arollAssets[1].id)).toBe(true)
+    // câu 3 chưa quay → cảnh ngắn, hình B-roll nằm trên track chính, có chữ, không phụ đề
+    expect(s2.duration).toBeLessThanOrEqual(sec(3.5))
+    const fill = inScene(s2.id)
+    expect(fill.length).toBeGreaterThanOrEqual(1)
+    expect(fill.every((c) => !arollAssets.some((x) => x.id === c.assetId))).toBe(true)
+    const texts = project.tracks.filter((t) => t.type === 'text').flatMap((t) => t.clips) as { kind?: string; sceneId?: string }[]
+    expect(texts.some((c) => c.sceneId === s2.id && c.kind === 'title')).toBe(true)
+    expect(texts.some((c) => c.sceneId === s2.id && c.kind === 'subtitle')).toBe(false)
+    expect(warnings.some((w) => w.includes('Không tìm thấy take'))).toBe(true)
+    // track chính liền mạch, không khung đen
+    const sorted = [...main.clips].sort((x, y) => x.start - y.start)
+    for (let k = 1; k < sorted.length; k++) expect(Math.abs(sorted[k].start - clipEnd(sorted[k - 1]))).toBeLessThan(sec(0.05))
   }, 120_000)
 })

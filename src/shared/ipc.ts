@@ -109,6 +109,8 @@ export interface AutoEditRequest {
   voicePrep?: { clean: boolean; compactPauses: boolean }
   /** Voice là VIDEO tự quay → dùng luôn hình người nói làm cảnh chính (A-roll), cắt lặng đồng bộ hình + tiếng, B-roll phủ lên */
   aroll?: boolean
+  /** Kịch bản .docx có nhiều bảng (nhiều phương án) → dùng bảng thứ mấy (0 = bảng đầu) */
+  scriptVariant?: number
   /** Thư mục dự án (chứa project.json + footage AI tạo). Bỏ trống = tự tạo trong thư mục Projects */
   projectDir?: string
 }

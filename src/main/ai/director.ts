@@ -10,7 +10,7 @@
  *
  * Mọi clip AI tạo đều mang `ai` (độ tin cậy, lý do, cần xem lại) để người dùng sửa tiếp trên Timeline.
  */
-import { mkdir } from 'node:fs/promises'
+import { mkdir, rm } from 'node:fs/promises'
 import { basename, join, relative, resolve } from 'node:path'
 import { ASPECT_PRESETS, subtitleAnchorY } from '@shared/aspect'
 import { hashString, newId } from '@shared/ids'
@@ -29,7 +29,7 @@ import {
 } from '@shared/schema/project'
 import type { EditingStyle } from '@shared/schema/style'
 import { applyCorrections } from '@shared/styles/lessons'
-import { extractKeywords } from '@shared/text-vi'
+import { extractKeywords, normalizeVi } from '@shared/text-vi'
 import { sec } from '@shared/time'
 import { assetFromProbe, createAudioClip, createEffectClip, createProject, createTextClip, createTrack, createVideoClip } from '@shared/timeline/factory'
 import { EFFECT_LABEL } from '@shared/timeline/effects'
@@ -37,16 +37,17 @@ import { clipEnd, cloneDeep } from '@shared/timeline/ops'
 import { fitMusicToDuration } from '@shared/timeline/reflow'
 import { resolveAssetPath } from '@shared/paths'
 import type { VideoAnalysis } from '../media/analyze'
-import type { ARollResult, PreparedVoice } from '../media/voice-prep'
-import type { FfmpegBins } from '../media/ffmpeg'
+import { speechOnlyWav, type ARollResult, type PreparedVoice } from '../media/voice-prep'
+import { runFfmpeg, type FfmpegBins } from '../media/ffmpeg'
 import { detectSilences, mapLimit, probeMedia, scanMediaFolder } from '../media/probe'
 import { alignProportional, alignWithWords, estimateSpeechSec, type AsrWord, type Span } from './align'
 import { looksLikeMusic } from './matcher'
 import { planWithLlm, type ScenePlan } from './planner'
-import type { FootageRequest, ProviderSet } from './providers/types'
-import { parseScript } from './script'
+import type { AsrClient, FootageRequest, ProviderSet } from './providers/types'
+import { parseScript, VISUAL_HINT } from './script'
+import { dropHallucinations, selectTakes, splitSentences, tokens } from './takes'
 import { balanceLines, chunkNarration, timeChunks, type TimedWord } from '@shared/subtitles'
-import { VisualPlanner } from './visuals'
+import { VisualPlanner, type Shot } from './visuals'
 
 export interface DirectorDeps {
   bins: FfmpegBins
@@ -63,7 +64,7 @@ export interface DirectorDeps {
   /** Tách & làm sạch voice từ file âm thanh/VIDEO (lọc ồn, cân âm lượng, rút khoảng lặng) */
   prepareVoice?: (path: string, outDir: string, opts: { clean: boolean; compactPauses: boolean; maxPauseSec: number }) => Promise<PreparedVoice | null>
   /** A-roll: làm sạch tiếng + tìm đoạn có giọng nói để cắt lặng đồng bộ hình/tiếng của video tự quay */
-  prepareARoll?: (path: string, outDir: string, opts: { clean: boolean; compactPauses: boolean; maxPauseSec: number }) => Promise<ARollResult | null>
+  prepareARoll?: (path: string, outDir: string, opts: { clean: boolean; compactPauses: boolean; maxPauseSec: number; mux?: boolean }) => Promise<ARollResult | null>
 }
 
 /** Ngưỡng độ dài video (µs) để chạy phân tích đoạn đẹp */
@@ -86,6 +87,8 @@ interface VoiceSeg {
   source: 'file' | 'tts'
   /** A-roll: đoạn này là HÌNH + TIẾNG người nói (clip video trên track chính) */
   aroll?: boolean
+  /** câu kịch bản mà đoạn này nói (A-roll chọn take) — để đặt chữ [TEXT] đúng lúc nói */
+  sentence?: string
 }
 
 /** AI thị giác + phân tích đoạn đẹp cho danh sách media (giới hạn song song) */
@@ -195,12 +198,13 @@ export async function runDirector(input: DirectorInput, deps: DirectorDeps): Pro
   if (!parsed.length) throw new Error('Kịch bản trống hoặc không đọc được nội dung.')
   const scenes: Scene[] = parsed.map((s, index) => {
     const visualDirective = s.directives.find((d) => d.type === 'footage' || d.type === 'image' || d.type === 'video')
+    const hint = s.directives.find((d) => d.type === 'note' && d.value.startsWith(VISUAL_HINT))?.value.slice(VISUAL_HINT.length)
     return {
       id: newId('scn'),
       index,
       title: s.title,
       narration: s.narration,
-      visual: visualDirective?.value,
+      visual: visualDirective?.value ?? hint,
       keywords: extractKeywords(`${s.narration} ${s.directives.map((d) => d.value).join(' ')}`, 8),
       directives: s.directives,
       start: 0,
@@ -261,113 +265,220 @@ export async function runDirector(input: DirectorInput, deps: DirectorDeps): Pro
   const maxPauseSec = style.audio.maxPauseSec ?? Math.min(0.9, Math.max(0.4, style.pacing.avgShotSec * 0.22))
   // ── A-ROLL: video tự quay → dùng luôn HÌNH người nói, cắt lặng đồng bộ hình + tiếng ──
   let aroll = false
+  /** A-roll chọn take: lời phụ đề theo câu thực nói (phân cảnh thiếu take → không phụ đề) */
+  const subText = new Map<number, string>()
+  /** thời lượng cố định cho phân cảnh không có lời nói (A-roll chọn take) */
+  const fixedContent = new Map<number, number>()
+  /** phân cảnh không có hình người nói → B-roll phủ kín */
+  const fillScenes = new Set<number>()
   if (mode === 'files' && req.aroll && deps.prepareARoll) {
-    const prepped: { r: ARollResult; asset: Asset }[] = []
+    // 1) làm sạch tiếng + tìm đoạn nói (chưa ghép hình) — clip không có lời = B-roll
+    const cands: { path: string; r: ARollResult }[] = []
+    const silentVideos: string[] = []
+    let audioOnly = false
     for (const [vi, p] of req.voicePaths.entries()) {
       checkAbort()
       say(vi / req.voicePaths.length, `A-roll: tách & làm sạch ${basename(p)}…`)
-      const r = await deps.prepareARoll(resolve(p), join(projectDir, 'voice'), { ...prep, maxPauseSec }).catch((e: Error) => {
+      const r = await deps.prepareARoll(resolve(p), join(projectDir, 'voice'), { ...prep, maxPauseSec, mux: false }).catch((e: Error) => {
         warn(`A-roll lỗi (${basename(p)}): ${e.message.split('\n')[0].slice(0, 160)}`)
         return null
       })
-      if (!r) {
-        warn(`${basename(p)} không phải video có giọng nói → dùng chế độ chỉ lấy giọng.`)
-        prepped.length = 0
-        break
+      if (r) cands.push({ path: resolve(p), r })
+      else {
+        const pr = await probe(resolve(p)).catch(() => null)
+        if (pr?.kind === 'video') silentVideos.push(resolve(p))
+        else audioOnly = true
       }
-      const pr = await probe(r.video)
-      const asset = assetFromProbe(relPath(pr.path), 'video', pr.meta, { type: 'generated', provider: 'aroll', prompt: basename(p), createdAt: new Date().toISOString() }, { tags: ['voice', 'aroll'] })
-      asset.name = `${basename(p)} (người nói)`
-      prepped.push({ r, asset })
-      say((vi + 1) / req.voicePaths.length, `${basename(p)}: ${r.steps.join(' · ')}`)
     }
-    if (prepped.length) {
+    if (audioOnly || !cands.length) {
+      if (req.voicePaths.length) warn('Có file voice không phải video người nói → dùng chế độ chỉ lấy giọng.')
+    } else {
       aroll = true
       continuousVoice = true
-      project.assets.push(...prepped.map((x) => x.asset))
-      // các đoạn giữ lại nối liền nhau → "thời gian dựng" (đã bỏ khoảng lặng dài)
-      const pieces: { asset: Asset; src0: number; src1: number; tl0: number }[] = []
-      let tl = 0
-      for (const x of prepped)
-        for (const sg of x.r.segments) {
-          pieces.push({ asset: x.asset, src0: sg.start, src1: sg.end, tl0: tl })
-          tl += sg.end - sg.start
-        }
-      const total = tl
-      const toTl = (asset: Asset, x: number): number | null => {
-        const pc = pieces.find((q) => q.asset === asset && x >= q.src0 - 0.02 && x < q.src1)
-        return pc ? pc.tl0 + Math.max(0, x - pc.src0) : null
-      }
-      // nhận dạng giọng nói (theo thời gian nguồn) → đổi sang thời gian dựng để căn kịch bản
-      const srcWords = new Map<Asset, AsrWord[]>()
-      const tlWords: AsrWord[] = []
+      // 2) nhận dạng giọng nói từng clip (thời gian nguồn)
+      let fileWords: AsrWord[][] = cands.map(() => [])
       if (providers.asr) {
-        say(0.6, `Nhận dạng giọng nói (${providers.asr.id})…`)
         try {
-          for (const x of prepped) {
-            const ws = (await providers.asr.transcribe(x.r.audio, { language: 'vi', signal: deps.signal })).words
-            srcWords.set(x.asset, ws)
-            for (const w of ws) {
-              const a = toTl(x.asset, w.start)
-              if (a === null) continue
-              tlWords.push({ ...w, start: a, end: Math.max(a + 0.02, toTl(x.asset, Math.min(w.end, w.start + 3)) ?? a + (w.end - w.start)) })
-            }
+          for (const [k, x] of cands.entries()) {
+            checkAbort()
+            say(0.3 + (0.3 * k) / cands.length, `Nhận dạng giọng nói (${providers.asr.id}) ${k + 1}/${cands.length}…`)
+            fileWords[k] = await transcribeRobust(deps.bins, providers.asr, x.r.audio, x.path, x.r.segments, join(genDir, basename(x.r.audio).replace(/\.[^.]+$/, '')), deps.signal)
           }
+          fileWords = dropHallucinations(fileWords) as AsrWord[][]
         } catch (e) {
           warn(`ASR lỗi → căn theo khoảng lặng: ${(e as Error).message.slice(0, 160)}`)
+          fileWords = cands.map(() => [])
         }
       }
       const narrations = narrIdx.map((i) => scenes[i].narration)
-      let spans: Span[] | null = null
-      if (prepped.length > 1 && prepped.length === narrIdx.length) {
-        // mỗi phân cảnh một video
-        let acc = 0
-        spans = prepped.map((x) => {
-          const len = x.r.segments.reduce((a, g) => a + g.end - g.start, 0)
-          const sp = { start: acc, end: acc + len }
-          acc += len
-          return sp
+      // 3) nhiều clip / đọc lại nhiều lần → chọn take tốt nhất cho từng câu kịch bản
+      const heard = fileWords.reduce((a, ws) => a + ws.length, 0)
+      const scriptWords = narrations.join(' ').split(/\s+/).filter(Boolean).length
+      const sel = heard && (cands.length > 1 || heard > scriptWords * 1.3) ? selectTakes(narrations, fileWords, { expand: true, pad: true }) : null
+      const sentences = sel ? sel.takes.length + sel.missing.length : 0
+      const useTakes = sel !== null && sel.takes.length >= Math.max(1, Math.ceil(sentences * 0.3)) && !(cands.length > 1 && cands.length === narrIdx.length && sel.takes.length < sentences * 0.6)
+      const muxed = new Map<number, Asset>()
+      const assetFor = async (k: number): Promise<Asset | null> => {
+        if (muxed.has(k)) return muxed.get(k)!
+        const x = cands[k]
+        const r = await deps.prepareARoll!(x.path, join(projectDir, 'voice'), { ...prep, maxPauseSec, mux: true }).catch((e: Error) => {
+          warn(`A-roll lỗi (${basename(x.path)}): ${e.message.split('\n')[0].slice(0, 160)}`)
+          return null
         })
-      } else if (tlWords.length) {
-        const al = alignWithWords(narrations, tlWords, total)
-        if (al.matchedRatio >= 0.3) {
-          spans = al.spans
-          asrUsed = true
-          say(0.8, `Đã căn lời theo giọng nói (khớp ${Math.round(al.matchedRatio * 100)}% từ)`)
-        }
+        if (!r?.video) return null
+        const pr = await probe(r.video)
+        const asset = assetFromProbe(relPath(pr.path), 'video', pr.meta, { type: 'generated', provider: 'aroll', prompt: basename(x.path), createdAt: new Date().toISOString() }, { tags: ['voice', 'aroll'] })
+        asset.name = `${basename(x.path)} (người nói)`
+        project.assets.push(asset)
+        muxed.set(k, asset)
+        return asset
       }
-      if (!spans) {
-        // chỗ cắt lặng là ranh giới câu tự nhiên → ưu tiên đặt ranh giới phân cảnh tại đó
-        const silences: Span[] = pieces.slice(1).map((pc) => ({ start: Math.max(0, pc.tl0 - 0.15), end: pc.tl0 + 0.15 }))
-        for (const x of prepped) {
-          const ss = await detectSilences(deps.bins, x.r.audio).catch(() => [])
-          for (const q of ss) {
-            const a = toTl(x.asset, q.start)
-            const b = toTl(x.asset, Math.max(q.start, q.end - 0.01))
-            if (a !== null && b !== null && b > a) silences.push({ start: a, end: b })
+      if (useTakes && sel) {
+        asrUsed = true
+        const used = [...new Set(sel.takes.map((t) => t.file))]
+        say(0.65, `Chọn take: khớp ${sel.takes.length}/${sentences} câu kịch bản từ ${used.length}/${cands.length} clip`)
+        for (const [n, k] of used.entries()) {
+          checkAbort()
+          say(0.65 + (0.3 * n) / used.length, `Ghép hình + tiếng sạch: ${basename(cands[k].path)}…`)
+          await assetFor(k)
+        }
+        const spoken = new Map<number, string[]>()
+        for (const tk of sel.takes) say(0.95, `Take: "${tk.sentence.slice(0, 48)}…" ← ${basename(cands[tk.file].path)} ${tk.start.toFixed(1)}–${tk.end.toFixed(1)}s (khớp ${Math.round(tk.score * 100)}%)`)
+        for (const tk of sel.takes) {
+          const asset = muxed.get(tk.file)
+          if (!asset) continue
+          const x = cands[tk.file].r
+          const sceneIdx = narrIdx[tk.sceneIdx]
+          // khoảng câu (đã gồm hơi đầu/cuối) ∩ đoạn có tiếng nói → bỏ lặng trong câu, mốc từ Whisper hay giãn qua chỗ lặng
+          const a0 = Math.max(0, tk.start)
+          const b0 = Math.min(x.sourceSec, tk.end)
+          const list = segs.get(sceneIdx) ?? []
+          for (const sg of x.segments) {
+            const s = Math.max(a0, sg.start)
+            const e = Math.min(b0, sg.end)
+            if (e - s < 0.08) continue
+            const last = list[list.length - 1]
+            const ws = fileWords[tk.file].filter((w) => w.start >= s - 0.05 && w.start < e)
+            if (last && last.asset === asset && last.sentence === tk.sentence && Math.abs(last.sourceIn + last.duration - Math.round(s * 1e6)) < 50_000) {
+              last.duration = Math.round(e * 1e6) - last.sourceIn
+              last.words.push(...toWordTimings(ws, 0))
+            } else list.push({ asset, sourceIn: Math.round(s * 1e6), duration: Math.round((e - s) * 1e6), words: toWordTimings(ws, 0), source: 'file', aroll: true, sentence: tk.sentence })
+          }
+          segs.set(sceneIdx, list)
+          spoken.set(sceneIdx, [...(spoken.get(sceneIdx) ?? []), tk.sentence])
+        }
+        for (const i of narrIdx) {
+          if (spoken.has(i)) subText.set(i, spoken.get(i)!.join(' '))
+          else {
+            // phân cảnh chưa quay/không khớp → cảnh ngắn: B-roll + chữ, không phụ đề
+            subText.set(i, '')
+            const texts = scenes[i].directives.filter((d) => d.type === 'text').length
+            fixedContent.set(i, sec(Math.min(3.5, Math.max(1.6, 1 + 0.7 * texts))))
           }
         }
-        spans = alignProportional(narrations, total, silences.sort((p, q) => p.start - q.start))
-      }
-      snapToJoints(spans, pieces.slice(1).map((pc) => pc.tl0), 0.35)
-      narrIdx.forEach((sceneIdx, k) => {
-        const sp = spans![k]
-        const list: VoiceSeg[] = []
-        for (const pc of pieces) {
-          const s0 = Math.max(sp.start, pc.tl0)
-          const e0 = Math.min(sp.end, pc.tl0 + (pc.src1 - pc.src0))
-          // bỏ mẩu vụn (< 0,1s) sinh ra khi ranh giới phân cảnh lệch nhẹ chỗ cắt
-          if (e0 - s0 < 0.1) continue
-          const srcS = pc.src0 + (s0 - pc.tl0)
-          const srcE = srcS + (e0 - s0)
-          const ws = (srcWords.get(pc.asset) ?? []).filter((w) => w.start >= srcS - 0.01 && w.end <= srcE + 0.01)
-          list.push({ asset: pc.asset, sourceIn: Math.round(srcS * 1e6), duration: Math.round((e0 - s0) * 1e6), words: toWordTimings(ws, 0), source: 'file', aroll: true })
+        for (const i of scenes.keys()) if (!(segs.get(i) ?? []).length) fillScenes.add(i)
+        for (const m of sel.missing.slice(0, 6)) warn(`Không tìm thấy take cho câu (phân cảnh ${narrIdx[m.sceneIdx] + 1}): "${m.sentence.slice(0, 80)}"`)
+        if (sel.missing.length > 6) warn(`… và ${sel.missing.length - 6} câu khác không có take.`)
+        // clip quay có lời nhưng không dùng → không dùng làm B-roll (là người nói)
+        const kept = [...segs.values()].flat().reduce((a, s) => a + s.duration, 0) / 1e6
+        say(1, `A-roll (chọn take): ${sel.takes.length} câu, ${kept.toFixed(1)}s hình người nói`)
+      } else {
+        // 4) đọc liền mạch → nối các đoạn nói theo thứ tự quay, căn kịch bản theo lời/khoảng lặng
+        const prepped: { r: ARollResult; asset: Asset; words: AsrWord[] }[] = []
+        for (const [k, x] of cands.entries()) {
+          checkAbort()
+          const asset = await assetFor(k)
+          if (asset) prepped.push({ r: x.r, asset, words: fileWords[k] })
+          say(0.65 + (0.3 * (k + 1)) / cands.length, `${basename(x.path)}: ${x.r.steps.join(' · ')}`)
         }
-        segs.set(sceneIdx, list)
-      })
-      const kept = prepped.reduce((a, x) => a + x.r.keptSec, 0)
-      const src = prepped.reduce((a, x) => a + x.r.sourceSec, 0)
-      say(1, `A-roll: ${pieces.length} đoạn nói, ${src.toFixed(1)}s → ${kept.toFixed(1)}s`)
+        // các đoạn giữ lại nối liền nhau → "thời gian dựng" (đã bỏ khoảng lặng dài)
+        const pieces: { asset: Asset; src0: number; src1: number; tl0: number }[] = []
+        let tl = 0
+        for (const x of prepped)
+          for (const sg of x.r.segments) {
+            pieces.push({ asset: x.asset, src0: sg.start, src1: sg.end, tl0: tl })
+            tl += sg.end - sg.start
+          }
+        const total = tl
+        const toTl = (asset: Asset, x: number): number | null => {
+          const pc = pieces.find((q) => q.asset === asset && x >= q.src0 - 0.02 && x < q.src1)
+          return pc ? pc.tl0 + Math.max(0, x - pc.src0) : null
+        }
+        const srcWords = new Map<Asset, AsrWord[]>()
+        const tlWords: AsrWord[] = []
+        for (const x of prepped) {
+          srcWords.set(x.asset, x.words)
+          for (const w of x.words) {
+            const a = toTl(x.asset, w.start)
+            if (a === null) continue
+            tlWords.push({ ...w, start: a, end: Math.max(a + 0.02, toTl(x.asset, Math.min(w.end, w.start + 3)) ?? a + (w.end - w.start)) })
+          }
+        }
+        let spans: Span[] | null = null
+        if (prepped.length > 1 && prepped.length === narrIdx.length) {
+          // mỗi phân cảnh một video
+          let acc = 0
+          spans = prepped.map((x) => {
+            const len = x.r.segments.reduce((a, g) => a + g.end - g.start, 0)
+            const sp = { start: acc, end: acc + len }
+            acc += len
+            return sp
+          })
+        } else if (tlWords.length) {
+          const al = alignWithWords(narrations, tlWords, total)
+          if (al.matchedRatio >= 0.3) {
+            spans = al.spans
+            asrUsed = true
+            say(0.8, `Đã căn lời theo giọng nói (khớp ${Math.round(al.matchedRatio * 100)}% từ)`)
+          }
+        }
+        if (!spans) {
+          // chỗ cắt lặng là ranh giới câu tự nhiên → ưu tiên đặt ranh giới phân cảnh tại đó
+          const silences: Span[] = pieces.slice(1).map((pc) => ({ start: Math.max(0, pc.tl0 - 0.15), end: pc.tl0 + 0.15 }))
+          for (const x of prepped) {
+            const ss = await detectSilences(deps.bins, x.r.audio).catch(() => [])
+            for (const q of ss) {
+              const a = toTl(x.asset, q.start)
+              const b = toTl(x.asset, Math.max(q.start, q.end - 0.01))
+              if (a !== null && b !== null && b > a) silences.push({ start: a, end: b })
+            }
+          }
+          spans = alignProportional(narrations, total, silences.sort((p, q) => p.start - q.start))
+        }
+        snapToJoints(spans, pieces.slice(1).map((pc) => pc.tl0), 0.35)
+        narrIdx.forEach((sceneIdx, k) => {
+          const sp = spans![k]
+          const list: VoiceSeg[] = []
+          for (const pc of pieces) {
+            const s0 = Math.max(sp.start, pc.tl0)
+            const e0 = Math.min(sp.end, pc.tl0 + (pc.src1 - pc.src0))
+            // bỏ mẩu vụn (< 0,1s) sinh ra khi ranh giới phân cảnh lệch nhẹ chỗ cắt
+            if (e0 - s0 < 0.1) continue
+            const srcS = pc.src0 + (s0 - pc.tl0)
+            const srcE = srcS + (e0 - s0)
+            const ws = (srcWords.get(pc.asset) ?? []).filter((w) => w.start >= srcS - 0.01 && w.end <= srcE + 0.01)
+            list.push({ asset: pc.asset, sourceIn: Math.round(srcS * 1e6), duration: Math.round((e0 - s0) * 1e6), words: toWordTimings(ws, 0), source: 'file', aroll: true })
+          }
+          segs.set(sceneIdx, list)
+        })
+        const kept = prepped.reduce((a, x) => a + x.r.keptSec, 0)
+        const src = prepped.reduce((a, x) => a + x.r.sourceSec, 0)
+        say(1, `A-roll: ${pieces.length} đoạn nói, ${src.toFixed(1)}s → ${kept.toFixed(1)}s`)
+      }
+      // clip quay không có lời (cảnh sản phẩm, toàn cảnh…) → B-roll
+      const noSpeech = [...silentVideos, ...cands.filter((_, k) => !fileWords[k].length && !muxed.has(k)).map((x) => x.path)]
+      if (noSpeech.length && providers.asr) {
+        const extra: Asset[] = []
+        for (const p of noSpeech) {
+          const pr = await probe(p).catch(() => null)
+          if (pr?.kind === 'video') extra.push(assetFromProbe(pr.path, 'video', pr.meta))
+        }
+        project.assets.push(...extra)
+        localAssets.push(...extra)
+        const more = await enrichMedia(extra, deps, { vision: useVision, segments: req.smartSegments !== false, resolvePath: (a) => a.path }, say, warn)
+        for (const [id, v] of more) analysis.set(id, v)
+        if (extra.length) say(1, `${extra.length} clip không có lời → dùng làm B-roll`)
+      }
     }
   }
 
@@ -519,6 +630,10 @@ export async function runDirector(input: DirectorInput, deps: DirectorDeps): Pro
   /** clip người nói (hình + tiếng) cho track chính — chế độ A-roll */
   const arollClips: VideoClip[] = []
   const voiceIntervals = new Map<number, { start: number; end: number; words: TimedWord[] }>()
+  /** khoảng thời gian (timeline) từng câu kịch bản được nói — để đặt chữ [TEXT] đúng lúc */
+  const sentenceSpans = new Map<number, { sentence: string; start: number; end: number }[]>()
+  /** phân cảnh có mốc câu thật (A-roll chọn take) — phụ đề theo từng câu */
+  const takeTimed = new Set<number>()
   let t = 0
   scenes.forEach((sc, i) => {
     const list = segs.get(i) ?? []
@@ -527,16 +642,26 @@ export async function runDirector(input: DirectorInput, deps: DirectorDeps): Pro
     const content =
       voiceDur > 0
         ? voiceDur
-        : sc.narration
+        : fixedContent.has(i)
+          ? fixedContent.get(i)!
+          : sc.narration
           ? sec(estimateSpeechSec(sc.narration, style.audio.speakingRate))
           : sec(parsed[i].fixedSec ?? Math.max(2, style.pacing.avgShotSec))
-    const after = (i === scenes.length - 1 ? tail : 0) + (sc.narration ? pad : 0)
+    const after = (i === scenes.length - 1 ? tail : 0) + (sc.narration && !fixedContent.has(i) ? pad : 0)
     sc.start = t
     sc.duration = Math.max(sec(0.5), startPad + content + after)
     sc.timingSource = list.length ? (list[0].source === 'tts' ? 'tts' : asrUsed ? 'voice-aligned' : 'voice-file') : 'estimated'
     let vt = t + startPad
     const tw: TimedWord[] = []
     for (const s of list) {
+      if (s.sentence) {
+        const ss = sentenceSpans.get(i) ?? []
+        const last = ss[ss.length - 1]
+        if (last && last.sentence === s.sentence) last.end = vt + s.duration
+        else ss.push({ sentence: s.sentence, start: vt, end: vt + s.duration })
+        sentenceSpans.set(i, ss)
+        takeTimed.add(i)
+      }
       if (s.aroll) {
         arollClips.push(
           createVideoClip(s.asset, vt, {
@@ -573,6 +698,22 @@ export async function runDirector(input: DirectorInput, deps: DirectorDeps): Pro
       vt += s.duration
     }
     voiceIntervals.set(i, { start: t + startPad, end: t + startPad + content, words: tw })
+    if (!sentenceSpans.has(i) && sc.narration && list.length) {
+      // không biết câu nào nói lúc nào → chia khoảng lời theo độ dài câu
+      const sents = splitSentences(sc.narration)
+      const w = sents.map((x) => Math.max(1, tokens(x).length))
+      const sum = w.reduce((a, b) => a + b, 0)
+      let a = t + startPad
+      sentenceSpans.set(
+        i,
+        sents.map((x, k) => {
+          const b = a + (content * w[k]) / sum
+          const sp = { sentence: x, start: Math.round(a), end: Math.round(b) }
+          a = b
+          return sp
+        }),
+      )
+    }
     t += sc.duration
   })
   const total = t
@@ -624,9 +765,28 @@ export async function runDirector(input: DirectorInput, deps: DirectorDeps): Pro
     footageKind,
   })
   // A-roll: track chính là người nói → chỉ lên kế hoạch B-roll ở các "cửa sổ" giữa phân cảnh
-  const brollWins = aroll ? arollBrollWindows(scenes, voiceIntervals, parsed, style) : []
+  // A-roll: câu nhắc mã sản phẩm có ảnh/clip mang đúng mã đó → chèn ảnh sản phẩm lúc nói câu đó
+  const productShots: Shot[] = []
+  if (aroll) {
+    const visuals = project.assets.filter((a) => a.kind !== 'audio' && a.origin.type !== 'placeholder' && !a.tags.includes('aroll') && !a.tags.includes('voice'))
+    for (const [i, spans] of sentenceSpans) {
+      if (fillScenes.has(i)) continue
+      for (const sp of spans) {
+        const m = matchProductMedia(sp.sentence, visuals)
+        if (!m) continue
+        const len = sp.end - sp.start
+        const a = sp.start + Math.min(sec(0.6), Math.round(len * 0.3))
+        const b = sp.end - sec(0.1)
+        if (b - a < sec(0.8)) continue
+        productShots.push({ sceneIdx: i, start: a, end: b, pick: { asset: m.asset, score: 0.9, reason: `Ảnh sản phẩm ${m.code} — đúng lúc nhắc tới` } })
+        planner.markUsed(m.asset.id)
+      }
+    }
+  }
+  const productScenes = new Set(productShots.map((x) => x.sceneIdx))
+  const brollWins = aroll ? arollBrollWindows(scenes, voiceIntervals, parsed, style, fillScenes).filter((w) => !productScenes.has(w.sceneIdx)) : []
   const shots = aroll
-    ? brollWins.flatMap((w) => planner.planInterval(w.sceneIdx, w.start, w.end, voiceIntervals.get(w.sceneIdx)?.words ?? []))
+    ? [...productShots, ...brollWins.flatMap((w) => planner.planInterval(w.sceneIdx, w.start, w.end, voiceIntervals.get(w.sceneIdx)?.words ?? []))]
     : scenes.flatMap((sc, i) => planner.planInterval(i, sc.start, sc.start + sc.duration, voiceIntervals.get(i)?.words ?? []))
   say(1, aroll ? `${brollWins.length} cửa sổ B-roll · ${planner.jobs.size} yêu cầu footage` : `${shots.length} shot · ${planner.jobs.size} yêu cầu footage`)
 
@@ -652,9 +812,20 @@ export async function runDirector(input: DirectorInput, deps: DirectorDeps): Pro
     // track chính = người nói; zoom xen kẽ ở mỗi chỗ cắt lặng cho đỡ "giật hình"
     applyPunchIns(arollClips, 1.08 + 0.08 * style.effects.kenBurnsStrength)
     main.clips.push(...arollClips)
+    // phân cảnh không có người nói mà không tìm/tạo được footage → dùng clip/ảnh có sẵn thay khung tạm
+    for (const sh of shots) {
+      if (!sh.footageKey || !fillScenes.has(sh.sceneIdx)) continue
+      const r = planner.jobs.get(sh.footageKey)?.result
+      if (r && r.origin.type !== 'placeholder') continue
+      const fb = planner.fallbackPick(sh.sceneIdx)
+      if (fb) {
+        sh.pick = fb
+        delete sh.footageKey
+      }
+    }
     // B-roll: bỏ khung tạm (trừ chỗ kịch bản yêu cầu footage) — thà thấy người nói còn hơn nền tạm
     const keep = shots.filter((sh) => {
-      if (!sh.footageKey || sh.directive) return true
+      if (!sh.footageKey || sh.directive || fillScenes.has(sh.sceneIdx)) return true
       const r = planner.jobs.get(sh.footageKey)?.result
       return r !== undefined && r.origin.type !== 'placeholder'
     })
@@ -667,7 +838,15 @@ export async function runDirector(input: DirectorInput, deps: DirectorDeps): Pro
       else delete c.transitionIn
       if (c.ai) c.ai.reason = `B-roll: ${c.ai.reason ?? ''}`.slice(0, 200)
     })
-    overlay.clips.push(...broll)
+    // phân cảnh không có người nói → hình nằm trên track chính (không để khung đen bên dưới)
+    const fillIds = new Set([...fillScenes].map((i) => scenes[i].id))
+    for (const c of broll) {
+      if (c.sceneId && fillIds.has(c.sceneId)) {
+        delete c.transitionIn
+        main.clips.push(c)
+      } else overlay.clips.push(c)
+    }
+    main.clips.sort((x, y) => x.start - y.start)
   } else {
     const mainClips = planner.clipsFor(shots)
     planner.applyTransitions(mainClips)
@@ -680,9 +859,21 @@ export async function runDirector(input: DirectorInput, deps: DirectorDeps): Pro
   if (subs.enabled) {
     scenes.forEach((sc, i) => {
       const vi = voiceIntervals.get(i)
-      if (!sc.narration || !vi) return
-      const chunks = chunkNarration(applyCorrections(sc.narration, style.corrections), subs.maxCharsPerLine, subs.maxLines)
-      for (const ch of timeChunks(chunks, vi.start, vi.end, vi.words)) {
+      const narr = subText.get(i) ?? sc.narration
+      if (!narr || !vi) return
+      const timed: { text: string; start: number; end: number }[] = []
+      if (takeTimed.has(i)) {
+        // A-roll chọn take: biết chính xác lúc nói từng câu → chia chữ trong khoảng của câu đó
+        for (const sp of sentenceSpans.get(i) ?? []) {
+          const chunks = chunkNarration(applyCorrections(sp.sentence, style.corrections), subs.maxCharsPerLine, subs.maxLines)
+          const ws = vi.words.filter((w) => w.start >= sp.start - 50_000 && w.start < sp.end)
+          timed.push(...steadyChunks(timeChunks(chunks, sp.start, sp.end, ws), chunks, sp.start, sp.end))
+        }
+      } else {
+        const chunks = chunkNarration(applyCorrections(narr, style.corrections), subs.maxCharsPerLine, subs.maxLines)
+        timed.push(...timeChunks(chunks, vi.start, vi.end, vi.words))
+      }
+      for (const ch of timed) {
         const text = balanceLines(subs.style.uppercase ? ch.text.toUpperCase() : ch.text, subs.maxCharsPerLine, subs.maxLines)
         const clip: TextClip = createTextClip(text, ch.start, {
           kind: 'subtitle',
@@ -693,7 +884,8 @@ export async function runDirector(input: DirectorInput, deps: DirectorDeps): Pro
         })
         clip.transform.y = subtitleAnchorY(req.aspectRatio, subs.position)
         const ws = vi.words.filter((w) => w.start >= ch.start - 50_000 && w.start < ch.end)
-        if (ws.length) clip.words = ws.map((w) => ({ text: w.text, start: Math.max(0, w.start - ch.start), end: Math.max(1, w.end - ch.start) }))
+        // mốc từ chỉ dùng khi lời nhận dạng khớp chữ phụ đề (A-roll chọn take: lời nói có thể khác kịch bản)
+        if (ws.length && !takeTimed.has(i)) clip.words = ws.map((w) => ({ text: w.text, start: Math.max(0, w.start - ch.start), end: Math.max(1, w.end - ch.start) }))
         const animDur = subs.animation === 'typewriter' ? Math.min(sec(0.8), Math.round((ch.end - ch.start) * 0.4)) : subs.animation === 'pop' ? sec(0.3) : sec(0.18)
         clip.animationIn = subs.animation !== 'none' ? { type: subs.animation, duration: animDur } : undefined
         clip.animationOut = { type: 'fade', duration: sec(0.12) }
@@ -707,16 +899,18 @@ export async function runDirector(input: DirectorInput, deps: DirectorDeps): Pro
   scenes.forEach((sc, i) => {
     const texts = sc.directives.filter((d) => d.type === 'text').map((d) => d.value)
     if (titles.showSceneTitles && sc.title && !texts.length) texts.push(sc.title)
-    let at = sc.start + (i === 0 ? lead : 0)
-    for (const tx of texts) {
-      const dur = Math.min(sec(titles.durationSec), sc.start + sc.duration - at)
-      if (dur < sec(0.5)) break
+    const S0 = sc.start + (i === 0 ? lead : 0)
+    const S1 = sc.start + sc.duration
+    // chữ nhắc tới mã/giá/từ khoá của câu nào → hiện lúc câu đó được nói; còn lại xếp nối tiếp
+    for (const slot of placeTexts(texts, sentenceSpans.get(i) ?? [], S0, S1, sec(titles.durationSec))) {
+      const { text: tx, start: at, end } = slot
+      const dur = end - at
+      if (dur < sec(0.5)) continue
       const clip = createTextClip(tx, at, { kind: 'title', duration: dur, sceneId: sc.id, style: cloneDeep(titles.style), ai: { generated: true, runId } })
       clip.transform.y = req.aspectRatio === '9:16' ? 0.3 : 0.4
       clip.animationIn = titles.animation !== 'none' ? { type: titles.animation, duration: sec(0.35) } : undefined
       if (!clip.animationIn) delete clip.animationIn
       titleTrack.clips.push(clip)
-      at += dur
     }
   })
 
@@ -995,10 +1189,16 @@ export function arollBrollWindows(
   voice: Map<number, { start: number; end: number }>,
   parsed: { directives: Directive[] }[],
   style: EditingStyle,
+  /** phân cảnh không có hình người nói → B-roll phủ kín cả phân cảnh */
+  fill: Set<number> = new Set(),
 ): { sceneIdx: number; start: number; end: number }[] {
   const out: { sceneIdx: number; start: number; end: number }[] = []
   const every = sec(Math.max(6, style.footage.extraBrollEverySec || 8))
   scenes.forEach((sc, i) => {
+    if (fill.has(i)) {
+      out.push({ sceneIdx: i, start: sc.start, end: sc.start + sc.duration })
+      return
+    }
     const v = voice.get(i) ?? { start: sc.start, end: sc.start + sc.duration }
     const D = v.end - v.start
     const directive = (parsed[i]?.directives ?? []).some((d) => d.type === 'footage' || d.type === 'image' || d.type === 'video')
@@ -1044,4 +1244,152 @@ export function snapToJoints(spans: { start: number; end: number }[], joints: nu
       spans[k + 1].start = best
     }
   }
+}
+
+/** token không đặc trưng (đơn vị, từ nối) — không dùng để khớp chữ [TEXT] với câu */
+const TEXT_STOP = new Set(['k', 'h', 'chi', 'con', 'tu', 'gia', 'va', 'cua', 'cho', 'tren', 'trong', 'cac', 'nhung', 'mot', 'la', 'co', 'nay', 'ngay', 'tai'])
+
+/**
+ * Đặt các chữ [TEXT] của một phân cảnh lên timeline: chữ khớp một câu (theo mã sản phẩm, giá, từ khoá) hiện đúng
+ * lúc câu đó được nói; chữ không khớp câu nào xếp nối tiếp vào chỗ trống. Không chồng lấn nhau.
+ */
+export function placeTexts(
+  texts: string[],
+  spans: { sentence: string; start: number; end: number }[],
+  S0: number,
+  S1: number,
+  defDur: number,
+): { text: string; start: number; end: number }[] {
+  const stoks = spans.map((sp) => new Set(tokens(sp.sentence)))
+  const usedSpan = new Set<number>()
+  const placed: { text: string; start: number; end: number; k: number }[] = []
+  const free: string[] = []
+  texts.forEach((tx, k) => {
+    const tt = [...new Set(tokens(tx))].filter((x) => !TEXT_STOP.has(x))
+    let best = -1
+    let bestScore = 0
+    stoks.forEach((st, j) => {
+      // mã/số khớp nặng hơn chữ thường; câu đã có chữ khác bị trừ nhẹ
+      const sc = tt.reduce((a, x) => a + (st.has(x) ? (/\d/.test(x) ? 2 : x.length >= 3 ? 1 : 0.5) : 0), 0) - (usedSpan.has(j) ? 0.5 : 0)
+      if (sc > bestScore) {
+        bestScore = sc
+        best = j
+      }
+    })
+    if (best >= 0 && bestScore >= 1.5) {
+      usedSpan.add(best)
+      placed.push({ text: tx, start: Math.max(S0, spans[best].start), end: Math.min(S1, Math.max(spans[best].end, spans[best].start + Math.min(defDur, sec(1.2)))), k })
+    } else free.push(tx)
+  })
+  placed.sort((a, b) => a.start - b.start || a.k - b.k)
+  // không chồng lấn: chữ trước kết thúc khi chữ sau bắt đầu (cùng câu → chia đôi)
+  for (let j = 0; j < placed.length; j++) {
+    const nx = placed[j + 1]
+    if (nx && nx.start < placed[j].start + sec(0.6)) nx.start = Math.min(placed[j].start + Math.round((placed[j].end - placed[j].start) / 2), placed[j].end)
+    if (nx && placed[j].end > nx.start) placed[j].end = nx.start
+  }
+  // chữ không khớp: xếp vào khoảng trống đầu tiên đủ chỗ
+  const out = placed.map(({ text, start, end }) => ({ text, start, end }))
+  let at = S0
+  for (const tx of free) {
+    for (;;) {
+      const block = out.find((o) => o.start < at + sec(0.5) && o.end > at)
+      if (!block) break
+      at = block.end
+    }
+    const nextStart = Math.min(S1, ...out.filter((o) => o.start >= at).map((o) => o.start))
+    const end = Math.min(at + defDur, nextStart)
+    if (end - at < sec(0.5)) break
+    out.push({ text: tx, start: at, end })
+    at = end
+  }
+  return out.sort((a, b) => a.start - b.start)
+}
+
+/** Mã sản phẩm trong câu (A-091, AC261, MC-570, S16…) → ảnh/clip có tên file chứa đúng mã đó */
+export function matchProductMedia(sentence: string, assets: Asset[]): { asset: Asset; code: string } | undefined {
+  const codes = [...sentence.matchAll(/(?<![\p{L}\d])([A-Za-z]{1,4})\s*-?\s*(\d{2,5})(?![\d])/gu)].map((m) => ({ code: `${m[1]}-${m[2]}`, key: `${m[1]}${m[2]}`.toLowerCase() }))
+  if (!codes.length) return undefined
+  for (const c of codes) {
+    const hits = assets.filter((a) => normalizeVi(basename(a.path).replace(/\.[^.]+$/, '')).replace(/[^a-z0-9]/g, '').includes(c.key))
+    // ưu tiên ảnh (ảnh sản phẩm thường là ảnh chụp chuẩn), rồi tên ngắn (đúng sản phẩm hơn)
+    hits.sort((x, y) => Number(y.kind === 'image') - Number(x.kind === 'image') || basename(x.path).length - basename(y.path).length)
+    if (hits[0]) return { asset: hits[0], code: c.code }
+  }
+  return undefined
+}
+
+/** Phụ đề trong một câu: mốc theo từ nếu hợp lý, không thì chia theo độ dài; luôn nối liền, không chớp tắt */
+export function steadyChunks(timed: { text: string; start: number; end: number }[], chunks: string[], S: number, E: number): { text: string; start: number; end: number }[] {
+  const minDur = sec(0.35)
+  const ok = timed.length === chunks.length && timed.every((c, k) => c.end - c.start >= minDur && c.start >= S - 1000 && (k === 0 || c.start >= timed[k - 1].start))
+  const base = ok ? timed : timeChunks(chunks, S, E)
+  const out = base.map((c) => ({ ...c }))
+  out.forEach((c, k) => {
+    c.start = k === 0 ? S : out[k - 1].end
+    c.end = k + 1 < out.length ? Math.max(c.start + minDur, Math.min(E, out[k + 1].start)) : E
+  })
+  return out.filter((c) => c.end > c.start)
+}
+
+/** lọc dải tiếng nói — bỏ ù/ồn tần thấp & rít tần cao làm Whisper "nghe" ra lời bịa */
+const SPEECH_BAND = 'highpass=f=200,lowpass=f=3500'
+
+/**
+ * Nhận dạng giọng nói BỀN VỮNG cho footage tự quay: Whisper rất thất thường với tiếng camera (ồn, nhạc nền, lặng dài)
+ * — cùng một clip lúc nghe đúng, lúc "bịa" cả câu. Thử lần lượt nhiều bản âm thanh (chỉ đoạn nói / lọc dải /
+ * cả file / tiếng gốc camera), dừng khi được bản sạch, giữ bản có nhiều lời THẬT nhất. Mốc trả về theo thời gian nguồn.
+ */
+export async function transcribeRobust(
+  bins: FfmpegBins,
+  asr: AsrClient,
+  cleanAudio: string,
+  rawSource: string,
+  segments: { start: number; end: number }[],
+  tmpBase: string,
+  signal?: AbortSignal,
+): Promise<AsrWord[]> {
+  const tmp: string[] = []
+  const band = async (src: string, out: string): Promise<string> => {
+    tmp.push(out)
+    await runFfmpeg(bins, ['-i', src, '-vn', '-af', SPEECH_BAND, '-ar', '16000', '-ac', '1', out], { signal })
+    return out
+  }
+  const speechOnly = async (src: string, out: string): Promise<{ path: string; toSource?: (t: number, isEnd?: boolean) => number }> => {
+    tmp.push(out)
+    return speechOnlyWav(bins, src, segments, out)
+  }
+  const tries: (() => Promise<{ path: string; toSource?: (t: number, isEnd?: boolean) => number }>)[] = [
+    () => speechOnly(cleanAudio, `${tmpBase}.sp.wav`),
+    async () => speechOnly(await band(cleanAudio, `${tmpBase}.b.wav`), `${tmpBase}.spb.wav`),
+    async () => ({ path: await band(cleanAudio, `${tmpBase}.fb.wav`) }),
+    async () => ({ path: cleanAudio }),
+    async () => speechOnly(await band(rawSource, `${tmpBase}.rb.wav`), `${tmpBase}.rspb.wav`),
+  ]
+  let best: AsrWord[] = []
+  let bestReal = -1
+  try {
+    for (const t of tries) {
+      if (signal?.aborted) throw new Error('Đã huỷ')
+      const v = await t()
+      const map = v.toSource
+      const ws = (await asr.transcribe(v.path, { language: 'vi', signal })).words.map((w) => {
+        const s0 = map ? map(w.start) : w.start
+        let e0 = map ? map(w.end, true) : w.end
+        // mốc kết thúc ước lượng không được vượt sang đoạn nói kế tiếp
+        const seg = segments.find((g) => s0 >= g.start - 0.02 && s0 <= g.end)
+        if (seg) e0 = Math.min(e0, seg.end)
+        return { ...w, start: s0, end: Math.max(s0 + 0.05, e0) }
+      })
+      const real = dropHallucinations([ws])[0].length
+      if (real > bestReal) {
+        best = ws
+        bestReal = real
+      }
+      if (real >= 4 && real >= ws.length * 0.8) break
+    }
+  } finally {
+    for (const p of tmp) await rm(p, { force: true })
+  }
+  return best
 }

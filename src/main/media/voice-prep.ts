@@ -330,7 +330,15 @@ export interface ARollResult {
  * (copy luồng hình, không nén lại) → tìm các đoạn có tiếng nói để cắt lặng đồng bộ trên timeline.
  * Trả null nếu không phải video hoặc không nhận ra giọng nói.
  */
-export async function prepareARoll(bins: FfmpegBins, input: string, outDir: string, o: VoicePrepOptions, signal?: AbortSignal): Promise<ARollResult | null> {
+export async function prepareARoll(
+  bins: FfmpegBins,
+  input: string,
+  outDir: string,
+  o: VoicePrepOptions,
+  signal?: AbortSignal,
+  /** false: chỉ làm sạch tiếng + tìm đoạn nói (chưa ghép video) — để chọn take trước, chỉ ghép clip được dùng */
+  mux = true,
+): Promise<ARollResult | null> {
   const st = await stat(input)
   const info = await probeMedia(bins, input)
   if (info.kind !== 'video' || !info.meta.hasAudio) return null
@@ -339,50 +347,115 @@ export async function prepareARoll(bins: FfmpegBins, input: string, outDir: stri
   const base = join(outDir, `${name}.aroll-${key}`)
   const out = { video: `${base}.mp4`, audio: `${base}.m4a`, meta: `${base}.json` }
   const sourceSec = (info.meta.duration ?? 0) / 1e6
-  if (existsSync(out.video) && existsSync(out.audio) && existsSync(out.meta)) {
-    const m = JSON.parse(await readFile(out.meta, 'utf8')) as { segments: SpeechSegment[]; steps: string[] }
-    const kept = m.segments.reduce((a, s) => a + s.end - s.start, 0)
-    return { video: out.video, audio: out.audio, source: input, segments: m.segments, sourceSec, keptSec: kept, steps: [...m.steps, '(dùng lại bản đã xử lý)'] }
-  }
   await mkdir(outDir, { recursive: true })
-  const steps: string[] = ['dùng hình người nói (A-roll)']
-  const clean = `${base}.tmp-clean.wav`
-  const tmp = [clean, `${out.video}.part.mp4`, `${out.audio}.part.m4a`]
-  try {
-    const model = o.denoise && o.rnnoiseModel && existsSync(o.rnnoiseModel) ? o.rnnoiseModel : null
-    if (o.denoise) steps.push(model ? 'lọc ồn bằng AI (RNNoise)' : 'lọc ồn')
-    if (o.normalize) steps.push('cân âm lượng chuẩn')
-    const src = await isolateVocals(bins, input, outDir, name, o, steps, tmp, signal)
-    await runFfmpeg(bins, ['-i', src, '-vn', '-ac', '1', '-af', cleanFilterChain(o, model ? basename(model) : null), '-c:a', 'pcm_s16le', clean], {
-      signal,
-      cwd: model ? dirname(model) : undefined,
-    })
-    // đoạn giữ lại
-    let segments: SpeechSegment[] = [{ start: 0, end: Math.round(sourceSec * 1000) / 1000 }]
-    if (o.compactPauses) {
-      const pcm = await decodePcmMono(bins, clean, 16000)
-      const segs = speechSegments(pcm, 16000, { maxPauseSec: o.maxPauseSec })
-      if (!segs.length) return null
-      segments = segs.map((s) => ({ start: s.start, end: Math.min(s.end, sourceSec) })).filter((s) => s.end - s.start > 0.05)
-      const cut = sourceSec - segments.reduce((a, s) => a + s.end - s.start, 0)
-      steps.push(`cắt ${segments.length > 1 ? segments.length - 1 : 0} khoảng lặng (bớt ${cut.toFixed(1)}s) đồng bộ hình + tiếng`)
-    }
-    // hình gốc (copy, không nén lại) + tiếng sạch; định dạng hình lạ → nén lại H.264
-    const mux = (vcodec: string[]): Promise<void> =>
-      runFfmpeg(bins, ['-i', input, '-i', clean, '-map', '0:v:0', '-map', '1:a:0', ...vcodec, '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart', '-shortest', `${out.video}.part.mp4`], { signal })
+  let segments: SpeechSegment[]
+  let steps: string[]
+  if (existsSync(out.audio) && existsSync(out.meta)) {
+    const m = JSON.parse(await readFile(out.meta, 'utf8')) as { segments: SpeechSegment[]; steps: string[] }
+    segments = m.segments
+    steps = [...m.steps, '(dùng lại bản đã xử lý)']
+  } else {
+    steps = ['dùng hình người nói (A-roll)']
+    const clean = `${base}.tmp-clean.wav`
+    const tmp = [clean, `${out.audio}.part.m4a`]
     try {
-      await mux(['-c:v', 'copy'])
-    } catch {
-      await mux(['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '19', '-pix_fmt', 'yuv420p'])
-      steps.push('chuyển định dạng hình sang H.264')
+      const model = o.denoise && o.rnnoiseModel && existsSync(o.rnnoiseModel) ? o.rnnoiseModel : null
+      if (o.denoise) steps.push(model ? 'lọc ồn bằng AI (RNNoise)' : 'lọc ồn')
+      if (o.normalize) steps.push('cân âm lượng chuẩn')
+      const src = await isolateVocals(bins, input, outDir, name, o, steps, tmp, signal)
+      await runFfmpeg(bins, ['-i', src, '-vn', '-ac', '1', '-af', cleanFilterChain(o, model ? basename(model) : null), '-c:a', 'pcm_s16le', clean], {
+        signal,
+        cwd: model ? dirname(model) : undefined,
+      })
+      segments = [{ start: 0, end: Math.round(sourceSec * 1000) / 1000 }]
+      if (o.compactPauses) {
+        const pcm = await decodePcmMono(bins, clean, 16000)
+        const segs = speechSegments(pcm, 16000, { maxPauseSec: o.maxPauseSec })
+        if (!segs.length) return null
+        segments = segs.map((x) => ({ start: x.start, end: Math.min(x.end, sourceSec) })).filter((x) => x.end - x.start > 0.05)
+        const cut = sourceSec - segments.reduce((a, x) => a + x.end - x.start, 0)
+        steps.push(`cắt ${segments.length > 1 ? segments.length - 1 : 0} khoảng lặng (bớt ${cut.toFixed(1)}s) đồng bộ hình + tiếng`)
+      }
+      await runFfmpeg(bins, ['-i', clean, '-c:a', 'aac', '-b:a', '192k', `${out.audio}.part.m4a`], { signal })
+      await rename(`${out.audio}.part.m4a`, out.audio)
+      await writeFile(out.meta, JSON.stringify({ segments, steps }))
+    } finally {
+      for (const t of tmp) await rm(t, { recursive: true, force: true })
     }
-    await runFfmpeg(bins, ['-i', clean, '-c:a', 'aac', '-b:a', '128k', `${out.audio}.part.m4a`], { signal })
-    await rename(`${out.video}.part.mp4`, out.video)
-    await rename(`${out.audio}.part.m4a`, out.audio)
-    await writeFile(out.meta, JSON.stringify({ segments, steps }))
-    const kept = segments.reduce((a, s) => a + s.end - s.start, 0)
-    return { video: out.video, audio: out.audio, source: input, segments, sourceSec, keptSec: kept, steps }
-  } finally {
-    for (const t of tmp) await rm(t, { recursive: true, force: true })
   }
+  // hình gốc (copy, không nén lại) + tiếng sạch (copy); định dạng hình lạ → nén lại H.264
+  if (mux && !existsSync(out.video)) {
+    const part = `${out.video}.part.mp4`
+    const run = (vcodec: string[]): Promise<void> =>
+      runFfmpeg(bins, ['-i', input, '-i', out.audio, '-map', '0:v:0', '-map', '1:a:0', ...vcodec, '-c:a', 'copy', '-movflags', '+faststart', '-shortest', part], { signal })
+    try {
+      try {
+        await run(['-c:v', 'copy'])
+      } catch {
+        await run(['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '19', '-pix_fmt', 'yuv420p'])
+        steps.push('chuyển định dạng hình sang H.264')
+      }
+      await rename(part, out.video)
+    } finally {
+      await rm(part, { force: true })
+    }
+  }
+  const kept = segments.reduce((a, x) => a + x.end - x.start, 0)
+  return { video: mux ? out.video : '', audio: out.audio, source: input, segments, sourceSec, keptSec: kept, steps }
+}
+
+/**
+ * Âm thanh CHỈ gồm các đoạn có tiếng nói (cách nhau `gap` giây lặng) để nhận dạng giọng nói —
+ * Whisper hay "bịa" lời trên đoạn lặng/ồn dài và kéo giãn mốc từ qua chỗ lặng. Trả hàm đổi mốc về thời gian nguồn.
+ */
+export async function speechOnlyWav(
+  bins: FfmpegBins,
+  input: string,
+  segments: SpeechSegment[],
+  outPath: string,
+  gap = 0.3,
+): Promise<{ path: string; toSource: (t: number, isEnd?: boolean) => number }> {
+  const rate = 16000
+  const pcm = await decodePcmMono(bins, input, rate)
+  const gapN = Math.round(gap * rate)
+  const parts: { src: number; at: number; len: number }[] = []
+  let total = 0
+  for (const sg of segments) {
+    const a = Math.max(0, Math.floor(sg.start * rate))
+    const b = Math.min(pcm.length, Math.ceil(sg.end * rate))
+    if (b <= a) continue
+    if (parts.length) total += gapN
+    parts.push({ src: a, at: total, len: b - a })
+    total += b - a
+  }
+  const data = new Int16Array(total)
+  for (const p of parts) data.set(pcm.subarray(p.src, p.src + p.len), p.at)
+  const hdr = Buffer.alloc(44)
+  hdr.write('RIFF', 0)
+  hdr.writeUInt32LE(36 + data.byteLength, 4)
+  hdr.write('WAVEfmt ', 8)
+  hdr.writeUInt32LE(16, 16)
+  hdr.writeUInt16LE(1, 20)
+  hdr.writeUInt16LE(1, 22)
+  hdr.writeUInt32LE(rate, 24)
+  hdr.writeUInt32LE(rate * 2, 28)
+  hdr.writeUInt16LE(2, 32)
+  hdr.writeUInt16LE(16, 34)
+  hdr.write('data', 36)
+  hdr.writeUInt32LE(data.byteLength, 40)
+  await mkdir(dirname(outPath), { recursive: true })
+  await writeFile(outPath, Buffer.concat([hdr, Buffer.from(data.buffer, data.byteOffset, data.byteLength)]))
+  const toSource = (t: number, isEnd = false): number => {
+    const n = t * rate
+    // mốc rơi vào khoảng lặng chèn thêm → đầu đoạn kế (mốc kết thúc → cuối đoạn trước)
+    let best: (typeof parts)[number] | undefined
+    for (const p of parts) {
+      if (n < p.at) return isEnd && best ? (best.src + best.len) / rate : p.src / rate
+      best = p
+      if (n <= p.at + p.len) break
+    }
+    if (!best) return t
+    return (best.src + Math.min(best.len, Math.max(0, n - best.at))) / rate
+  }
+  return { path: outPath, toSource }
 }
