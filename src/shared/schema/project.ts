@@ -1,0 +1,520 @@
+/**
+ * TIMELINE / PROJECT SCHEMA (v1)
+ * ------------------------------------------------------------------
+ * Nguồn sự thật duy nhất cho cấu trúc dự án. Từ file này sinh ra:
+ *   - kiểu TypeScript (z.infer) dùng ở main, renderer, test
+ *   - JSON Schema (schemas/timeline.schema.json) qua `npm run schema`
+ *
+ * Quy ước quan trọng:
+ *   1. Thời gian là SỐ NGUYÊN micro-giây (µs). 1 giây = 1_000_000.
+ *      Không phụ thuộc fps → đổi fps/đổi voice không làm lệch dữ liệu.
+ *   2. Không có giới hạn trên cho thời lượng: tổng thời lượng dự án =
+ *      điểm kết thúc lớn nhất của các clip (tự co giãn theo voice/kịch bản).
+ *   3. Toạ độ hình học CHUẨN HOÁ 0..1 theo khung hình → cùng một dự án
+ *      chuyển 16:9 ⇄ 9:16 mà bố cục vẫn hợp lý; có thể ghi đè theo tỉ lệ
+ *      qua `formatOverrides`.
+ *   4. Thứ tự `tracks` = thứ tự xếp lớp hình ảnh từ DƯỚI lên TRÊN.
+ *   5. Mỗi clip có thể gắn `sceneId` → liên kết với phân cảnh của kịch bản
+ *      để AI căn nhịp lại (reflow) khi voice thay đổi.
+ */
+import { z } from 'zod'
+
+export const SCHEMA_VERSION = '1.2.0'
+
+/** Mốc thời gian (µs), số nguyên ≥ 0 */
+export const TimeUs = z.number().int().min(0)
+/** Thời lượng (µs) > 0 — KHÔNG có giới hạn trên */
+export const DurationUs = z.number().int().min(1)
+
+export const AspectRatioSchema = z.enum(['16:9', '9:16'])
+export const FitSchema = z.enum(['cover', 'contain', 'fill'])
+
+export const TransformSchema = z.object({
+  /** Tâm theo chiều ngang, chuẩn hoá theo chiều rộng khung hình (0 = mép trái, 1 = mép phải) */
+  x: z.number(),
+  /** Tâm theo chiều dọc, chuẩn hoá theo chiều cao khung hình */
+  y: z.number(),
+  /** Hệ số phóng to so với kích thước sau khi "fit" vào khung */
+  scale: z.number().positive(),
+  /** Góc xoay (độ) */
+  rotation: z.number(),
+  opacity: z.number().min(0).max(1),
+})
+export const TransformPatchSchema = TransformSchema.partial()
+
+/** Ghi đè bố cục riêng cho từng tỉ lệ khung hình (16:9 / 9:16) */
+export const FormatOverrideSchema = z.object({
+  fit: FitSchema.optional(),
+  transform: TransformPatchSchema.optional(),
+})
+export const FormatOverridesSchema = z.partialRecord(AspectRatioSchema, FormatOverrideSchema)
+
+export const TransitionTypeSchema = z.enum([
+  'none',
+  'fade', // hoà tan chéo (cross-dissolve)
+  'dip', // mờ qua nền (dip to background)
+  'slide-left',
+  'slide-right',
+  'slide-up',
+  'slide-down',
+  'wipe-left', // quét: mép lộ hình mới chạy từ phải sang trái
+  'wipe-right',
+  'wipe-up',
+  'wipe-down',
+  'circle', // mở vòng tròn từ tâm
+  'zoom-in', // hình mới phóng nhẹ rồi về đúng cỡ + hoà tan
+  'blur', // hình mới hiện ra từ trạng thái nhoè
+  // ── v1.2: thêm chuyển cảnh ──
+  'zoom-out', // hình mới từ nhỏ phóng về đúng cỡ + hoà tan
+  'spin', // xoay + phóng vào
+  'whip-left', // lia máy nhanh (trượt nhanh + nhoè ngang)
+  'whip-right',
+  'flash', // loé sáng trắng rồi hiện hình mới
+  'glitch', // nhiễu số: lệch kênh màu + rung
+  'diamond', // mở hình thoi từ tâm
+  'iris', // mở khung chữ nhật từ tâm
+  'split-h', // tách đôi ngang (mở như cửa)
+  'split-v', // tách đôi dọc
+  'clock', // quét kim đồng hồ
+  'blinds-h', // rèm ngang
+  'blinds-v', // rèm dọc
+  'diag-tl', // quét chéo từ góc trên-trái
+  'diag-br', // quét chéo từ góc dưới-phải
+  'checker', // ô bàn cờ
+])
+/** Chuyển cảnh VÀO clip (từ clip liền trước trên cùng track) */
+export const TransitionSchema = z.object({ type: TransitionTypeSchema, duration: DurationUs })
+
+export const TextAnimationTypeSchema = z.enum(['none', 'fade', 'slide-up', 'slide-down', 'pop', 'typewriter'])
+export const TextAnimationSchema = z.object({ type: TextAnimationTypeSchema, duration: DurationUs })
+
+/** Hiệu ứng zoom/pan chậm (Ken Burns). Tâm (x, y) chuẩn hoá 0..1 */
+export const KenBurnsSchema = z.object({
+  fromScale: z.number().min(1),
+  toScale: z.number().min(1),
+  fromX: z.number().min(0).max(1),
+  fromY: z.number().min(0).max(1),
+  toX: z.number().min(0).max(1),
+  toY: z.number().min(0).max(1),
+})
+
+export const ColorAdjustSchema = z.object({
+  brightness: z.number().min(-1).max(1),
+  contrast: z.number().min(0).max(3),
+  saturation: z.number().min(0).max(3),
+})
+
+/** Siêu dữ liệu AI gắn trên clip — để người dùng biết chỗ nào AI làm & học từ chỉnh sửa */
+export const AiInfoSchema = z.object({
+  generated: z.boolean(),
+  runId: z.string().optional(),
+  /** Độ tin cậy 0..1 khi AI chọn media cho cảnh này */
+  confidence: z.number().min(0).max(1).optional(),
+  /** Vì sao AI đặt clip này (VD: "khớp từ khoá: biển, hoàng hôn") */
+  reason: z.string().optional(),
+  /** Đánh dấu chỗ AI làm chưa chắc chắn → cần người dùng xem lại */
+  needsReview: z.boolean().optional(),
+  /** Người dùng đã chỉnh tay → không ghi đè khi AI dựng lại, dùng để học kiểu edit */
+  userModified: z.boolean().optional(),
+})
+
+/** Keyframe: t tính từ ĐẦU CLIP (µs); ease áp cho đoạn bắt đầu tại keyframe này */
+export const KeyframeSchema = z.object({
+  t: TimeUs,
+  v: z.number(),
+  ease: z.enum(['linear', 'ease']).optional(),
+})
+export const KeyframePropSchema = z.enum(['x', 'y', 'scale', 'rotation', 'opacity', 'volume'])
+/** Có keyframe cho thuộc tính nào thì giá trị động thay thế giá trị tĩnh (transform / volume) */
+export const KeyframesSchema = z.partialRecord(KeyframePropSchema, z.array(KeyframeSchema))
+
+const clipBase = {
+  id: z.string().min(1),
+  /** Vị trí bắt đầu trên timeline (µs) */
+  start: TimeUs,
+  /** Thời lượng trên timeline (µs) */
+  duration: DurationUs,
+  /** Liên kết phân cảnh kịch bản */
+  sceneId: z.string().optional(),
+  name: z.string().optional(),
+  enabled: z.boolean(),
+  ai: AiInfoSchema.optional(),
+}
+
+const visualProps = {
+  assetId: z.string().min(1),
+  fit: FitSchema,
+  transform: TransformSchema,
+  formatOverrides: FormatOverridesSchema.optional(),
+  color: ColorAdjustSchema.optional(),
+  kenBurns: KenBurnsSchema.optional(),
+  transitionIn: TransitionSchema.optional(),
+  keyframes: KeyframesSchema.optional(),
+}
+
+export const VideoClipSchema = z.object({
+  ...clipBase,
+  type: z.literal('video'),
+  ...visualProps,
+  /** Điểm vào trong file nguồn (µs) */
+  sourceIn: TimeUs,
+  speed: z.number().min(0.1).max(10),
+  volume: z.number().min(0).max(4),
+  muted: z.boolean(),
+})
+
+export const ImageClipSchema = z.object({
+  ...clipBase,
+  type: z.literal('image'),
+  ...visualProps,
+})
+
+export const WordTimingSchema = z.object({
+  text: z.string(),
+  /** Thời gian theo FILE NGUỒN (không phải timeline) → không đổi khi cắt/di chuyển clip */
+  start: TimeUs,
+  end: TimeUs,
+})
+
+export const VoiceInfoSchema = z.object({
+  /** Lời thoại tương ứng đoạn voice */
+  text: z.string(),
+  source: z.enum(['file', 'tts', 'recording']),
+  tts: z
+    .object({
+      provider: z.string(),
+      voice: z.string(),
+      model: z.string().optional(),
+      speed: z.number().optional(),
+    })
+    .optional(),
+  words: z.array(WordTimingSchema).optional(),
+  /** Khi một file voice phủ nhiều phân cảnh: mốc từng phân cảnh theo thời gian nguồn */
+  segments: z
+    .array(z.object({ sceneId: z.string(), start: TimeUs, end: TimeUs }))
+    .optional(),
+  /** Sửa/đổi voice → tự căn lại nhịp các clip liên quan */
+  autoReflow: z.boolean(),
+})
+
+export const AudioClipSchema = z.object({
+  ...clipBase,
+  type: z.literal('audio'),
+  assetId: z.string().min(1),
+  sourceIn: TimeUs,
+  speed: z.number().min(0.1).max(10),
+  volume: z.number().min(0).max(4),
+  muted: z.boolean(),
+  fadeIn: TimeUs,
+  fadeOut: TimeUs,
+  voice: VoiceInfoSchema.optional(),
+  /** Đường cong âm lượng (chỉ dùng thuộc tính 'volume') */
+  keyframes: KeyframesSchema.optional(),
+})
+
+export const TextStyleSchema = z.object({
+  fontFamily: z.string(),
+  /** Cỡ chữ (px) quy đổi theo cạnh ngắn = 1080 → tự co giãn theo độ phân giải/tỉ lệ */
+  fontSize: z.number().positive(),
+  fontWeight: z.number().int().min(100).max(900),
+  italic: z.boolean(),
+  color: z.string(),
+  align: z.enum(['left', 'center', 'right']),
+  lineHeight: z.number().positive(),
+  letterSpacing: z.number(),
+  /** Bề rộng tối đa trước khi xuống dòng, tỉ lệ theo chiều rộng khung hình */
+  maxWidth: z.number().min(0.1).max(1),
+  uppercase: z.boolean(),
+  stroke: z.object({ color: z.string(), width: z.number().min(0) }).optional(),
+  shadow: z
+    .object({ color: z.string(), blur: z.number().min(0), offsetX: z.number(), offsetY: z.number() })
+    .optional(),
+  background: z
+    .object({ color: z.string(), padding: z.number().min(0), radius: z.number().min(0) })
+    .optional(),
+  /** Karaoke: tô màu từng từ theo mốc lời đọc */
+  highlight: z.object({ color: z.string() }).optional(),
+})
+
+export const TextKindSchema = z.enum(['subtitle', 'title', 'caption', 'lower-third'])
+
+export const TextClipSchema = z.object({
+  ...clipBase,
+  type: z.literal('text'),
+  kind: TextKindSchema,
+  text: z.string(),
+  style: TextStyleSchema,
+  transform: TransformSchema,
+  formatOverrides: FormatOverridesSchema.optional(),
+  animationIn: TextAnimationSchema.optional(),
+  animationOut: TextAnimationSchema.optional(),
+  /** Mốc từng từ (µs, tính từ đầu clip) — cho karaoke */
+  words: z.array(WordTimingSchema).optional(),
+  /** Keyframe: x, y, opacity */
+  keyframes: KeyframesSchema.optional(),
+})
+
+export const EffectTypeSchema = z.enum([
+  'grayscale',
+  'blur',
+  'vignette',
+  'sepia',
+  // ── v1.2 ──
+  'warm',
+  'cool',
+  'vintage',
+  'bw-contrast',
+  'grain',
+  'letterbox',
+  'glow',
+  'rgb-split',
+  'vhs',
+  'shake',
+])
+export const EffectClipSchema = z.object({
+  ...clipBase,
+  type: z.literal('effect'),
+  effect: EffectTypeSchema,
+  intensity: z.number().min(0).max(1),
+})
+
+export const ClipSchema = z.discriminatedUnion('type', [
+  VideoClipSchema,
+  ImageClipSchema,
+  AudioClipSchema,
+  TextClipSchema,
+  EffectClipSchema,
+])
+
+export const TrackTypeSchema = z.enum(['video', 'audio', 'text', 'effect'])
+export const TrackRoleSchema = z.enum([
+  'main', // track video chính (có nam châm)
+  'overlay', // video/ảnh chồng lớp, footage bổ sung
+  'voice',
+  'music',
+  'sfx',
+  'subtitle',
+  'title',
+  'effect',
+])
+
+export const TrackSchema = z.object({
+  id: z.string().min(1),
+  type: TrackTypeSchema,
+  role: TrackRoleSchema,
+  name: z.string(),
+  muted: z.boolean(),
+  hidden: z.boolean(),
+  locked: z.boolean(),
+  volume: z.number().min(0).max(4),
+  clips: z.array(ClipSchema),
+})
+
+export const AssetKindSchema = z.enum(['video', 'image', 'audio'])
+
+export const AssetMetaSchema = z.object({
+  /** µs — với video/audio */
+  duration: TimeUs.optional(),
+  width: z.number().int().positive().optional(),
+  height: z.number().int().positive().optional(),
+  fps: z.number().positive().optional(),
+  hasAudio: z.boolean(),
+  hasVideo: z.boolean(),
+  codec: z.string().optional(),
+  sizeBytes: z.number().int().min(0).optional(),
+})
+
+export const AssetOriginSchema = z.object({
+  type: z.enum(['local', 'generated', 'stock', 'tts', 'placeholder']),
+  provider: z.string().optional(),
+  prompt: z.string().optional(),
+  sceneId: z.string().optional(),
+  sourceUrl: z.string().optional(),
+  license: z.string().optional(),
+  createdAt: z.string().optional(),
+})
+
+export const AssetSchema = z.object({
+  id: z.string().min(1),
+  kind: AssetKindSchema,
+  /** Đường dẫn tuyệt đối, hoặc tương đối so với thư mục dự án (footage AI tạo) */
+  path: z.string().min(1),
+  name: z.string(),
+  meta: AssetMetaSchema,
+  origin: AssetOriginSchema,
+  tags: z.array(z.string()),
+  /** Mô tả nội dung (người dùng nhập hoặc AI thị giác) — dùng để khớp với kịch bản */
+  description: z.string().optional(),
+})
+
+export const DirectiveTypeSchema = z.enum(['footage', 'image', 'video', 'text', 'music', 'note'])
+export const DirectiveSchema = z.object({ type: DirectiveTypeSchema, value: z.string() })
+
+export const SceneSchema = z.object({
+  id: z.string().min(1),
+  index: z.number().int().min(0),
+  title: z.string().optional(),
+  /** Lời thoại (đọc thành voice) */
+  narration: z.string(),
+  /** Mô tả hình ảnh mong muốn (từ chỉ dẫn kịch bản hoặc AI suy luận) */
+  visual: z.string().optional(),
+  /** Prompt tiếng Anh cho AI tạo ảnh/video */
+  visualPrompt: z.string().optional(),
+  keywords: z.array(z.string()),
+  directives: z.array(DirectiveSchema),
+  mood: z.string().optional(),
+  start: TimeUs,
+  duration: DurationUs,
+  /** Nguồn của thời lượng: theo file voice, căn bằng ASR, TTS, ước lượng tốc độ đọc, hay chỉnh tay */
+  timingSource: z.enum(['voice-file', 'voice-aligned', 'tts', 'estimated', 'manual']),
+})
+
+export const MarkerSchema = z.object({
+  id: z.string().min(1),
+  time: TimeUs,
+  label: z.string(),
+  kind: z.enum(['review', 'note', 'scene']),
+  color: z.string().optional(),
+})
+
+export const GenerationInfoSchema = z.object({
+  runId: z.string(),
+  startedAt: z.string(),
+  finishedAt: z.string().optional(),
+  styleId: z.string(),
+  styleVersion: z.number().int(),
+  providers: z.record(z.string(), z.string()),
+  warnings: z.array(z.string()),
+  stats: z.record(z.string(), z.number()),
+})
+
+export const ProjectSettingsSchema = z.object({
+  aspectRatio: AspectRatioSchema,
+  width: z.number().int().positive(),
+  height: z.number().int().positive(),
+  fps: z.number().positive().max(120),
+  sampleRate: z.number().int().positive(),
+  background: z.string(),
+  /** 'auto' = thời lượng theo nội dung (voice/kịch bản). 'fixed' chỉ khi người dùng tự chọn. */
+  durationMode: z.enum(['auto', 'fixed']),
+  fixedDuration: DurationUs.optional(),
+})
+
+export const ProjectSchema = z.object({
+  schemaVersion: z.string(),
+  id: z.string().min(1),
+  name: z.string(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+  settings: ProjectSettingsSchema,
+  style: z.object({ id: z.string(), name: z.string(), version: z.number().int() }).optional(),
+  source: z
+    .object({
+      scriptPath: z.string().optional(),
+      scriptText: z.string().optional(),
+      mediaFolders: z.array(z.string()),
+      voicePaths: z.array(z.string()),
+    })
+    .optional(),
+  scenes: z.array(SceneSchema),
+  assets: z.array(AssetSchema),
+  tracks: z.array(TrackSchema),
+  markers: z.array(MarkerSchema),
+  generation: GenerationInfoSchema.optional(),
+})
+
+export type AspectRatio = z.infer<typeof AspectRatioSchema>
+export type Fit = z.infer<typeof FitSchema>
+export type Transform = z.infer<typeof TransformSchema>
+export type FormatOverride = z.infer<typeof FormatOverrideSchema>
+export type TransitionType = z.infer<typeof TransitionTypeSchema>
+export type Transition = z.infer<typeof TransitionSchema>
+export type TextAnimationType = z.infer<typeof TextAnimationTypeSchema>
+export type TextAnimation = z.infer<typeof TextAnimationSchema>
+export type KenBurns = z.infer<typeof KenBurnsSchema>
+export type Keyframe = z.infer<typeof KeyframeSchema>
+export type KeyframeProp = z.infer<typeof KeyframePropSchema>
+export type Keyframes = z.infer<typeof KeyframesSchema>
+export type ColorAdjust = z.infer<typeof ColorAdjustSchema>
+export type AiInfo = z.infer<typeof AiInfoSchema>
+export type VideoClip = z.infer<typeof VideoClipSchema>
+export type ImageClip = z.infer<typeof ImageClipSchema>
+export type WordTiming = z.infer<typeof WordTimingSchema>
+export type VoiceInfo = z.infer<typeof VoiceInfoSchema>
+export type AudioClip = z.infer<typeof AudioClipSchema>
+export type TextStyle = z.infer<typeof TextStyleSchema>
+export type TextKind = z.infer<typeof TextKindSchema>
+export type TextClip = z.infer<typeof TextClipSchema>
+export type EffectType = z.infer<typeof EffectTypeSchema>
+export type EffectClip = z.infer<typeof EffectClipSchema>
+export type Clip = z.infer<typeof ClipSchema>
+export type ClipType = Clip['type']
+export type VisualClip = VideoClip | ImageClip
+export type SourcedClip = VideoClip | AudioClip
+export type TrackType = z.infer<typeof TrackTypeSchema>
+export type TrackRole = z.infer<typeof TrackRoleSchema>
+export type Track = z.infer<typeof TrackSchema>
+export type AssetKind = z.infer<typeof AssetKindSchema>
+export type AssetMeta = z.infer<typeof AssetMetaSchema>
+export type AssetOrigin = z.infer<typeof AssetOriginSchema>
+export type Asset = z.infer<typeof AssetSchema>
+export type Directive = z.infer<typeof DirectiveSchema>
+export type DirectiveType = z.infer<typeof DirectiveTypeSchema>
+export type Scene = z.infer<typeof SceneSchema>
+export type Marker = z.infer<typeof MarkerSchema>
+export type GenerationInfo = z.infer<typeof GenerationInfoSchema>
+export type ProjectSettings = z.infer<typeof ProjectSettingsSchema>
+export type Project = z.infer<typeof ProjectSchema>
+
+/** Loại clip được phép trên từng loại track */
+export const TRACK_CLIP_TYPES: Record<TrackType, ClipType[]> = {
+  video: ['video', 'image'],
+  audio: ['audio'],
+  text: ['text'],
+  effect: ['effect'],
+}
+
+export const isVisualClip = (c: Clip): c is VisualClip => c.type === 'video' || c.type === 'image'
+export const isSourcedClip = (c: Clip): c is SourcedClip => c.type === 'video' || c.type === 'audio'
+
+/** Parse + kiểm tra dữ liệu (ném lỗi nếu sai cấu trúc) */
+export function parseProject(data: unknown): Project {
+  return ProjectSchema.parse(data)
+}
+
+/** Kiểm tra tính toàn vẹn ngoài cấu trúc: id trùng, tham chiếu asset, loại clip/track, chồng lấn */
+export function validateProjectIntegrity(p: Project): { errors: string[]; warnings: string[] } {
+  const errors: string[] = []
+  const warnings: string[] = []
+  const ids = new Set<string>()
+  const assetIds = new Set(p.assets.map((a) => a.id))
+  const sceneIds = new Set(p.scenes.map((s) => s.id))
+  const seen = (id: string, what: string): void => {
+    if (ids.has(id)) errors.push(`Trùng id ${what}: ${id}`)
+    ids.add(id)
+  }
+  p.assets.forEach((a) => seen(a.id, 'asset'))
+  p.scenes.forEach((s) => seen(s.id, 'scene'))
+  for (const t of p.tracks) {
+    seen(t.id, 'track')
+    const sorted = [...t.clips].sort((a, b) => a.start - b.start)
+    for (let i = 0; i < sorted.length; i++) {
+      const c = sorted[i]
+      seen(c.id, 'clip')
+      if (!TRACK_CLIP_TYPES[t.type].includes(c.type)) {
+        errors.push(`Clip ${c.id} (${c.type}) không hợp lệ trên track ${t.name} (${t.type})`)
+      }
+      if ('assetId' in c && !assetIds.has(c.assetId)) {
+        errors.push(`Clip ${c.id} tham chiếu asset không tồn tại: ${c.assetId}`)
+      }
+      if (c.sceneId && !sceneIds.has(c.sceneId)) {
+        warnings.push(`Clip ${c.id} gắn phân cảnh không tồn tại: ${c.sceneId}`)
+      }
+      const next = sorted[i + 1]
+      if (next && c.start + c.duration > next.start + 1) {
+        warnings.push(`Clip ${c.id} chồng lấn ${next.id} trên track ${t.name}`)
+      }
+    }
+  }
+  return { errors, warnings }
+}

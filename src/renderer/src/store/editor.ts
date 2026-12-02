@@ -1,0 +1,174 @@
+/**
+ * STATE CỦA EDITOR — Zustand + Immer patches.
+ * Mọi chỉnh sửa dự án đi qua `apply(label, recipe)` → sinh patch & patch ngược → Undo/Redo
+ * chính xác, nhẹ (không chụp lại toàn bộ dự án). Thao tác kéo thanh trượt được gộp (coalesce).
+ */
+import { applyPatches, enablePatches, produceWithPatches, setAutoFreeze, type Patch } from 'immer'
+import { create } from 'zustand'
+import type { UpdateStatus } from '@shared/ipc'
+import type { Project } from '@shared/schema/project'
+import type { EditingStyle } from '@shared/schema/style'
+import { BUILTIN_STYLES } from '@shared/styles/builtins'
+import { findClip, projectDuration } from '@shared/timeline/ops'
+
+enablePatches()
+setAutoFreeze(true)
+
+export type Panel = 'media' | 'audio' | 'text' | 'effects' | 'transitions' | 'styles' | 'ai'
+export type DialogName = null | 'autoEdit' | 'styles' | 'export' | 'settings'
+
+interface HistoryEntry {
+  label: string
+  patches: Patch[]
+  inverse: Patch[]
+  key?: string
+  at: number
+}
+
+export interface Toast {
+  id: number
+  text: string
+  kind: 'info' | 'error' | 'success'
+}
+
+export interface EditorState {
+  project: Project | null
+  file: string | null
+  dirty: boolean
+  past: HistoryEntry[]
+  future: HistoryEntry[]
+  selection: string[]
+  playhead: number
+  playing: boolean
+  /** pixel / giây */
+  zoom: number
+  magnet: boolean
+  snapping: boolean
+  panel: Panel
+  dialog: DialogName
+  styles: EditingStyle[]
+  activeStyleId: string
+  toast: Toast | null
+  /** id asset không tìm thấy file (media offline) */
+  missing: string[]
+  /** beat nhạc nền trên timeline (µs) — hiển thị trên thước & căn cắt */
+  beats: number[]
+  /** đang chạy tác vụ AI nền (mô tả media, dựng lại phân cảnh…) */
+  busy: string | null
+  /** trạng thái tự cập nhật ứng dụng */
+  update: UpdateStatus | null
+  load(project: Project, file: string | null, missing?: string[], dirty?: boolean): void
+  close(): void
+  apply(label: string, recipe: (draft: Project) => void, opts?: { key?: string }): void
+  undo(): void
+  redo(): void
+  markSaved(file: string): void
+  select(ids: string[], additive?: boolean): void
+  setPlayhead(t: number): void
+  setPlaying(p: boolean): void
+  setZoom(z: number): void
+  set<K extends keyof EditorState>(k: K, v: EditorState[K]): void
+  notify(text: string, kind?: Toast['kind']): void
+}
+
+const MAX_HISTORY = 300
+let toastId = 0
+
+export const useEditor = create<EditorState>((set, get) => ({
+  project: null,
+  file: null,
+  dirty: false,
+  past: [],
+  future: [],
+  selection: [],
+  playhead: 0,
+  playing: false,
+  zoom: 60,
+  magnet: true,
+  snapping: true,
+  panel: 'media',
+  dialog: null,
+  styles: BUILTIN_STYLES,
+  activeStyleId: BUILTIN_STYLES[0].id,
+  toast: null,
+  missing: [],
+  beats: [],
+  busy: null,
+  update: null,
+
+  load(project, file, missing = [], dirty = false) {
+    const total = projectDuration(project)
+    const zoom = total > 0 ? Math.min(160, Math.max(8, 1100 / (total / 1e6))) : 60
+    set({ project, file, dirty, past: [], future: [], selection: [], playhead: 0, playing: false, zoom, missing, beats: [] })
+  },
+  close() {
+    set({ project: null, file: null, dirty: false, past: [], future: [], selection: [], playhead: 0, playing: false, missing: [] })
+  },
+  apply(label, recipe, opts) {
+    const { project, past } = get()
+    if (!project) return
+    const [next, patches, inverse] = produceWithPatches(project, recipe)
+    if (!patches.length) return
+    const now = Date.now()
+    const last = past[past.length - 1]
+    let nextPast: HistoryEntry[]
+    if (opts?.key && last?.key === opts.key && now - last.at < 1500) {
+      nextPast = [...past.slice(0, -1), { ...last, patches: [...last.patches, ...patches], inverse: [...inverse, ...last.inverse], at: now }]
+    } else {
+      nextPast = [...past, { label, patches, inverse, key: opts?.key, at: now }].slice(-MAX_HISTORY)
+    }
+    const selection = get().selection.filter((id) => findClip(next, id))
+    set({ project: next, past: nextPast, future: [], dirty: true, selection })
+  },
+  undo() {
+    const { project, past, future } = get()
+    const e = past[past.length - 1]
+    if (!project || !e) return
+    const next = applyPatches(project, e.inverse)
+    set({ project: next, past: past.slice(0, -1), future: [...future, e], dirty: true, selection: get().selection.filter((id) => findClip(next, id)) })
+    get().notify(`Hoàn tác: ${e.label}`)
+  },
+  redo() {
+    const { project, past, future } = get()
+    const e = future[future.length - 1]
+    if (!project || !e) return
+    const next = applyPatches(project, e.patches)
+    set({ project: next, past: [...past, e], future: future.slice(0, -1), dirty: true, selection: get().selection.filter((id) => findClip(next, id)) })
+    get().notify(`Làm lại: ${e.label}`)
+  },
+  markSaved(file) {
+    set({ file, dirty: false })
+  },
+  select(ids, additive) {
+    if (!additive) return set({ selection: ids })
+    const cur = new Set(get().selection)
+    for (const id of ids) {
+      if (cur.has(id)) cur.delete(id)
+      else cur.add(id)
+    }
+    set({ selection: [...cur] })
+  },
+  setPlayhead(t) {
+    const p = get().project
+    const max = p ? Math.max(projectDuration(p), 0) : 0
+    set({ playhead: Math.max(0, Math.min(Math.round(t), max)) })
+  },
+  setPlaying(playing) {
+    set({ playing })
+  },
+  setZoom(z) {
+    set({ zoom: Math.max(2, Math.min(600, z)) })
+  },
+  set(k, v) {
+    set({ [k]: v } as Partial<EditorState>)
+  },
+  notify(text, kind = 'info') {
+    const id = ++toastId
+    set({ toast: { id, text, kind } })
+    setTimeout(() => {
+      if (get().toast?.id === id) set({ toast: null })
+    }, kind === 'error' ? 6000 : 2600)
+  },
+}))
+
+export const editor = (): EditorState => useEditor.getState()

@@ -1,0 +1,413 @@
+import { Cpu, Download, FilePlus2, FolderOpen, Save, Sparkles } from 'lucide-react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { ASPECT_PRESETS } from '@shared/aspect'
+import type { AppInfo, RecentProject, RecoveryItem } from '@shared/ipc'
+import type { AspectRatio } from '@shared/schema/project'
+import { frameUs } from '@shared/time'
+import { createProject } from '@shared/timeline/factory'
+import { deleteClips, splitAtPlayhead } from '@shared/timeline/ops'
+import { beatSyncAction, describeAllMedia, duplicateSelected, learnFromProject, redoSceneAction } from './lib/actions'
+import { api, cleanError, isDesktop } from './api'
+import { AutoEditDialog } from './components/AutoEditDialog'
+import { ExportDialog, buildTextOverlays } from './components/ExportDialog'
+import { Inspector } from './components/Inspector'
+import { Player } from './components/Player'
+import { ResourcePanel } from './components/ResourcePanel'
+import { SettingsDialog } from './components/SettingsDialog'
+import { UpdateButton } from './components/Updates'
+import { watchUpdates } from './lib/update'
+import { StyleManager } from './components/StyleManager'
+import { Timeline } from './components/Timeline'
+import { buildDemoProject } from './demo'
+import { editor, useEditor } from './store/editor'
+
+/** Hỏi trước khi bỏ thay đổi chưa lưu */
+export function confirmDiscard(): boolean {
+  const s = editor()
+  if (!s.project || !s.dirty) return true
+  return window.confirm('Dự án hiện tại có thay đổi chưa lưu. Bỏ qua các thay đổi đó?')
+}
+
+async function openProject(file?: string): Promise<void> {
+  if (!confirmDiscard()) return
+  try {
+    const r = await api.project.open(file)
+    if (!r) return
+    editor().load(r.project, r.file, r.missing)
+    if (r.missing.length) editor().notify(`${r.missing.length} media không tìm thấy (đã đổi chỗ/xoá?). Bấm "Tìm lại…" trên timeline.`, 'error')
+    else if (r.warnings.length) editor().notify(`Mở dự án kèm ${r.warnings.length} cảnh báo:\n${r.warnings.slice(0, 3).join('\n')}`, 'info')
+  } catch (e) {
+    editor().notify(cleanError(e), 'error')
+  }
+}
+
+async function restoreRecovery(id: string): Promise<void> {
+  try {
+    const r = await api.project.restore(id)
+    if (!r) return
+    editor().load(r.project, r.file || null, r.missing, true)
+    editor().notify('Đã khôi phục bản tự lưu — nhớ Lưu (⌘/Ctrl+S) để giữ lại.', 'success')
+  } catch (e) {
+    editor().notify(cleanError(e), 'error')
+  }
+}
+
+export async function saveProject(saveAs = false): Promise<void> {
+  const s = editor()
+  if (!s.project) return
+  try {
+    const file = await api.project.save(s.project, saveAs ? null : s.file)
+    if (file) {
+      s.markSaved(file)
+      s.notify('Đã lưu dự án', 'success')
+    }
+  } catch (e) {
+    s.notify(cleanError(e), 'error')
+  }
+}
+
+function newProject(ar: AspectRatio): void {
+  if (!confirmDiscard()) return
+  editor().load(createProject({ name: 'Dự án mới', aspectRatio: ar }), null)
+}
+
+function TopBar({ platform }: { platform: string }) {
+  const project = useEditor((s) => s.project)
+  const dirty = useEditor((s) => s.dirty)
+  const apply = useEditor((s) => s.apply)
+  return (
+    <div className={`topbar ${platform === 'darwin' ? 'mac' : platform === 'win32' ? 'win' : ''}`}>
+      <div className="brand">
+        <div className="brand-logo">▶</div>AI Edit Studio
+      </div>
+      <div className="no-drag" style={{ display: 'flex', gap: 2, marginLeft: 8 }}>
+        <button className="icon-btn" title="Dự án mới" onClick={() => confirmDiscard() && editor().close()}>
+          <FilePlus2 size={16} />
+        </button>
+        <button className="icon-btn" title="Mở dự án (⌘/Ctrl+O)" onClick={() => void openProject()}>
+          <FolderOpen size={16} />
+        </button>
+        <button className="icon-btn" title="Lưu (⌘/Ctrl+S)" onClick={() => void saveProject()} disabled={!project}>
+          <Save size={16} />
+        </button>
+      </div>
+      <span className="spacer" />
+      {project && (
+        <>
+          <input className="title-input" value={project.name} onChange={(e) => apply('Đổi tên dự án', (d) => void (d.name = e.target.value), { key: 'name' })} />
+          <span className="badge" style={{ marginLeft: 4 }}>
+            {ASPECT_PRESETS[project.settings.aspectRatio].label}
+          </span>
+          {dirty && <span title="Chưa lưu" style={{ color: 'var(--warn)', marginLeft: 6 }}>●</span>}
+        </>
+      )}
+      <span className="spacer" />
+      <UpdateButton onSave={() => saveProject()} />
+      <button className="icon-btn" title="Cài đặt (AI, cập nhật)" onClick={() => editor().set('dialog', 'settings')}>
+        <Cpu size={16} />
+      </button>
+      <button className="btn sm outline" onClick={() => editor().set('dialog', 'autoEdit')}>
+        <Sparkles size={13} /> Dựng bằng AI
+      </button>
+      <button className="btn sm primary" disabled={!project} onClick={() => editor().set('dialog', 'export')}>
+        <Download size={13} /> Xuất
+      </button>
+    </div>
+  )
+}
+
+function Welcome({ info }: { info: AppInfo | null }) {
+  const [recent, setRecent] = useState<RecentProject[]>([])
+  const [recover, setRecover] = useState<RecoveryItem[]>([])
+  useEffect(() => {
+    void api.project.recent().then(setRecent)
+    void api.project.recoveries().then(setRecover)
+  }, [])
+  return (
+    <div className="welcome">
+      <div className="welcome-inner">
+        <h1>Chào mừng đến AI Edit Studio</h1>
+        <div className="sub">AI dựng toàn bộ video từ kịch bản + media + voice, rồi bạn chỉnh sửa hậu kỳ trên timeline quen thuộc như CapCut.</div>
+        <div className="big-cards">
+          <div className="big-card hero" onClick={() => editor().set('dialog', 'autoEdit')}>
+            <Sparkles size={22} color="var(--accent)" />
+            <h3>Dựng video bằng AI</h3>
+            <p>Chọn kịch bản, thư mục media, voice và kiểu edit — AI tự chia cảnh, căn voice, chèn footage, phụ đề, nhạc.</p>
+          </div>
+          <div className="big-card" onClick={() => newProject('16:9')}>
+            <div style={{ width: 34, height: 20, border: '2px solid var(--muted)', borderRadius: 4 }} />
+            <h3>Dự án trống 16:9</h3>
+            <p>Video ngang cho YouTube.</p>
+          </div>
+          <div className="big-card" onClick={() => newProject('9:16')}>
+            <div style={{ width: 16, height: 28, border: '2px solid var(--muted)', borderRadius: 4 }} />
+            <h3>Dự án trống 9:16</h3>
+            <p>Video dọc cho TikTok, Reels, Shorts.</p>
+          </div>
+        </div>
+        <div style={{ display: 'flex', gap: 8, marginTop: 16 }}>
+          <button className="btn" onClick={() => void openProject()}>
+            <FolderOpen size={14} /> Mở dự án…
+          </button>
+          {!isDesktop && (
+            <button className="btn outline" onClick={() => editor().load(buildDemoProject(), null)}>
+              Mở dự án mẫu (xem thử trên trình duyệt)
+            </button>
+          )}
+          <button className="btn ghost" onClick={() => editor().set('dialog', 'styles')}>
+            Kiểu edit…
+          </button>
+        </div>
+        {recover.length > 0 && (
+          <div className="recent">
+            <h4>Khôi phục dự án chưa lưu</h4>
+            {recover.slice(0, 5).map((r) => (
+              <div key={r.id} className="list-item recover">
+                <FolderOpen size={14} color="var(--warn)" />
+                <div style={{ minWidth: 0, flex: 1 }} onClick={() => void restoreRecovery(r.id)}>
+                  <div style={{ fontWeight: 600 }}>{r.name}</div>
+                  <div className="hint">Tự lưu lúc {new Date(r.savedAt).toLocaleString('vi-VN')}{r.file ? ` · ${r.file}` : ' · chưa từng lưu'}</div>
+                </div>
+                <button className="btn sm" onClick={() => void restoreRecovery(r.id)}>
+                  Khôi phục
+                </button>
+                <button
+                  className="btn sm ghost"
+                  onClick={() => {
+                    void api.project.discardRecovery(r.id)
+                    setRecover(recover.filter((x) => x.id !== r.id))
+                  }}
+                >
+                  Bỏ
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+        {recent.length > 0 && (
+          <div className="recent">
+            <h4>Gần đây</h4>
+            {recent.slice(0, 6).map((r) => (
+              <div key={r.file} className="list-item" onClick={() => void openProject(r.file)}>
+                <FolderOpen size={14} color="var(--dim)" />
+                <div style={{ minWidth: 0 }}>
+                  <div style={{ fontWeight: 600 }}>{r.name}</div>
+                  <div className="hint" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{r.file}</div>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+        {info && isDesktop && !info.ffmpeg.ok && (
+          <div className="callout warn" style={{ marginTop: 18 }}>
+            Không tìm thấy FFmpeg — hãy cài FFmpeg hoặc chỉ đường dẫn trong Cài đặt AI để đọc media và xuất video.
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}
+
+function Toast() {
+  const toast = useEditor((s) => s.toast)
+  if (!toast) return null
+  return <div className={`toast ${toast.kind}`}>{toast.text}</div>
+}
+
+function isTyping(e: KeyboardEvent): boolean {
+  const t = e.target as HTMLElement | null
+  return Boolean(t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable))
+}
+
+export function App() {
+  const project = useEditor((s) => s.project)
+  const dialog = useEditor((s) => s.dialog)
+  const [info, setInfo] = useState<AppInfo | null>(null)
+  const [upper, setUpper] = useState<number | null>(null)
+  const editorRef = useRef<HTMLDivElement>(null)
+
+  // Tự lưu bản khôi phục mỗi 20 giây khi có thay đổi; báo trạng thái chưa lưu cho main (hỏi khi đóng cửa sổ)
+  useEffect(() => {
+    const timer = setInterval(() => {
+      const s = editor()
+      if (s.project && s.dirty) void api.project.autosave(s.project, s.file).catch(() => undefined)
+    }, 20_000)
+    let last = ''
+    const unsub = useEditor.subscribe((s) => {
+      const key = `${s.dirty}|${s.project?.id ?? ''}`
+      if (key !== last) {
+        last = key
+        api.app.setDirty({ dirty: Boolean(s.project && s.dirty), projectId: s.project?.id ?? null })
+      }
+    })
+    const offClose = api.app.onSaveAndClose(() => {
+      void (async () => {
+        await saveProject()
+        if (!editor().dirty) api.app.closeNow()
+      })()
+    })
+    return () => {
+      clearInterval(timer)
+      unsub()
+      offClose()
+    }
+  }, [])
+
+  useEffect(() => {
+    void api.app.info().then(setInfo)
+    void api.styles.list().then((list) => {
+      editor().set('styles', list)
+      if (!list.some((s) => s.id === editor().activeStyleId) && list[0]) editor().set('activeStyleId', list[0].id)
+    })
+    const off = api.app.onOpenProject((f) => void openProject(f))
+    const offUpdates = watchUpdates()
+    // Móc kiểm thử tự động: chạy lệnh rồi báo tóm tắt trạng thái
+    ;(window as unknown as { __aiesSmokeAction?: (a: string) => Promise<string> }).__aiesSmokeAction = async (a) => {
+      const s = editor()
+      if (a === 'update') {
+        await api.update.check().catch(() => undefined)
+        const t0 = Date.now()
+        const done = (st: typeof s.update): boolean =>
+          Boolean(st && (['latest', 'error', 'disabled', 'downloaded'].includes(st.state) || (st.state === 'available' && !st.autoInstall)))
+        while (Date.now() - t0 < 120_000 && !done(editor().update)) await new Promise((r) => setTimeout(r, 500))
+        const st = editor().update
+        return JSON.stringify({ state: st?.state, current: st?.current, version: st?.version, autoInstall: st?.autoInstall, percent: st?.percent, message: st?.message, notes: st?.notes })
+      }
+      if (a === 'update:install') {
+        await api.update.install()
+        // Mac: Squirrel chép bản mới xong mới thoát app → chờ (app sẽ tự thoát giữa chừng)
+        await new Promise((r) => setTimeout(r, 90_000))
+        return 'quá 90 giây mà app chưa khởi động lại'
+      }
+      if (!s.project) return 'không có dự án'
+      if (a.startsWith('redo:')) {
+        const sc = s.project.scenes[Number(a.slice(5))]
+        const before = s.project.tracks.find((t) => t.role === 'main')?.clips.filter((c) => c.sceneId === sc?.id).map((c) => ('assetId' in c ? c.assetId : '')) ?? []
+        if (sc) await redoSceneAction(sc.id)
+        const after = editor().project!.tracks.find((t) => t.role === 'main')?.clips.filter((c) => c.sceneId === sc?.id).map((c) => ('assetId' in c ? c.assetId : '')) ?? []
+        const kinds = after.map((id) => editor().project!.assets.find((x) => x.id === id)?.origin.type ?? '?')
+        return `phân cảnh ${a.slice(5)}: ${before.length} clip → ${after.length} clip, khác media: ${JSON.stringify(before) !== JSON.stringify(after)}, nguồn: ${kinds.join('/')}; ${editor().toast?.text ?? ''}`
+      }
+      if (a === 'beats' || a === 'beats:snap') {
+        await beatSyncAction(a === 'beats:snap')
+        return `${editor().beats.length} beat; ${editor().toast?.text ?? ''}`
+      }
+      if (a === 'describe') {
+        await describeAllMedia()
+        return editor().toast?.text ?? ''
+      }
+      if (a === 'learn') {
+        await learnFromProject()
+        return editor().toast?.text ?? ''
+      }
+      if (a.startsWith('seek:')) {
+        editor().setPlayhead(Number(a.slice(5)) * 1e6)
+        return 'ok'
+      }
+      return 'không rõ lệnh'
+    }
+    // Móc kiểm thử tự động (smoke test): xuất dự án đang mở kèm chữ vẽ bằng canvas
+    ;(window as unknown as { __aiesSmokeExport?: (out: string) => Promise<string> }).__aiesSmokeExport = async (out) => {
+      const s = editor()
+      if (!s.project) return 'không có dự án'
+      const overlays = await buildTextOverlays(s.project)
+      const r = await api.render.exportVideo({ project: s.project, projectFile: s.file, outPath: out, textOverlays: overlays, quality: 'draft', hardware: false })
+      return `ok ${r.outPath} (${overlays.length} lớp chữ)`
+    }
+    api.app.ready()
+    if (!isDesktop && new URLSearchParams(location.search).has('demo')) editor().load(buildDemoProject(), null)
+    return () => {
+      off()
+      offUpdates()
+    }
+  }, [])
+
+  const onKey = useCallback((e: KeyboardEvent) => {
+    const s = editor()
+    const mod = e.metaKey || e.ctrlKey
+    if (mod && e.key.toLowerCase() === 's') {
+      e.preventDefault()
+      void saveProject(e.shiftKey)
+      return
+    }
+    if (mod && e.key.toLowerCase() === 'o') {
+      e.preventDefault()
+      void openProject()
+      return
+    }
+    if (!s.project || s.dialog || isTyping(e)) return
+    const fps = s.project.settings.fps
+    if (e.key === ' ') {
+      e.preventDefault()
+      s.setPlaying(!s.playing)
+    } else if (mod && e.key.toLowerCase() === 'z') {
+      e.preventDefault()
+      if (e.shiftKey) s.redo()
+      else s.undo()
+    } else if (mod && e.key.toLowerCase() === 'y') {
+      e.preventDefault()
+      s.redo()
+    } else if (mod && e.key.toLowerCase() === 'b') {
+      e.preventDefault()
+      s.apply('Tách clip', (d) => void splitAtPlayhead(d, s.playhead, s.selection))
+    } else if (mod && e.key.toLowerCase() === 'd') {
+      e.preventDefault()
+      duplicateSelected()
+    } else if ((e.key === 'Delete' || e.key === 'Backspace') && s.selection.length) {
+      e.preventDefault()
+      s.apply(e.shiftKey ? 'Xoá & dồn' : 'Xoá clip', (d) => deleteClips(d, s.selection, { magnet: s.magnet, ripple: e.shiftKey }))
+      s.select([])
+    } else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+      e.preventDefault()
+      const step = e.shiftKey ? 1e6 : frameUs(fps)
+      s.setPlaying(false)
+      s.setPlayhead(s.playhead + (e.key === 'ArrowLeft' ? -step : step))
+    } else if (e.key === 'Home') s.setPlayhead(0)
+    else if (e.key === 'Escape') s.select([])
+    else if (e.key === '=' || e.key === '+') s.setZoom(s.zoom * 1.25)
+    else if (e.key === '-') s.setZoom(s.zoom / 1.25)
+  }, [])
+  useEffect(() => {
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [onKey])
+
+  const startResize = (e: React.PointerEvent): void => {
+    const el = editorRef.current
+    if (!el) return
+    const top = el.getBoundingClientRect().top
+    const h = el.clientHeight
+    const move = (ev: PointerEvent): void => setUpper(Math.max(240, Math.min(h - 170, ev.clientY - top)))
+    const up = (): void => {
+      window.removeEventListener('pointermove', move)
+      window.removeEventListener('pointerup', up)
+    }
+    window.addEventListener('pointermove', move)
+    window.addEventListener('pointerup', up)
+    e.preventDefault()
+  }
+
+  return (
+    <div className="app">
+      <TopBar platform={info?.platform ?? ''} />
+      {project ? (
+        <div className="editor" ref={editorRef} style={upper ? ({ '--upper': `${upper}px` } as React.CSSProperties) : undefined}>
+          <div className="upper">
+            <ResourcePanel />
+            <Player />
+            <Inspector />
+          </div>
+          <div className="row-resizer" onPointerDown={startResize} />
+          <Timeline />
+        </div>
+      ) : (
+        <Welcome info={info} />
+      )}
+      {dialog === 'autoEdit' && <AutoEditDialog />}
+      {dialog === 'styles' && <StyleManager />}
+      {dialog === 'export' && project && <ExportDialog />}
+      {dialog === 'settings' && <SettingsDialog />}
+      <Toast />
+    </div>
+  )
+}

@@ -1,0 +1,369 @@
+/**
+ * HỢP ĐỒNG IPC giữa Renderer (UI) ↔ Main (Node/FFmpeg/AI).
+ * Renderer chỉ gọi qua `window.studio` (contextBridge) — không có quyền Node trực tiếp.
+ */
+import type { AspectRatio, Asset, AssetKind, AssetMeta, Clip, Project, WordTiming } from './schema/project'
+import type { PublicSettings, SettingsUpdate } from './schema/settings'
+import type { EditingStyle } from './schema/style'
+import type { ObservedStats } from './styles/learn'
+
+/** Giao thức nội bộ để renderer đọc file media cục bộ (hỗ trợ Range cho tua video) */
+export const MEDIA_SCHEME = 'studio-media'
+export const mediaUrl = (absPath: string): string => `${MEDIA_SCHEME}://file/${encodeURIComponent(absPath)}`
+
+export interface ProbeResult {
+  path: string
+  kind: AssetKind
+  meta: AssetMeta
+}
+
+/** Kết quả nhận diện một nguồn voice (file âm thanh hoặc video tự quay) */
+export interface VoiceSourceInfo {
+  path: string
+  isVideo: boolean
+  hasAudio: boolean
+  durationSec: number
+  /** tỉ lệ thời gian có tiếng nói (0..1) */
+  speechRatio: number
+}
+
+/** Trạng thái tự cập nhật ứng dụng */
+export type UpdateState = 'disabled' | 'idle' | 'checking' | 'available' | 'downloading' | 'downloaded' | 'latest' | 'error'
+export interface UpdateStatus {
+  state: UpdateState
+  /** phiên bản đang chạy */
+  current: string
+  /** phiên bản mới (khi có) */
+  version?: string
+  /** ghi chú phát hành (văn bản thuần) */
+  notes?: string
+  /** % đã tải */
+  percent?: number
+  /** true: tự tải & cài (Windows, Mac đã ký số); false: mở trang tải để cài tay (Mac chưa ký số) */
+  autoInstall: boolean
+  /** lỗi / lý do tắt */
+  message?: string
+  /** lần kiểm tra này do người dùng bấm (giao diện báo kết quả kể cả khi không có bản mới) */
+  interactive?: boolean
+  checkedAt?: string
+}
+
+export interface AppInfo {
+  version: string
+  platform: string
+  arch: string
+  ffmpeg: { ok: boolean; path: string; version: string }
+  ffprobe: { ok: boolean; path: string; version: string }
+  userData: string
+  projectsDir: string
+  dev: boolean
+}
+
+export interface RecentProject {
+  name: string
+  file: string
+  updatedAt: string
+}
+
+export interface OpenedProject {
+  project: Project
+  file: string
+  warnings: string[]
+  /** id các asset không tìm thấy file trên máy (media offline) */
+  missing: string[]
+}
+
+export interface RecoveryItem {
+  id: string
+  name: string
+  file: string | null
+  savedAt: string
+}
+
+export interface RelinkResult {
+  assetId: string
+  path: string
+}
+
+export type VoiceMode = 'files' | 'tts' | 'estimate'
+
+export interface AutoEditRequest {
+  /** Do renderer tạo để có thể huỷ giữa chừng */
+  runId?: string
+  projectName: string
+  scriptPath?: string
+  scriptText?: string
+  mediaFolders: string[]
+  mediaFiles: string[]
+  voicePaths: string[]
+  voiceMode: VoiceMode
+  styleId: string
+  aspectRatio: AspectRatio
+  generateFootage: boolean
+  useLlm: boolean
+  /** Dùng AI thị giác mô tả nội dung media (nếu đã cấu hình) */
+  useVision?: boolean
+  /** Chọn đoạn đẹp trong video dài (phân tích sáng/màu/chuyển động/điểm cắt) */
+  smartSegments?: boolean
+  /** Chuẩn bị voice từ file/VIDEO: tách tiếng, lọc ồn, cân âm lượng (clean); rút khoảng lặng dài (compactPauses) */
+  voicePrep?: { clean: boolean; compactPauses: boolean }
+  /** Voice là VIDEO tự quay → dùng luôn hình người nói làm cảnh chính (A-roll), cắt lặng đồng bộ hình + tiếng, B-roll phủ lên */
+  aroll?: boolean
+  /** Thư mục dự án (chứa project.json + footage AI tạo). Bỏ trống = tự tạo trong thư mục Projects */
+  projectDir?: string
+}
+
+export type DirectorStage = 'ingest' | 'script' | 'voice' | 'plan' | 'footage' | 'assemble' | 'done'
+
+export interface ProgressEvent {
+  runId: string
+  stage: DirectorStage | 'render'
+  /** 0..1 */
+  progress: number
+  message: string
+  level: 'info' | 'warn' | 'error'
+}
+
+export interface AutoEditResult {
+  runId: string
+  project: Project
+  file: string
+  warnings: string[]
+}
+
+export interface VoiceRegenRequest {
+  projectDir: string
+  text: string
+  sceneId?: string
+}
+
+export interface VoiceRegenResult {
+  asset: Asset
+  words?: WordTiming[]
+}
+
+export interface FootageRequest {
+  projectDir: string
+  prompt: string
+  kind: 'image' | 'video' | 'any'
+  aspectRatio: AspectRatio
+  durationSec: number
+  sceneId?: string
+  keywords?: string[]
+}
+
+/** Chữ được renderer vẽ sẵn thành PNG (đúng font/tiếng Việt) để FFmpeg ghép */
+export interface TextOverlay {
+  clipId: string
+  pngBase64: string
+  /** Toạ độ góc trái trên (pixel khung hình) */
+  x: number
+  y: number
+  width: number
+  height: number
+  /** Chữ động (pop/đánh máy/karaoke): các ảnh khác nhau + trình tự hiển thị (thời lượng µs) — phủ từ đầu tới cuối clip */
+  sequence?: { images: string[]; frames: { image: number; duration: number }[] }
+}
+
+export type ExportQuality = 'draft' | 'standard' | 'high'
+
+export interface ExportRequest {
+  project: Project
+  projectFile: string | null
+  outPath: string
+  textOverlays: TextOverlay[]
+  quality: ExportQuality
+  hardware: boolean
+}
+
+export interface MediaDescription {
+  path: string
+  description: string
+  tags: string[]
+}
+
+export interface BeatInfo {
+  bpm: number
+  /** giây (theo file nguồn) */
+  beats: number[]
+  confidence: number
+}
+
+export interface RedoSceneRequest {
+  project: Project
+  projectFile: string | null
+  sceneId: string
+  styleId: string
+  /** tăng dần để ra phương án khác */
+  variant: number
+  generateFootage: boolean
+}
+
+export interface RedoSceneResult {
+  /** clip hình mới cho track chính & lớp phủ của phân cảnh */
+  main: Clip[]
+  overlay: Clip[]
+  /** asset mới (footage tạo/tải thêm) */
+  assets: Asset[]
+  /** id clip AI (chưa chỉnh tay) cần gỡ khỏi phân cảnh */
+  removeIds: string[]
+  warnings: string[]
+}
+
+export interface ReferenceAnalysis {
+  path: string
+  durationSec: number
+  cutTimesSec: number[]
+  stats: ObservedStats
+}
+
+export interface DialogFilter {
+  name: string
+  extensions: string[]
+}
+
+export interface StudioApi {
+  app: {
+    info(): Promise<AppInfo>
+    /** Main yêu cầu mở dự án (tham số dòng lệnh --open, mở file từ Finder/Explorer) */
+    onOpenProject(cb: (file: string) => void): () => void
+    /** Báo cho main biết giao diện đã sẵn sàng (dùng cho chế độ smoke-test) */
+    ready(): void
+    /** Báo trạng thái chưa lưu → main hỏi trước khi đóng cửa sổ */
+    setDirty(state: { dirty: boolean; projectId: string | null }): void
+    /** Main yêu cầu lưu rồi đóng (người dùng chọn "Lưu" khi thoát) */
+    onSaveAndClose(cb: () => void): () => void
+    /** Đóng cửa sổ ngay (sau khi đã lưu) */
+    closeNow(): void
+  }
+  update: {
+    status(): Promise<UpdateStatus>
+    /** Kiểm tra bản mới ngay (người dùng bấm) */
+    check(): Promise<UpdateStatus>
+    /** Khởi động lại và cài bản đã tải (gọi sau khi đã lưu dự án) */
+    install(): Promise<void>
+    /** Mở trang tải bản mới (Mac chưa ký số: người dùng tự cài đè) */
+    openDownload(): Promise<void>
+    onStatus(cb: (s: UpdateStatus) => void): () => void
+  }
+  dialog: {
+    openFiles(opts: { title?: string; filters?: DialogFilter[]; multi?: boolean }): Promise<string[]>
+    openFolder(opts?: { title?: string }): Promise<string | null>
+    saveFile(opts: { title?: string; defaultPath?: string; filters?: DialogFilter[] }): Promise<string | null>
+  }
+  media: {
+    probe(paths: string[]): Promise<ProbeResult[]>
+    scan(folder: string): Promise<string[]>
+    thumbnail(path: string, atSec?: number): Promise<string | null>
+    waveform(path: string): Promise<number[] | null>
+    analyzeReference(path: string): Promise<ReferenceAnalysis>
+    /** Trích 1 khung hình (PNG) — dùng cho "Đóng băng khung" */
+    extractFrame(path: string, atSec: number, projectFile: string | null): Promise<ProbeResult>
+    /** Tìm lại media bị thiếu trong một thư mục (khớp tên file, ưu tiên cùng dung lượng) */
+    relink(folder: string, wanted: { assetId: string; name: string; sizeBytes?: number }[]): Promise<RelinkResult[]>
+    /** Kiểm tra file nào không tồn tại */
+    missing(paths: string[]): Promise<string[]>
+    /** Phát hiện nhịp (beat) của file nhạc */
+    beats(path: string): Promise<BeatInfo>
+    /** Nhận diện nguồn voice: video/âm thanh, có giọng nói không */
+    inspectVoice(paths: string[]): Promise<VoiceSourceInfo[]>
+    /** Đường dẫn thật của file kéo-thả (Electron webUtils) */
+    pathForFile(file: File): string
+  }
+  project: {
+    save(project: Project, file?: string | null): Promise<string | null>
+    open(file?: string): Promise<OpenedProject | null>
+    recent(): Promise<RecentProject[]>
+    resolveAssetPath(file: string | null, assetPath: string): Promise<string>
+    /** Tự lưu bản khôi phục (không ghi đè file dự án) */
+    autosave(project: Project, file: string | null): Promise<void>
+    recoveries(): Promise<RecoveryItem[]>
+    restore(id: string): Promise<OpenedProject | null>
+    discardRecovery(id: string): Promise<void>
+    /** Bản AI dựng gốc (lưu cạnh project.json) — để học từ chỉnh sửa */
+    aiOriginal(file: string): Promise<Project | null>
+  }
+  styles: {
+    list(): Promise<EditingStyle[]>
+    save(style: EditingStyle): Promise<EditingStyle>
+    remove(id: string): Promise<void>
+    importFile(): Promise<EditingStyle | null>
+    exportFile(style: EditingStyle): Promise<string | null>
+  }
+  settings: {
+    get(): Promise<PublicSettings>
+    update(update: SettingsUpdate): Promise<PublicSettings>
+  }
+  ai: {
+    autoEdit(req: AutoEditRequest): Promise<AutoEditResult>
+    cancel(runId: string): Promise<void>
+    regenerateVoice(req: VoiceRegenRequest): Promise<VoiceRegenResult>
+    generateFootage(req: FootageRequest): Promise<Asset | null>
+    /** AI thị giác mô tả nội dung media */
+    describeMedia(paths: string[]): Promise<MediaDescription[]>
+    /** Dựng lại hình ảnh một phân cảnh (giữ phần người dùng đã sửa) */
+    redoScene(req: RedoSceneRequest): Promise<RedoSceneResult>
+    onProgress(cb: (e: ProgressEvent) => void): () => void
+  }
+  render: {
+    exportVideo(req: ExportRequest): Promise<{ outPath: string }>
+    cancel(): Promise<void>
+    onProgress(cb: (e: ProgressEvent) => void): () => void
+    reveal(path: string): Promise<void>
+  }
+}
+
+/** Tên kênh IPC (invoke/handle) */
+export const IPC = {
+  appInfo: 'app:info',
+  appOpenProject: 'app:openProject',
+  appReady: 'app:ready',
+  appSetDirty: 'app:setDirty',
+  appSaveAndClose: 'app:saveAndClose',
+  appCloseNow: 'app:closeNow',
+  updateStatus: 'update:status',
+  updateCheck: 'update:check',
+  updateInstall: 'update:install',
+  updateOpenDownload: 'update:openDownload',
+  updateEvent: 'update:event',
+  extractFrame: 'media:extractFrame',
+  beats: 'media:beats',
+  inspectVoice: 'media:inspectVoice',
+  aiOriginal: 'project:aiOriginal',
+  describeMedia: 'ai:describeMedia',
+  redoScene: 'ai:redoScene',
+  relink: 'media:relink',
+  missing: 'media:missing',
+  autosave: 'project:autosave',
+  recoveries: 'project:recoveries',
+  restore: 'project:restore',
+  discardRecovery: 'project:discardRecovery',
+  openFiles: 'dialog:openFiles',
+  openFolder: 'dialog:openFolder',
+  saveFile: 'dialog:saveFile',
+  probe: 'media:probe',
+  scan: 'media:scan',
+  thumbnail: 'media:thumbnail',
+  waveform: 'media:waveform',
+  analyzeReference: 'media:analyzeReference',
+  projectSave: 'project:save',
+  projectOpen: 'project:open',
+  projectRecent: 'project:recent',
+  resolveAssetPath: 'project:resolveAssetPath',
+  stylesList: 'styles:list',
+  stylesSave: 'styles:save',
+  stylesRemove: 'styles:remove',
+  stylesImport: 'styles:import',
+  stylesExport: 'styles:export',
+  settingsGet: 'settings:get',
+  settingsUpdate: 'settings:update',
+  autoEdit: 'ai:autoEdit',
+  aiCancel: 'ai:cancel',
+  regenerateVoice: 'ai:regenerateVoice',
+  generateFootage: 'ai:generateFootage',
+  aiProgress: 'ai:progress',
+  exportVideo: 'render:export',
+  renderCancel: 'render:cancel',
+  renderProgress: 'render:progress',
+  reveal: 'render:reveal',
+} as const

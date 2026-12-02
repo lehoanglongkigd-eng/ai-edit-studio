@@ -1,0 +1,136 @@
+/**
+ * Cấu hình nhà cung cấp AI — hỗ trợ cả AI LOCAL (Ollama/LM Studio, whisper.cpp, TTS hệ điều hành,
+ * lệnh tuỳ chỉnh gọi ComfyUI/SDXL/Wan…) lẫn API đám mây (Claude, dịch vụ tương thích OpenAI, Pexels).
+ * API key KHÔNG lưu ở đây mà lưu mã hoá bằng safeStorage của hệ điều hành (xem main/store/settings.ts).
+ */
+import { z } from 'zod'
+
+export const LlmProviderSchema = z.discriminatedUnion('type', [
+  z.object({ type: z.literal('none') }),
+  z.object({ type: z.literal('anthropic'), model: z.string(), effort: z.enum(['low', 'medium', 'high']) }),
+  z.object({ type: z.literal('openai-compatible'), baseUrl: z.string(), model: z.string() }),
+])
+
+export const AsrProviderSchema = z.discriminatedUnion('type', [
+  z.object({ type: z.literal('none') }),
+  z.object({ type: z.literal('openai-compatible'), baseUrl: z.string(), model: z.string(), language: z.string() }),
+  z.object({ type: z.literal('whisper-cpp'), binaryPath: z.string(), modelPath: z.string(), language: z.string() }),
+])
+
+export const TtsProviderSchema = z.discriminatedUnion('type', [
+  z.object({ type: z.literal('none') }),
+  /** TTS có sẵn của hệ điều hành: macOS `say`, Windows SAPI */
+  z.object({ type: z.literal('system'), voice: z.string(), rate: z.number() }),
+  z.object({ type: z.literal('openai-compatible'), baseUrl: z.string(), model: z.string(), voice: z.string() }),
+  /** FPT.AI TTS v5 — giọng Việt: banmai, lannhi, leminh, myan, thuminh, giahuy, linhsan; speed -3..+3 */
+  z.object({ type: z.literal('fpt'), voice: z.string(), speed: z.number().int().min(-3).max(3) }),
+  /** ElevenLabs — có mốc thời gian từng ký tự → karaoke chính xác */
+  z.object({ type: z.literal('elevenlabs'), voiceId: z.string(), model: z.string() }),
+])
+
+/** AI thị giác: mô tả nội dung media để khớp hình theo ngữ nghĩa */
+export const VisionProviderSchema = z.discriminatedUnion('type', [
+  z.object({ type: z.literal('none') }),
+  z.object({ type: z.literal('anthropic'), model: z.string() }),
+  /** Ollama/LM Studio với model thị giác (qwen2.5vl, llava…) hoặc dịch vụ tương thích OpenAI */
+  z.object({ type: z.literal('openai-compatible'), baseUrl: z.string(), model: z.string() }),
+])
+
+export const FootageSettingsSchema = z.object({
+  pexels: z.object({ enabled: z.boolean() }),
+  image: z.discriminatedUnion('type', [
+    z.object({ type: z.literal('none') }),
+    z.object({ type: z.literal('openai-compatible'), baseUrl: z.string(), model: z.string(), size: z.string() }),
+  ]),
+  /** Gọi bất kỳ công cụ AI local nào qua dòng lệnh. Tham số hỗ trợ {prompt} {out} {seconds} {width} {height} {aspect} */
+  command: z.object({
+    enabled: z.boolean(),
+    kind: z.enum(['image', 'video']),
+    command: z.string(),
+    args: z.array(z.string()),
+    timeoutSec: z.number().positive(),
+  }),
+  pixabay: z.object({ enabled: z.boolean() }).optional(),
+  /** ComfyUI (local): workflow dạng API có biến {{prompt}} {{negative}} {{seed}} {{width}} {{height}} {{frames}} {{fps}} */
+  comfyui: z
+    .object({
+      enabled: z.boolean(),
+      baseUrl: z.string(),
+      workflowPath: z.string(),
+      kind: z.enum(['image', 'video']),
+      timeoutSec: z.number().positive(),
+    })
+    .optional(),
+  /** Replicate: tạo VIDEO AI (Wan 2.2, Seedance, Kling, Veo…) — tính phí theo lượt; maxPerRun giới hạn số clip mỗi lần dựng */
+  replicate: z.object({ enabled: z.boolean(), model: z.string(), maxPerRun: z.number().int().min(1).max(50) }).optional(),
+})
+
+export const ProviderSettingsSchema = z.object({
+  llm: LlmProviderSchema,
+  asr: AsrProviderSchema,
+  tts: TtsProviderSchema,
+  footage: FootageSettingsSchema,
+  vision: VisionProviderSchema.optional(),
+})
+
+export const AppSettingsSchema = z.object({
+  providers: ProviderSettingsSchema,
+  ffmpegPath: z.string().optional(),
+  ffprobePath: z.string().optional(),
+  projectsDir: z.string().optional(),
+  lastStyleId: z.string().optional(),
+  /** Tự cập nhật ứng dụng */
+  updates: z.object({ autoCheck: z.boolean() }).optional(),
+  /** Xử lý voice: tách giọng khỏi nhạc nền bằng công cụ ngoài (Demucs / audio-separator…) — biến {in} {out} {outDir} */
+  voice: z
+    .object({
+      isolate: z.object({ enabled: z.boolean(), command: z.string(), args: z.array(z.string()), timeoutSec: z.number().int().min(10) }).optional(),
+    })
+    .optional(),
+})
+
+export const SECRET_NAMES = ['anthropic', 'llm', 'asr', 'tts', 'pexels', 'image', 'vision', 'fpt', 'elevenlabs', 'pixabay', 'replicate'] as const
+export type SecretName = (typeof SECRET_NAMES)[number]
+
+export type LlmProvider = z.infer<typeof LlmProviderSchema>
+export type AsrProvider = z.infer<typeof AsrProviderSchema>
+export type TtsProvider = z.infer<typeof TtsProviderSchema>
+export type VisionProvider = z.infer<typeof VisionProviderSchema>
+export type FootageSettings = z.infer<typeof FootageSettingsSchema>
+export type ProviderSettings = z.infer<typeof ProviderSettingsSchema>
+export type AppSettings = z.infer<typeof AppSettingsSchema>
+
+export const DEFAULT_SETTINGS: AppSettings = {
+  providers: {
+    llm: { type: 'none' },
+    asr: { type: 'none' },
+    tts: { type: 'system', voice: '', rate: 1 },
+    footage: {
+      pexels: { enabled: false },
+      image: { type: 'none' },
+      command: {
+        enabled: false,
+        kind: 'image',
+        command: 'python3',
+        args: ['gen_footage.py', '--prompt', '{prompt}', '--out', '{out}', '--width', '{width}', '--height', '{height}'],
+        timeoutSec: 600,
+      },
+      pixabay: { enabled: false },
+      comfyui: { enabled: false, baseUrl: 'http://127.0.0.1:8188', workflowPath: '', kind: 'image', timeoutSec: 900 },
+      replicate: { enabled: false, model: 'wan-video/wan-2.2-t2v-fast', maxPerRun: 6 },
+    },
+    vision: { type: 'none' },
+  },
+  updates: { autoCheck: true },
+}
+
+/** Bản cấu hình gửi sang giao diện: chỉ cho biết key đã có hay chưa, không lộ giá trị */
+export interface PublicSettings extends AppSettings {
+  secrets: Record<SecretName, boolean>
+}
+
+export interface SettingsUpdate {
+  settings?: AppSettings
+  /** chuỗi = đặt key mới; null = xoá key */
+  secrets?: Partial<Record<SecretName, string | null>>
+}

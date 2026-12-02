@@ -1,0 +1,91 @@
+/** Cầu nối an toàn: chỉ lộ các hàm trong StudioApi cho renderer qua window.studio */
+import { contextBridge, ipcRenderer, webUtils } from 'electron'
+import { IPC, type ProgressEvent, type StudioApi, type UpdateStatus } from '@shared/ipc'
+
+const inv =
+  <A extends unknown[], R>(ch: string) =>
+  (...args: A): Promise<R> =>
+    ipcRenderer.invoke(ch, ...args) as Promise<R>
+
+function sub<T>(ch: string): (cb: (v: T) => void) => () => void {
+  return (cb) => {
+    const h = (_e: unknown, v: T): void => cb(v)
+    ipcRenderer.on(ch, h)
+    return () => ipcRenderer.removeListener(ch, h)
+  }
+}
+
+const api: StudioApi = {
+  app: {
+    info: inv(IPC.appInfo),
+    onOpenProject: sub<string>(IPC.appOpenProject),
+    ready: () => ipcRenderer.send(IPC.appReady),
+    setDirty: (state) => ipcRenderer.send(IPC.appSetDirty, state),
+    onSaveAndClose: sub<void>(IPC.appSaveAndClose) as (cb: () => void) => () => void,
+    closeNow: () => ipcRenderer.send(IPC.appCloseNow),
+  },
+  update: {
+    status: inv(IPC.updateStatus),
+    check: inv(IPC.updateCheck),
+    install: inv(IPC.updateInstall),
+    openDownload: inv(IPC.updateOpenDownload),
+    onStatus: sub<UpdateStatus>(IPC.updateEvent),
+  },
+  dialog: {
+    openFiles: inv(IPC.openFiles),
+    openFolder: inv(IPC.openFolder),
+    saveFile: inv(IPC.saveFile),
+  },
+  media: {
+    probe: inv(IPC.probe),
+    scan: inv(IPC.scan),
+    thumbnail: inv(IPC.thumbnail),
+    waveform: inv(IPC.waveform),
+    analyzeReference: inv(IPC.analyzeReference),
+    extractFrame: inv(IPC.extractFrame),
+    relink: inv(IPC.relink),
+    missing: inv(IPC.missing),
+    beats: inv(IPC.beats),
+    inspectVoice: inv(IPC.inspectVoice),
+    pathForFile: (file: File) => webUtils.getPathForFile(file),
+  },
+  project: {
+    save: inv(IPC.projectSave),
+    open: inv(IPC.projectOpen),
+    recent: inv(IPC.projectRecent),
+    resolveAssetPath: inv(IPC.resolveAssetPath),
+    autosave: inv(IPC.autosave),
+    recoveries: inv(IPC.recoveries),
+    restore: inv(IPC.restore),
+    discardRecovery: inv(IPC.discardRecovery),
+    aiOriginal: inv(IPC.aiOriginal),
+  },
+  styles: {
+    list: inv(IPC.stylesList),
+    save: inv(IPC.stylesSave),
+    remove: inv(IPC.stylesRemove),
+    importFile: inv(IPC.stylesImport),
+    exportFile: inv(IPC.stylesExport),
+  },
+  settings: {
+    get: inv(IPC.settingsGet),
+    update: inv(IPC.settingsUpdate),
+  },
+  ai: {
+    autoEdit: inv(IPC.autoEdit),
+    cancel: inv(IPC.aiCancel),
+    regenerateVoice: inv(IPC.regenerateVoice),
+    generateFootage: inv(IPC.generateFootage),
+    describeMedia: inv(IPC.describeMedia),
+    redoScene: inv(IPC.redoScene),
+    onProgress: sub<ProgressEvent>(IPC.aiProgress),
+  },
+  render: {
+    exportVideo: inv(IPC.exportVideo),
+    cancel: inv(IPC.renderCancel),
+    onProgress: sub<ProgressEvent>(IPC.renderProgress),
+    reveal: inv(IPC.reveal),
+  },
+}
+
+contextBridge.exposeInMainWorld('studio', api)

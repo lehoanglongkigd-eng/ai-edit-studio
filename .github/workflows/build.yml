@@ -1,0 +1,91 @@
+# Build & phát hành tự động.
+#   Đẩy tag dạng v0.3.1 (npm version patch && git push --follow-tags) →
+#   build macOS (Apple Silicon + Intel) & Windows → tạo GitHub Release kèm file cập nhật →
+#   app của người dùng tự nhận bản mới.
+# Chạy tay (workflow_dispatch) chỉ build để thử, không phát hành.
+name: build
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  # Kho GitHub chứa bản phát hành — app sẽ hỏi kho này để cập nhật (phải CÔNG KHAI).
+  # Mặc định = kho hiện tại. Mã nguồn để kho riêng tư? Tạo kho công khai chỉ để phát hành,
+  # đặt biến Repository variable UPDATE_REPO=chu-kho/ten-kho + secret RELEASE_TOKEN (quyền ghi kho đó).
+  UPDATE_REPO: ${{ vars.UPDATE_REPO || github.repository }}
+
+jobs:
+  package:
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - os: macos-15 # Apple Silicon (arm64)
+            target: --mac --arm64
+          - os: macos-15-intel # Intel (x64)
+            target: --mac --x64
+          - os: windows-latest # Windows x64
+            target: --win --x64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+      - name: Đóng gói
+        run: npx electron-builder ${{ matrix.target }} --publish never
+        env:
+          # Ký số (tuỳ chọn) — đặt trong Settings → Secrets and variables → Actions
+          # macOS: CSC_LINK (.p12 Developer ID, base64), CSC_KEY_PASSWORD, APPLE_ID, APPLE_APP_SPECIFIC_PASSWORD, APPLE_TEAM_ID
+          # Windows: WIN_CSC_LINK, WIN_CSC_KEY_PASSWORD
+          CSC_IDENTITY_AUTO_DISCOVERY: ${{ startsWith(matrix.os, 'macos') && secrets.CSC_LINK != '' }}
+          CSC_LINK: ${{ startsWith(matrix.os, 'macos') && secrets.CSC_LINK || '' }}
+          CSC_KEY_PASSWORD: ${{ startsWith(matrix.os, 'macos') && secrets.CSC_KEY_PASSWORD || '' }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+          WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.os }}
+          if-no-files-found: error
+          path: |
+            release/*/*.dmg
+            release/*/*.zip
+            release/*/*.exe
+            release/*/*.blockmap
+            release/*/latest*.yml
+
+  publish:
+    needs: package
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+      - name: Gom file phát hành
+        run: node scripts/prepare-release.mjs artifacts dist-release "${{ github.ref_name }}"
+      - name: Đăng GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_TOKEN || github.token }}
+        run: |
+          gh release create "${{ github.ref_name }}" dist-release/* \
+            --repo "$UPDATE_REPO" \
+            --title "AI Edit Studio ${{ github.ref_name }}" \
+            --notes-file release-notes.md

@@ -1,0 +1,353 @@
+import { Clapperboard, FileText, FolderPlus, Mic, Plus, Sparkles, X } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import { ASPECT_PRESETS } from '@shared/aspect'
+import { newId } from '@shared/ids'
+import type { AutoEditRequest, ProgressEvent, VoiceMode, VoiceSourceInfo } from '@shared/ipc'
+import type { AspectRatio } from '@shared/schema/project'
+import { api, cleanError, isDesktop } from '../api'
+import { editor, useEditor } from '../store/editor'
+import { Modal, Segmented, Toggle } from './ui'
+
+const STAGE_WEIGHT: Record<string, [number, number]> = {
+  ingest: [0, 0.1],
+  script: [0.1, 0.2],
+  voice: [0.2, 0.4],
+  plan: [0.4, 0.45],
+  footage: [0.45, 0.85],
+  assemble: [0.85, 1],
+  done: [1, 1],
+}
+const STAGE_LABEL: Record<string, string> = {
+  ingest: 'Đọc media',
+  script: 'Đọc hiểu kịch bản',
+  voice: 'Voice & thời lượng',
+  plan: 'Lên kế hoạch shot',
+  footage: 'Tạo/chèn footage',
+  assemble: 'Dựng timeline',
+  done: 'Xong',
+}
+
+function Chip({ path, onRemove }: { path: string; onRemove: () => void }) {
+  return (
+    <span className="path-chip" title={path}>
+      <span>{path}</span>
+      <X size={12} style={{ cursor: 'pointer', flex: '0 0 auto' }} onClick={onRemove} />
+    </span>
+  )
+}
+
+const VOICE_EXTS = ['mp3', 'wav', 'm4a', 'aac', 'flac', 'ogg', 'opus', 'aiff', 'mp4', 'mov', 'm4v', 'mkv', 'webm', 'avi', 'mts']
+const mmss = (s: number): string => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}`
+
+/** File voice kèm kết quả nhận diện (video tự quay → tách giọng; không có giọng nói → cảnh báo) */
+function VoiceChip({ path, info, onRemove }: { path: string; info?: VoiceSourceInfo; onRemove: () => void }) {
+  const name = path.split(/[\\/]/).pop() ?? path
+  const noVoice = info && (!info.hasAudio || info.speechRatio < 0.05)
+  return (
+    <span className={`path-chip voice-chip ${noVoice ? 'bad' : ''}`} title={path}>
+      {info?.isVideo ? <Clapperboard size={12} /> : <Mic size={12} />}
+      <span>{name}</span>
+      <span className="voice-meta">
+        {!info
+          ? 'đang nhận diện…'
+          : !info.hasAudio
+            ? 'không có tiếng'
+            : noVoice
+              ? 'không thấy giọng nói'
+              : `${mmss(info.durationSec)} · giọng nói ${Math.round(info.speechRatio * 100)}%${info.isVideo ? ' · sẽ tách giọng từ video' : ''}`}
+      </span>
+      <X size={12} style={{ cursor: 'pointer', flex: '0 0 auto' }} onClick={onRemove} />
+    </span>
+  )
+}
+
+export function AutoEditDialog() {
+  const styles = useEditor((s) => s.styles)
+  const activeStyleId = useEditor((s) => s.activeStyleId)
+  const [name, setName] = useState('Video mới')
+  const [scriptPath, setScriptPath] = useState<string | null>(null)
+  const [pasteMode, setPasteMode] = useState(!isDesktop)
+  const [scriptText, setScriptText] = useState('')
+  const [folders, setFolders] = useState<string[]>([])
+  const [files, setFiles] = useState<string[]>([])
+  const [voices, setVoices] = useState<string[]>([])
+  const [voiceMode, setVoiceMode] = useState<VoiceMode>('tts')
+  const [voiceInfo, setVoiceInfo] = useState<Record<string, VoiceSourceInfo>>({})
+  const [cleanVoice, setCleanVoice] = useState(true)
+  const [compactPauses, setCompactPauses] = useState(true)
+  const [arollOn, setArollOn] = useState(true)
+  const hasVideoVoice = voices.some((v) => voiceInfo[v]?.isVideo && voiceInfo[v]?.hasAudio)
+  const [styleId, setStyleId] = useState(activeStyleId)
+  const style = styles.find((s) => s.id === styleId) ?? styles[0]
+  const [ar, setAr] = useState<AspectRatio>(style?.format.preferredAspect ?? '16:9')
+  const [genFootage, setGenFootage] = useState(true)
+  const [useLlm, setUseLlm] = useState(true)
+  const [useVision, setUseVision] = useState(true)
+  const [smartSegments, setSmartSegments] = useState(true)
+  const [running, setRunning] = useState<string | null>(null)
+  const [progress, setProgress] = useState(0)
+  const [log, setLog] = useState<ProgressEvent[]>([])
+  const logRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    if (style?.format.preferredAspect) setAr(style.format.preferredAspect)
+  }, [style?.id, style?.format.preferredAspect])
+  useEffect(() => {
+    if (voices.length) setVoiceMode('files')
+    // tự nhận diện file voice mới thêm: video hay âm thanh, có giọng nói không
+    const todo = voices.filter((v) => !voiceInfo[v])
+    if (todo.length && isDesktop)
+      void api.media.inspectVoice(todo).then((list) => setVoiceInfo((cur) => ({ ...cur, ...Object.fromEntries(list.map((x) => [x.path, x])) })), () => undefined)
+  }, [voices]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    return api.ai.onProgress((e) => {
+      setLog((l) => (e.progress >= 0 && l.length && l[l.length - 1].stage === e.stage && l[l.length - 1].level === 'info' && e.level === 'info' ? [...l.slice(0, -1), e] : [...l, e]).slice(-300))
+      if (e.progress >= 0) {
+        const [a, b] = STAGE_WEIGHT[e.stage] ?? [0, 1]
+        setProgress(a + (b - a) * e.progress)
+      }
+    })
+  }, [])
+  useEffect(() => {
+    logRef.current?.scrollTo(0, logRef.current.scrollHeight)
+  }, [log])
+
+  const close = (): void => {
+    if (running) return
+    editor().set('dialog', null)
+  }
+  const pickScript = async (): Promise<void> => {
+    const f = await api.dialog.openFiles({ title: 'Chọn file kịch bản', filters: [{ name: 'Kịch bản', extensions: ['txt', 'md', 'docx', 'srt', 'vtt'] }] })
+    if (f[0]) {
+      setScriptPath(f[0])
+      setPasteMode(false)
+      if (name === 'Video mới') setName(f[0].split(/[\\/]/).pop()!.replace(/\.[^.]+$/, ''))
+    }
+  }
+  const run = async (): Promise<void> => {
+    const runId = newId('run')
+    setRunning(runId)
+    setLog([])
+    setProgress(0)
+    const req: AutoEditRequest = {
+      runId,
+      projectName: name.trim() || 'Video mới',
+      scriptPath: pasteMode ? undefined : scriptPath ?? undefined,
+      scriptText: pasteMode ? scriptText : undefined,
+      mediaFolders: folders,
+      mediaFiles: files,
+      voicePaths: voiceMode === 'files' ? voices : [],
+      voiceMode,
+      styleId: style.id,
+      aspectRatio: ar,
+      generateFootage: genFootage,
+      useLlm,
+      useVision,
+      smartSegments,
+      voicePrep: { clean: cleanVoice, compactPauses },
+      aroll: voiceMode === 'files' && hasVideoVoice && arollOn,
+    }
+    try {
+      const r = await api.ai.autoEdit(req)
+      editor().load(r.project, r.file || null)
+      editor().set('activeStyleId', style.id)
+      editor().set('dialog', null)
+      editor().notify(
+        `AI đã dựng xong ${r.project.scenes.length} phân cảnh${r.warnings.length ? ` · ${r.warnings.length} lưu ý (xem Chi tiết dự án)` : ''}. Sửa tiếp trên timeline nhé!`,
+        'success',
+      )
+    } catch (e) {
+      setLog((l) => [...l, { runId, stage: 'done', progress: -1, message: cleanError(e), level: 'error' }])
+    } finally {
+      setRunning(null)
+    }
+  }
+  const hasScript = pasteMode ? scriptText.trim().length > 0 : Boolean(scriptPath)
+
+  return (
+    <Modal
+      title="Dựng video bằng AI"
+      icon={<Sparkles size={16} color="var(--accent)" />}
+      onClose={close}
+      width={820}
+      footer={
+        <>
+          {running ? (
+            <button className="btn" onClick={() => void api.ai.cancel(running)}>
+              Huỷ
+            </button>
+          ) : (
+            <button className="btn" onClick={close}>
+              Đóng
+            </button>
+          )}
+          <button className="btn primary" disabled={!hasScript || Boolean(running)} onClick={() => void run()}>
+            <Sparkles size={14} /> {running ? 'Đang dựng…' : 'Bắt đầu dựng'}
+          </button>
+        </>
+      }
+    >
+      <div className="step">
+        <div className="step-num">1</div>
+        <div>
+          <h4>Kịch bản</h4>
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+            <button className="btn sm" onClick={() => void pickScript()} disabled={!isDesktop}>
+              <FileText size={13} /> Chọn file (.txt .md .docx .srt)
+            </button>
+            <Toggle checked={pasteMode} onChange={setPasteMode} label="Dán nội dung" />
+            <input className="input" style={{ width: 220, marginLeft: 'auto' }} value={name} onChange={(e) => setName(e.target.value)} placeholder="Tên dự án" />
+          </div>
+          {!pasteMode && scriptPath && <Chip path={scriptPath} onRemove={() => setScriptPath(null)} />}
+          {pasteMode && (
+            <textarea
+              className="textarea"
+              rows={6}
+              style={{ marginTop: 8 }}
+              value={scriptText}
+              onChange={(e) => setScriptText(e.target.value)}
+              placeholder={'# Mở đầu\n[FOOTAGE: drone bay qua biển lúc bình minh]\nChào mừng các bạn đến với…\n\n# Phần 2\nLời thoại tiếp theo… [TEXT: Chữ trên màn hình]'}
+            />
+          )}
+        </div>
+      </div>
+      <div className="step">
+        <div className="step-num">2</div>
+        <div>
+          <h4>Media có sẵn trên máy</h4>
+          <div style={{ display: 'flex', gap: 8 }}>
+            <button
+              className="btn sm"
+              disabled={!isDesktop}
+              onClick={async () => {
+                const d = await api.dialog.openFolder({ title: 'Chọn thư mục media' })
+                if (d && !folders.includes(d)) setFolders([...folders, d])
+              }}
+            >
+              <FolderPlus size={13} /> Thêm thư mục
+            </button>
+            <button
+              className="btn sm"
+              disabled={!isDesktop}
+              onClick={async () => {
+                const f = await api.dialog.openFiles({ title: 'Chọn file media', multi: true, filters: [{ name: 'Media', extensions: ['mp4', 'mov', 'm4v', 'mkv', 'webm', 'jpg', 'jpeg', 'png', 'webp', 'mp3', 'wav', 'm4a'] }] })
+                setFiles([...new Set([...files, ...f])])
+              }}
+            >
+              <Plus size={13} /> Thêm file
+            </button>
+          </div>
+          <div style={{ marginTop: 6 }}>
+            {folders.map((f) => (
+              <Chip key={f} path={f} onRemove={() => setFolders(folders.filter((x) => x !== f))} />
+            ))}
+            {files.map((f) => (
+              <Chip key={f} path={f} onRemove={() => setFiles(files.filter((x) => x !== f))} />
+            ))}
+          </div>
+          <div className="hint">Đặt tên file/thư mục có nghĩa (vd: "bien-hoang-hon.mp4", "nhac-nen/…") để AI khớp hình với kịch bản tốt hơn. Nhạc nền: file audio trong thư mục media.</div>
+        </div>
+      </div>
+      <div className="step">
+        <div className="step-num">3</div>
+        <div>
+          <h4>Voice</h4>
+          <Segmented<VoiceMode>
+            value={voiceMode}
+            onChange={setVoiceMode}
+            options={[
+              { value: 'files', label: 'Có file voice' },
+              { value: 'tts', label: 'AI đọc (TTS)' },
+              { value: 'estimate', label: 'Chưa có — ước lượng' },
+            ]}
+          />
+          {voiceMode === 'files' && (
+            <div style={{ marginTop: 8 }}>
+              <button
+                className="btn sm"
+                disabled={!isDesktop}
+                onClick={async () => {
+                  const f = await api.dialog.openFiles({ title: 'Chọn file voice hoặc video có giọng nói', multi: true, filters: [{ name: 'Âm thanh / video có giọng', extensions: VOICE_EXTS }] })
+                  setVoices([...new Set([...voices, ...f])].sort((a, b) => a.localeCompare(b, undefined, { numeric: true })))
+                }}
+              >
+                <Mic size={13} /> Chọn file voice / video có giọng
+              </button>
+              <div>
+                {voices.map((f) => (
+                  <VoiceChip key={f} path={f} info={voiceInfo[f]} onRemove={() => setVoices(voices.filter((x) => x !== f))} />
+                ))}
+              </div>
+              <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap', marginTop: 6 }}>
+                <Toggle checked={cleanVoice} onChange={setCleanVoice} label="Làm sạch giọng (lọc ồn, cân âm lượng)" />
+                <Toggle checked={compactPauses} onChange={setCompactPauses} label="Rút gọn khoảng lặng dài" />
+              </div>
+              {hasVideoVoice && (
+                <div className="aroll-box">
+                  <Toggle checked={arollOn} onChange={setArollOn} label="Dùng luôn HÌNH người nói làm cảnh chính (A-roll)" />
+                  <div className="hint">
+                    {arollOn
+                      ? 'AI cắt các khoảng lặng ở cả hình lẫn tiếng (luôn khớp miệng), zoom xen kẽ ở chỗ cắt cho đỡ giật, rồi chèn B-roll minh hoạ đè lên đúng chỗ kịch bản nhắc tới. Mỗi đoạn nói là một clip trên track chính — sửa tay như CapCut.'
+                      : 'Chỉ lấy giọng từ video; hình ảnh do AI chọn từ thư mục media / footage.'}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+          <div className="hint" style={{ marginTop: 6 }}>
+            {voiceMode === 'files' && 'Thêm file ghi âm hoặc VIDEO bạn tự quay — app tự nhận diện và tách giọng. 1 file cho cả video (AI tự căn lời theo giọng/khoảng lặng), hoặc nhiều file — mỗi phân cảnh 1 file (sắp theo tên 01, 02…).'}
+            {voiceMode === 'tts' && 'Mỗi phân cảnh tạo 1 đoạn voice bằng TTS trong Cài đặt AI (mặc định: giọng tiếng Việt có sẵn của máy).'}
+            {voiceMode === 'estimate' && 'Thời lượng ước theo tốc độ đọc; thêm voice sau, timeline tự căn nhịp lại.'} Thời lượng video luôn theo voice/kịch bản — không giới hạn cứng.
+          </div>
+        </div>
+      </div>
+      <div className="step">
+        <div className="step-num">4</div>
+        <div>
+          <h4>Kiểu edit & định dạng</h4>
+          <div className="cols-2">
+            <select className="select" value={style?.id} onChange={(e) => setStyleId(e.target.value)}>
+              {styles.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name} (v{s.version})
+                </option>
+              ))}
+            </select>
+            <Segmented<AspectRatio>
+              value={ar}
+              onChange={setAr}
+              accent
+              options={(Object.keys(ASPECT_PRESETS) as AspectRatio[]).map((a) => ({ value: a, label: `${a} · ${ASPECT_PRESETS[a].platform.split(' ')[0]}` }))}
+            />
+          </div>
+          <div className="hint" style={{ margin: '6px 0' }}>{style?.description}</div>
+          <div style={{ display: 'flex', gap: 18, flexWrap: 'wrap' }}>
+            <Toggle checked={useLlm} onChange={setUseLlm} label="AI đọc hiểu kịch bản (LLM)" />
+            <Toggle checked={genFootage} onChange={setGenFootage} label="Tự tạo/tìm footage khi thiếu hoặc kịch bản yêu cầu" />
+            <Toggle checked={useVision} onChange={setUseVision} label="AI thị giác xem nội dung media" />
+            <Toggle checked={smartSegments} onChange={setSmartSegments} label="Chọn đoạn đẹp trong video dài" />
+          </div>
+          {style?.pacing.beatSync && <div className="hint" style={{ marginTop: 6 }}>Kiểu edit này cắt cảnh theo nhịp nhạc nền (nếu có file nhạc trong thư mục media).</div>}
+        </div>
+      </div>
+      {(running || log.length > 0) && (
+        <div>
+          <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 6 }}>
+            <b>{running ? STAGE_LABEL[log[log.length - 1]?.stage ?? 'ingest'] ?? 'Đang xử lý' : 'Nhật ký'}</b>
+            <span className="timecode">{Math.round(progress * 100)}%</span>
+          </div>
+          <div className="progress">
+            <div style={{ width: `${progress * 100}%` }} />
+          </div>
+          <div className="log" ref={logRef} style={{ marginTop: 8 }}>
+            {log.map((l, i) => (
+              <div key={i} className={l.level}>
+                <span className="stage">[{STAGE_LABEL[l.stage] ?? l.stage}]</span> {l.message}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+    </Modal>
+  )
+}

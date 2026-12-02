@@ -1,0 +1,187 @@
+/**
+ * Định vị & chạy FFmpeg/ffprobe. Thứ tự ưu tiên:
+ *   cấu hình người dùng → biến môi trường FFMPEG_PATH/FFPROBE_PATH → binary đóng gói kèm app
+ *   (ffmpeg-static, @ffprobe-installer) → lệnh trong PATH hệ thống.
+ * KHÔNG import 'electron' ở đây để dùng được cả trong unit test/CLI.
+ */
+import { execFile, spawn } from 'node:child_process'
+import { existsSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import { join, sep } from 'node:path'
+
+export interface FfmpegBins {
+  ffmpeg: string
+  ffprobe: string
+  /** Phiên bản chính của ffmpeg (6, 7, …) — quyết định cú pháp một số tuỳ chọn */
+  major: number
+  version: string
+  probeVersion: string
+}
+
+const req: NodeRequire = typeof require === 'function' ? require : createRequire(join(process.cwd(), 'package.json'))
+
+/** Binary nằm trong app.asar không chạy được → trỏ sang app.asar.unpacked */
+const unpacked = (p: string): string => p.replace(`app.asar${sep}`, `app.asar.unpacked${sep}`)
+
+function bundledFfmpeg(): string | null {
+  try {
+    const p = req('ffmpeg-static') as string | null
+    return p ? unpacked(p) : null
+  } catch {
+    return null
+  }
+}
+
+function bundledFfprobe(): string | null {
+  try {
+    const p = (req('@ffprobe-installer/ffprobe') as { path: string }).path
+    return p ? unpacked(p) : null
+  } catch {
+    return null
+  }
+}
+
+function execText(bin: string, args: string[], timeoutMs = 15000): Promise<string> {
+  return new Promise((resolve, reject) => {
+    execFile(bin, args, { timeout: timeoutMs, maxBuffer: 32 * 1024 * 1024, windowsHide: true }, (err, stdout, stderr) => {
+      if (err) reject(Object.assign(err, { stderr: String(stderr) }))
+      else resolve(String(stdout) + String(stderr))
+    })
+  })
+}
+
+async function firstWorking(cands: (string | null | undefined)[]): Promise<{ path: string; version: string } | null> {
+  for (const c of cands) {
+    if (!c) continue
+    if (c.includes(sep) && !existsSync(c)) continue
+    try {
+      const out = await execText(c, ['-version'])
+      return { path: c, version: out.split('\n')[0] ?? '' }
+    } catch {
+      // thử ứng viên tiếp theo
+    }
+  }
+  return null
+}
+
+let cache: { key: string; bins: FfmpegBins } | null = null
+
+export async function resolveFfmpeg(overrides: { ffmpegPath?: string; ffprobePath?: string } = {}): Promise<FfmpegBins> {
+  const key = `${overrides.ffmpegPath ?? ''}|${overrides.ffprobePath ?? ''}`
+  if (cache?.key === key) return cache.bins
+  const ff = await firstWorking([overrides.ffmpegPath, process.env.FFMPEG_PATH, bundledFfmpeg(), 'ffmpeg'])
+  const fp = await firstWorking([overrides.ffprobePath, process.env.FFPROBE_PATH, bundledFfprobe(), 'ffprobe'])
+  if (!ff) throw new Error('Không tìm thấy FFmpeg. Hãy cài FFmpeg hoặc chỉ đường dẫn trong Cài đặt.')
+  if (!fp) throw new Error('Không tìm thấy ffprobe. Hãy cài FFmpeg hoặc chỉ đường dẫn trong Cài đặt.')
+  const m = /version\s+n?(\d+)/i.exec(ff.version)
+  const bins: FfmpegBins = { ffmpeg: ff.path, ffprobe: fp.path, major: m ? Number(m[1]) : 6, version: ff.version, probeVersion: fp.version }
+  cache = { key, bins }
+  return bins
+}
+
+/** Tuỳ chọn nạp filter graph từ file (tránh giới hạn độ dài dòng lệnh trên Windows) */
+export function filterScriptArgs(bins: FfmpegBins, scriptPath: string): string[] {
+  return bins.major >= 7 ? ['-/filter_complex', scriptPath] : ['-filter_complex_script', scriptPath]
+}
+
+export interface RunOptions {
+  /** Nhận tiến độ: thời điểm đã xử lý (µs) */
+  onProgress?: (outTimeUs: number) => void
+  signal?: AbortSignal
+  cwd?: string
+}
+
+export class CancelledError extends Error {
+  constructor() {
+    super('Đã huỷ')
+    this.name = 'CancelledError'
+  }
+}
+
+/** Chạy ffmpeg với tiến độ qua -progress */
+export function runFfmpeg(bins: FfmpegBins, args: string[], opts: RunOptions = {}): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (opts.signal?.aborted) return reject(new CancelledError())
+    const full = ['-hide_banner', '-nostdin', '-y', '-progress', 'pipe:1', '-nostats', '-loglevel', 'error', ...args]
+    const child = spawn(bins.ffmpeg, full, { cwd: opts.cwd, windowsHide: true })
+    let tail = ''
+    let buf = ''
+    child.stdout.on('data', (d: Buffer) => {
+      buf += d.toString()
+      const lines = buf.split('\n')
+      buf = lines.pop() ?? ''
+      for (const line of lines) {
+        if (line.startsWith('out_time_us=') || line.startsWith('out_time_ms=')) {
+          const v = Number(line.split('=')[1])
+          if (Number.isFinite(v) && v >= 0) opts.onProgress?.(v)
+        }
+      }
+    })
+    child.stderr.on('data', (d: Buffer) => {
+      tail = (tail + d.toString()).slice(-6000)
+    })
+    const onAbort = (): void => {
+      child.kill('SIGKILL')
+    }
+    opts.signal?.addEventListener('abort', onAbort, { once: true })
+    child.on('error', (e) => reject(e))
+    child.on('close', (code) => {
+      opts.signal?.removeEventListener('abort', onAbort)
+      if (opts.signal?.aborted) return reject(new CancelledError())
+      if (code === 0) resolve()
+      else reject(new Error(`FFmpeg lỗi (mã ${code}):\n${tail.trim().split('\n').slice(-15).join('\n')}`))
+    })
+  })
+}
+
+/** Chạy ffmpeg và lấy toàn bộ stderr (dùng cho silencedetect/showinfo) */
+export function runFfmpegCapture(bins: FfmpegBins, args: string[], signal?: AbortSignal): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(bins.ffmpeg, ['-hide_banner', '-nostdin', '-y', ...args], { windowsHide: true })
+    const chunks: Buffer[] = []
+    child.stderr.on('data', (d: Buffer) => chunks.push(d))
+    child.stdout.resume()
+    const onAbort = (): void => {
+      child.kill('SIGKILL')
+    }
+    signal?.addEventListener('abort', onAbort, { once: true })
+    child.on('error', reject)
+    child.on('close', (code) => {
+      signal?.removeEventListener('abort', onAbort)
+      const text = Buffer.concat(chunks).toString()
+      if (signal?.aborted) reject(new CancelledError())
+      else if (code === 0) resolve(text)
+      else reject(new Error(`FFmpeg lỗi (mã ${code}): ${text.slice(-1500)}`))
+    })
+  })
+}
+
+export function runFfprobeJson(bins: FfmpegBins, args: string[]): Promise<unknown> {
+  return execText(bins.ffprobe, ['-v', 'error', '-print_format', 'json', ...args], 30000).then((out) => {
+    const start = out.indexOf('{')
+    return JSON.parse(start >= 0 ? out.slice(start) : out) as unknown
+  })
+}
+
+/** Lấy mẫu âm thanh PCM 16-bit mono (dùng cho waveform) */
+export function decodePcmMono(bins: FfmpegBins, src: string, sampleRate: number): Promise<Int16Array> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(
+      bins.ffmpeg,
+      ['-hide_banner', '-nostdin', '-loglevel', 'error', '-i', src, '-vn', '-ac', '1', '-ar', String(sampleRate), '-f', 's16le', 'pipe:1'],
+      { windowsHide: true },
+    )
+    const chunks: Buffer[] = []
+    let err = ''
+    child.stdout.on('data', (d: Buffer) => chunks.push(d))
+    child.stderr.on('data', (d: Buffer) => {
+      err += d.toString()
+    })
+    child.on('error', reject)
+    child.on('close', (code) => {
+      if (code !== 0) return reject(new Error(err.slice(-800)))
+      const b = Buffer.concat(chunks)
+      resolve(new Int16Array(b.buffer, b.byteOffset, Math.floor(b.byteLength / 2)))
+    })
+  })
+}

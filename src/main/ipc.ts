@@ -1,0 +1,555 @@
+/** Đăng ký toàn bộ kênh IPC (renderer → main) */
+import { createHash } from 'node:crypto'
+import { existsSync } from 'node:fs'
+import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { basename, dirname, join, resolve } from 'node:path'
+import { app, BrowserWindow, dialog, ipcMain, shell, type IpcMainInvokeEvent } from 'electron'
+import { newId } from '@shared/ids'
+import {
+  IPC,
+  type AppInfo,
+  type AutoEditRequest,
+  type AutoEditResult,
+  type DialogFilter,
+  type ExportRequest,
+  type FootageRequest,
+  type OpenedProject,
+  type ProgressEvent,
+  type RecoveryItem,
+  type BeatInfo,
+  type MediaDescription,
+  type RedoSceneRequest,
+  type ReferenceAnalysis,
+  type RelinkResult,
+  type VoiceRegenRequest,
+  type VoiceSourceInfo,
+} from '@shared/ipc'
+import { resolveAssetPath } from '@shared/paths'
+import { ProjectSchema, validateProjectIntegrity, type Project } from '@shared/schema/project'
+import type { SettingsUpdate } from '@shared/schema/settings'
+import { EditingStyleSchema, type EditingStyle } from '@shared/schema/style'
+import { BUILTIN_STYLES } from '@shared/styles/builtins'
+import { statsFromCutTimes } from '@shared/styles/learn'
+import { generateFootageAsset, redoScene, runDirector, synthesizeVoice, type DirectorDeps } from './ai/director'
+import { buildProviders } from './ai/providers/registry'
+import { readScriptFile } from './ai/script'
+import { resolveFfmpeg, type FfmpegBins } from './media/ffmpeg'
+import { runFfmpegCapture } from './media/ffmpeg'
+import { analyzeVideo, detectBeats, visionFrames, type VideoAnalysis } from './media/analyze'
+import { computeWaveform, detectSceneCuts, makeThumbnail, mapLimit, probeMedia, scanMediaFolder } from './media/probe'
+import { inspectVoiceSource, prepareARoll, prepareVoice } from './media/voice-prep'
+import { resourcePath } from './resources'
+import { allowPath } from './protocol'
+import { exportProject } from './render/exporter'
+import { addRecent, listRecent, listStyles, loadSettings, paths, publicSettings, removeStyle, saveStyle, secretSnapshot, updateSettings } from './store'
+
+async function bins(): Promise<FfmpegBins> {
+  const s = await loadSettings()
+  return resolveFfmpeg({ ffmpegPath: s.ffmpegPath, ffprobePath: s.ffprobePath })
+}
+
+const win = (e: IpcMainInvokeEvent): BrowserWindow | undefined => BrowserWindow.fromWebContents(e.sender) ?? undefined
+const safeName = (s: string): string => s.replace(/[\\/:*?"<>|]+/g, '-').replace(/\s+/g, ' ').trim().slice(0, 60) || 'Du-an'
+const runs = new Map<string, AbortController>()
+let renderCtrl: AbortController | null = null
+
+function allowProjectAssets(p: Project, file: string | null): void {
+  if (file) allowPath(dirname(file))
+  for (const a of p.assets) allowPath(dirname(resolveAssetPath(file, a.path)))
+}
+
+const missingAssets = (p: Project, file: string | null): string[] =>
+  p.assets.filter((a) => !/^(data:|https?:)/.test(a.path) && !existsSync(resolveAssetPath(file, a.path))).map((a) => a.id)
+
+/** Cache JSON theo nội dung file (đường dẫn + dung lượng + thời gian sửa) */
+async function cached<T>(kind: string, src: string, extra: string, make: () => Promise<T>): Promise<T> {
+  const st = await stat(src)
+  const key = createHash('sha1').update(`${src}|${st.size}|${st.mtimeMs}|${extra}`).digest('hex').slice(0, 24)
+  const dir = join(paths.cache, kind)
+  const f = join(dir, `${key}.json`)
+  if (existsSync(f)) {
+    try {
+      return JSON.parse(await readFile(f, 'utf8')) as T
+    } catch {
+      // cache hỏng → làm lại
+    }
+  }
+  const v = await make()
+  await mkdir(dir, { recursive: true })
+  await writeFile(f, JSON.stringify(v))
+  return v
+}
+
+/** Dịch vụ phân tích dùng chung cho Director/Dựng lại phân cảnh (có cache) */
+/** Model RNNoise (lọc ồn giọng nói bằng mạng nơ-ron, chạy qua FFmpeg arnndn) — đóng gói trong resources/rnnoise */
+const rnnoiseModel = (): string | null => {
+  const p = resourcePath('rnnoise', 'voice.rnnn')
+  return existsSync(p) ? p : null
+}
+
+function mediaServices(
+  b: FfmpegBins,
+  providers: Awaited<ReturnType<typeof buildProviders>>,
+  settings?: Awaited<ReturnType<typeof loadSettings>>,
+): Pick<DirectorDeps, 'describe' | 'analyze' | 'beats' | 'prepareVoice' | 'prepareARoll'> {
+  const vision = providers.vision
+  const iso = settings?.voice?.isolate
+  const isolate = iso?.enabled && iso.command.trim() ? { command: iso.command.trim(), args: iso.args, timeoutSec: iso.timeoutSec } : null
+  return {
+    prepareARoll: (path, outDir, o) =>
+      prepareARoll(b, path, outDir, {
+        denoise: o.clean,
+        normalize: o.clean,
+        compactPauses: o.compactPauses,
+        maxPauseSec: o.maxPauseSec,
+        rnnoiseModel: rnnoiseModel(),
+        isolate,
+      }),
+    prepareVoice: (path, outDir, o) =>
+      prepareVoice(b, path, outDir, {
+        denoise: o.clean,
+        normalize: o.clean,
+        compactPauses: o.compactPauses,
+        maxPauseSec: o.maxPauseSec,
+        rnnoiseModel: rnnoiseModel(),
+        isolate,
+      }),
+    describe: vision
+      ? (a) =>
+          cached('vision', a.path, vision.id, async () => {
+            const frames = await visionFrames(b, a.path, a.kind === 'video' ? 'video' : 'image', a.meta.duration, join(paths.cache, 'tmp'))
+            return vision.describe(frames, a.kind === 'video' ? `3 khung hình trích từ một video dài ${Math.round((a.meta.duration ?? 0) / 1e6)} giây` : 'một bức ảnh')
+          })
+      : undefined,
+    analyze: (p) => cached<VideoAnalysis>('analysis', p, 'v1', () => analyzeVideo(b, p)),
+    beats: (p) => cached<BeatInfo>('beats', p, 'v1', () => detectBeats(b, p)),
+  }
+}
+
+const recoveryDir = (): string => join(paths.userData, 'autosave')
+const recoveryFile = (id: string): string => join(recoveryDir(), `${id.replace(/[^a-zA-Z0-9_-]/g, '_')}.json`)
+interface RecoveryData {
+  file: string | null
+  savedAt: string
+  project: Project
+}
+
+export function registerIpc(): void {
+  ipcMain.handle(IPC.appInfo, async (): Promise<AppInfo> => {
+    const s = await loadSettings()
+    let ff: FfmpegBins | null = null
+    try {
+      ff = await bins()
+    } catch {
+      ff = null
+    }
+    return {
+      version: app.getVersion(),
+      platform: process.platform,
+      arch: process.arch,
+      ffmpeg: { ok: Boolean(ff), path: ff?.ffmpeg ?? '', version: ff?.version ?? '' },
+      ffprobe: { ok: Boolean(ff), path: ff?.ffprobe ?? '', version: ff?.probeVersion ?? '' },
+      userData: paths.userData,
+      projectsDir: paths.projectsDir(s),
+      dev: !app.isPackaged,
+    }
+  })
+
+  // ---------- Hộp thoại ----------
+  ipcMain.handle(IPC.openFiles, async (e, opts: { title?: string; filters?: DialogFilter[]; multi?: boolean }) => {
+    const r = await dialog.showOpenDialog(win(e)!, {
+      title: opts.title,
+      filters: opts.filters,
+      properties: ['openFile', ...(opts.multi ? (['multiSelections'] as const) : [])],
+    })
+    r.filePaths.forEach((p) => allowPath(dirname(p)))
+    return r.filePaths
+  })
+  ipcMain.handle(IPC.openFolder, async (e, opts?: { title?: string }) => {
+    const r = await dialog.showOpenDialog(win(e)!, { title: opts?.title, properties: ['openDirectory', 'createDirectory'] })
+    const p = r.filePaths[0] ?? null
+    if (p) allowPath(p)
+    return p
+  })
+  ipcMain.handle(IPC.saveFile, async (e, opts: { title?: string; defaultPath?: string; filters?: DialogFilter[] }) => {
+    const r = await dialog.showSaveDialog(win(e)!, { title: opts.title, defaultPath: opts.defaultPath, filters: opts.filters })
+    if (r.filePath) allowPath(dirname(r.filePath))
+    return r.filePath ?? null
+  })
+
+  // ---------- Media ----------
+  ipcMain.handle(IPC.probe, async (_e, list: string[]) => {
+    const b = await bins()
+    const out = await mapLimit(list, 4, async (p) => {
+      try {
+        return await probeMedia(b, p)
+      } catch {
+        return null
+      }
+    })
+    list.forEach((p) => allowPath(dirname(p)))
+    return out.filter((x) => x !== null)
+  })
+  ipcMain.handle(IPC.scan, async (_e, folder: string) => {
+    allowPath(folder)
+    return scanMediaFolder(folder)
+  })
+  ipcMain.handle(IPC.thumbnail, async (_e, src: string, atSec?: number) => {
+    try {
+      const st = await stat(src)
+      const key = createHash('sha1').update(`${src}|${st.size}|${st.mtimeMs}|${atSec ?? 0.5}`).digest('hex').slice(0, 20)
+      const dir = join(paths.cache, 'thumbs')
+      const out = join(dir, `${key}.jpg`)
+      if (!existsSync(out)) {
+        await mkdir(dir, { recursive: true })
+        const b = await bins()
+        const pr = await probeMedia(b, src)
+        if (pr.kind === 'audio') return null
+        const at = atSec ?? Math.min(1, (pr.meta.duration ?? 0) / 2e6)
+        await makeThumbnail(b, src, out, pr.kind, at)
+      }
+      return out
+    } catch {
+      return null
+    }
+  })
+  ipcMain.handle(IPC.waveform, async (_e, src: string) => {
+    try {
+      const st = await stat(src)
+      const key = createHash('sha1').update(`${src}|${st.size}|${st.mtimeMs}`).digest('hex').slice(0, 20)
+      const dir = join(paths.cache, 'waves')
+      const out = join(dir, `${key}.json`)
+      if (existsSync(out)) return JSON.parse(await readFile(out, 'utf8')) as number[]
+      const peaks = await computeWaveform(await bins(), src)
+      await mkdir(dir, { recursive: true })
+      await writeFile(out, JSON.stringify(peaks))
+      return peaks
+    } catch {
+      return null
+    }
+  })
+  ipcMain.handle(IPC.extractFrame, async (_e, src: string, atSec: number, projectFile: string | null) => {
+    const dir = projectFile ? join(dirname(projectFile), 'generated') : join(paths.cache, 'frames')
+    await mkdir(dir, { recursive: true })
+    const out = join(dir, `freeze_${basename(src).replace(/\.[^.]+$/, '')}_${Math.round(atSec * 1000)}_${Date.now().toString(36)}.png`)
+    const b = await bins()
+    await runFfmpegCapture(b, ['-loglevel', 'error', '-ss', String(Math.max(0, atSec)), '-i', src, '-frames:v', '1', out])
+    allowPath(dir)
+    return probeMedia(b, out)
+  })
+  ipcMain.handle(IPC.missing, (_e, list: string[]) => list.filter((p) => !existsSync(p)))
+  ipcMain.handle(IPC.beats, async (_e, p: string) => cached<BeatInfo>('beats', p, 'v1', async () => detectBeats(await bins(), p)))
+  ipcMain.handle(IPC.inspectVoice, async (_e, list: string[]): Promise<VoiceSourceInfo[]> => {
+    const b = await bins()
+    return mapLimit(list, 3, (p) =>
+      inspectVoiceSource(b, p).catch(() => ({ path: p, isVideo: false, hasAudio: false, durationSec: 0, speechRatio: 0 })),
+    )
+  })
+  ipcMain.handle(IPC.aiOriginal, async (_e, file: string) => {
+    const f = join(dirname(file), 'project.ai-original.json')
+    if (!existsSync(f)) return null
+    const parsed = ProjectSchema.safeParse(JSON.parse(await readFile(f, 'utf8')))
+    return parsed.success ? parsed.data : null
+  })
+  ipcMain.handle(IPC.relink, async (_e, folder: string, wanted: { assetId: string; name: string; sizeBytes?: number }[]): Promise<RelinkResult[]> => {
+    allowPath(folder)
+    const found = await scanMediaFolder(folder, 8)
+    const byName = new Map<string, string[]>()
+    for (const f of found) {
+      const k = basename(f).toLowerCase()
+      byName.set(k, [...(byName.get(k) ?? []), f])
+    }
+    const out: RelinkResult[] = []
+    for (const w of wanted) {
+      const cands = byName.get(w.name.toLowerCase()) ?? []
+      if (!cands.length) continue
+      let pick = cands[0]
+      if (w.sizeBytes && cands.length > 1) {
+        for (const c of cands) {
+          const st = await stat(c).catch(() => null)
+          if (st?.size === w.sizeBytes) pick = c
+        }
+      }
+      out.push({ assetId: w.assetId, path: pick })
+      allowPath(dirname(pick))
+    }
+    return out
+  })
+  ipcMain.handle(IPC.analyzeReference, async (_e, src: string): Promise<ReferenceAnalysis> => {
+    const b = await bins()
+    const pr = await probeMedia(b, src)
+    const durationSec = (pr.meta.duration ?? 0) / 1e6
+    const cuts = await detectSceneCuts(b, src)
+    return { path: src, durationSec, cutTimesSec: cuts, stats: statsFromCutTimes(cuts, durationSec) }
+  })
+
+  // ---------- Dự án ----------
+  ipcMain.handle(IPC.projectSave, async (e, project: Project, file?: string | null) => {
+    const s = await loadSettings()
+    let target = file ?? null
+    if (!target) {
+      const r = await dialog.showSaveDialog(win(e)!, {
+        title: 'Lưu dự án',
+        defaultPath: join(paths.projectsDir(s), safeName(project.name), 'project.json'),
+        filters: [{ name: 'Dự án AI Edit Studio', extensions: ['json'] }],
+      })
+      if (!r.filePath) return null
+      target = r.filePath
+    }
+    const p = ProjectSchema.parse({ ...project, updatedAt: new Date().toISOString() })
+    if (file !== target) {
+      // lưu sang vị trí mới → đổi đường dẫn tương đối thành tuyệt đối để không mất media
+      for (const a of p.assets) a.path = resolveAssetPath(file ?? null, a.path)
+    }
+    await mkdir(dirname(target), { recursive: true })
+    await writeFile(target, JSON.stringify(p, null, 2))
+    await addRecent({ name: p.name, file: target, updatedAt: p.updatedAt })
+    allowProjectAssets(p, target)
+    await rm(recoveryFile(p.id), { force: true })
+    return target
+  })
+  // ---------- Tự lưu & khôi phục ----------
+  ipcMain.handle(IPC.autosave, async (_e, project: Project, file: string | null) => {
+    await mkdir(recoveryDir(), { recursive: true })
+    const data: RecoveryData = { file, savedAt: new Date().toISOString(), project }
+    await writeFile(recoveryFile(project.id), JSON.stringify(data))
+  })
+  ipcMain.handle(IPC.recoveries, async (): Promise<RecoveryItem[]> => {
+    if (!existsSync(recoveryDir())) return []
+    const out: RecoveryItem[] = []
+    for (const f of await readdir(recoveryDir())) {
+      if (!f.endsWith('.json')) continue
+      try {
+        const d = JSON.parse(await readFile(join(recoveryDir(), f), 'utf8')) as RecoveryData
+        out.push({ id: d.project.id, name: d.project.name, file: d.file, savedAt: d.savedAt })
+      } catch {
+        // bỏ qua file hỏng
+      }
+    }
+    return out.sort((a, b) => b.savedAt.localeCompare(a.savedAt))
+  })
+  ipcMain.handle(IPC.restore, async (_e, id: string): Promise<OpenedProject | null> => {
+    const f = recoveryFile(id)
+    if (!existsSync(f)) return null
+    const d = JSON.parse(await readFile(f, 'utf8')) as RecoveryData
+    const parsed = ProjectSchema.safeParse(d.project)
+    if (!parsed.success) throw new Error('Bản khôi phục bị hỏng.')
+    allowProjectAssets(parsed.data, d.file)
+    return { project: parsed.data, file: d.file ?? (null as unknown as string), warnings: [], missing: missingAssets(parsed.data, d.file) }
+  })
+  ipcMain.handle(IPC.discardRecovery, async (_e, id: string) => {
+    await rm(recoveryFile(id), { force: true })
+  })
+  ipcMain.handle(IPC.projectOpen, async (e, file?: string): Promise<OpenedProject | null> => {
+    let target = file
+    if (!target) {
+      const s = await loadSettings()
+      const r = await dialog.showOpenDialog(win(e)!, {
+        title: 'Mở dự án',
+        defaultPath: paths.projectsDir(s),
+        filters: [{ name: 'Dự án AI Edit Studio', extensions: ['json'] }],
+        properties: ['openFile'],
+      })
+      target = r.filePaths[0]
+      if (!target) return null
+    }
+    const raw = JSON.parse(await readFile(target, 'utf8')) as unknown
+    const parsed = ProjectSchema.safeParse(raw)
+    if (!parsed.success) {
+      const issues = parsed.error.issues.slice(0, 5).map((i) => `${i.path.join('.')}: ${i.message}`)
+      throw new Error(`File dự án không hợp lệ:\n${issues.join('\n')}`)
+    }
+    const integrity = validateProjectIntegrity(parsed.data)
+    if (integrity.errors.length) throw new Error(`Dự án bị lỗi dữ liệu:\n${integrity.errors.slice(0, 5).join('\n')}`)
+    allowProjectAssets(parsed.data, target)
+    await addRecent({ name: parsed.data.name, file: target, updatedAt: parsed.data.updatedAt })
+    return { project: parsed.data, file: target, warnings: integrity.warnings, missing: missingAssets(parsed.data, target) }
+  })
+  ipcMain.handle(IPC.projectRecent, () => listRecent())
+  ipcMain.handle(IPC.resolveAssetPath, (_e, file: string | null, p: string) => resolveAssetPath(file, p))
+
+  // ---------- Kiểu edit ----------
+  ipcMain.handle(IPC.stylesList, () => listStyles())
+  ipcMain.handle(IPC.stylesSave, (_e, style: EditingStyle) => saveStyle(style))
+  ipcMain.handle(IPC.stylesRemove, (_e, id: string) => removeStyle(id))
+  ipcMain.handle(IPC.stylesImport, async (e) => {
+    const r = await dialog.showOpenDialog(win(e)!, {
+      title: 'Nạp kiểu edit / file quy tắc',
+      filters: [{ name: 'Kiểu edit (JSON) hoặc quy tắc (TXT/MD)', extensions: ['json', 'txt', 'md'] }],
+      properties: ['openFile'],
+    })
+    const f = r.filePaths[0]
+    if (!f) return null
+    const text = await readFile(f, 'utf8')
+    if (f.toLowerCase().endsWith('.json')) {
+      const s = EditingStyleSchema.parse(JSON.parse(text))
+      return saveStyle({ ...s, id: s.builtIn ? newId('style') : s.id })
+    }
+    // file quy tắc dạng văn bản: mỗi dòng (gạch đầu dòng) là một quy tắc cho AI
+    const rules = text
+      .split(/\r?\n/)
+      .map((l) => l.replace(/^\s*[-*•\d.)]+\s*/, '').trim())
+      .filter((l) => l.length > 3)
+    const base = JSON.parse(JSON.stringify(BUILTIN_STYLES[0])) as EditingStyle
+    return saveStyle({
+      ...base,
+      id: newId('style'),
+      name: basename(f).replace(/\.[^.]+$/, ''),
+      description: `Nạp từ ${basename(f)}`,
+      rules,
+      learning: { ...base.learning, history: [{ at: new Date().toISOString(), source: 'import', ref: f, observed: { rules: rules.length }, changes: [`Nạp ${rules.length} quy tắc`] }] },
+    })
+  })
+  ipcMain.handle(IPC.stylesExport, async (e, style: EditingStyle) => {
+    const r = await dialog.showSaveDialog(win(e)!, { title: 'Xuất kiểu edit', defaultPath: `${safeName(style.name)}.json`, filters: [{ name: 'JSON', extensions: ['json'] }] })
+    if (!r.filePath) return null
+    await writeFile(r.filePath, JSON.stringify(style, null, 2))
+    return r.filePath
+  })
+
+  // ---------- Cài đặt ----------
+  ipcMain.handle(IPC.settingsGet, () => publicSettings())
+  ipcMain.handle(IPC.settingsUpdate, (_e, u: SettingsUpdate) => updateSettings(u))
+
+  // ---------- AI ----------
+  ipcMain.handle(IPC.autoEdit, async (e, req: AutoEditRequest): Promise<AutoEditResult> => {
+    const runId = req.runId ?? newId('run')
+    const ctrl = new AbortController()
+    runs.set(runId, ctrl)
+    const send = (ev: ProgressEvent): void => {
+      if (!e.sender.isDestroyed()) e.sender.send(IPC.aiProgress, ev)
+    }
+    try {
+      const settings = await loadSettings()
+      const b = await bins()
+      const styles = await listStyles()
+      const style = styles.find((s) => s.id === req.styleId) ?? styles[0]
+      const scriptText = req.scriptText?.trim() ? req.scriptText : req.scriptPath ? await readScriptFile(req.scriptPath) : ''
+      const stamp = new Date().toISOString().slice(0, 16).replace(/[-:T]/g, '')
+      const projectDir = req.projectDir ? resolve(req.projectDir) : join(paths.projectsDir(settings), `${safeName(req.projectName)}-${stamp}`)
+      req.mediaFolders.forEach(allowPath)
+      req.mediaFiles.forEach((p) => allowPath(dirname(p)))
+      req.voicePaths.forEach((p) => allowPath(dirname(p)))
+      allowPath(projectDir)
+      const providers = await buildProviders(settings, await secretSnapshot(), b, style.footage.sourcePriority)
+      const { project, warnings } = await runDirector(
+        { req, scriptText, style, projectDir, runId },
+        {
+          bins: b,
+          providers,
+          signal: ctrl.signal,
+          onProgress: (stage, progress, message, level = 'info') => send({ runId, stage, progress, message, level }),
+          ...mediaServices(b, providers, settings),
+        },
+      )
+      const file = join(projectDir, 'project.json')
+      await writeFile(file, JSON.stringify(project, null, 2))
+      // bản AI gốc — để sau này so với bản người dùng sửa và học kiểu edit
+      await writeFile(join(projectDir, 'project.ai-original.json'), JSON.stringify(project))
+      await addRecent({ name: project.name, file, updatedAt: project.updatedAt })
+      allowProjectAssets(project, file)
+      return { runId, project, file, warnings }
+    } finally {
+      runs.delete(runId)
+    }
+  })
+  ipcMain.handle(IPC.describeMedia, async (e, list: string[]): Promise<MediaDescription[]> => {
+    const settings = await loadSettings()
+    const b = await bins()
+    const providers = await buildProviders(settings, await secretSnapshot(), b, [])
+    const svc = mediaServices(b, providers)
+    if (!svc.describe) throw new Error('Chưa cấu hình AI thị giác trong Cài đặt AI.')
+    const out: MediaDescription[] = []
+    let done = 0
+    await mapLimit(list, 3, async (p) => {
+      try {
+        const pr = await probeMedia(b, p)
+        if (pr.kind === 'audio') return
+        const r = await svc.describe!({ id: p, kind: pr.kind, path: p, name: basename(p), meta: pr.meta, origin: { type: 'local' }, tags: [] })
+        if (r) out.push({ path: p, ...r })
+      } catch {
+        // bỏ qua file lỗi
+      } finally {
+        done++
+        if (!e.sender.isDestroyed()) e.sender.send(IPC.aiProgress, { runId: 'describe', stage: 'ingest', progress: done / list.length, message: `AI thị giác ${done}/${list.length}`, level: 'info' } satisfies ProgressEvent)
+      }
+    })
+    return out
+  })
+  ipcMain.handle(IPC.redoScene, async (e, r: RedoSceneRequest) => {
+    const settings = await loadSettings()
+    const b = await bins()
+    const styles = await listStyles()
+    const style = styles.find((s) => s.id === r.styleId) ?? styles[0]
+    const providers = await buildProviders(settings, await secretSnapshot(), b, style.footage.sourcePriority)
+    const projectDir = r.projectFile ? dirname(r.projectFile) : join(paths.projectsDir(settings), `${safeName(r.project.name)}-redo`)
+    allowPath(projectDir)
+    const res = await redoScene(
+      { project: r.project, projectFile: r.projectFile, sceneId: r.sceneId, style, variant: r.variant, generateFootage: r.generateFootage, projectDir },
+      {
+        bins: b,
+        providers,
+        ...mediaServices(b, providers),
+        onProgress: (stage, progress, message, level = 'info') => {
+          if (!e.sender.isDestroyed()) e.sender.send(IPC.aiProgress, { runId: 'redo', stage, progress, message, level } satisfies ProgressEvent)
+        },
+      },
+    )
+    for (const a of res.assets) allowPath(dirname(resolveAssetPath(r.projectFile, a.path)))
+    return res
+  })
+  ipcMain.handle(IPC.aiCancel, (_e, runId: string) => {
+    runs.get(runId)?.abort()
+  })
+  ipcMain.handle(IPC.regenerateVoice, async (_e, r: VoiceRegenRequest) => {
+    const settings = await loadSettings()
+    const b = await bins()
+    const providers = await buildProviders(settings, await secretSnapshot(), b, [])
+    allowPath(r.projectDir)
+    return synthesizeVoice(providers, b, r.text, r.projectDir, r.sceneId)
+  })
+  ipcMain.handle(IPC.generateFootage, async (_e, r: FootageRequest) => {
+    const settings = await loadSettings()
+    const b = await bins()
+    const styles = await listStyles()
+    const providers = await buildProviders(settings, await secretSnapshot(), b, styles[0]?.footage.sourcePriority ?? [])
+    allowPath(r.projectDir)
+    return generateFootageAsset(providers, b, {
+      prompt: r.prompt,
+      keywords: r.keywords ?? [],
+      kind: r.kind,
+      aspect: r.aspectRatio,
+      durationSec: r.durationSec,
+      projectDir: r.projectDir,
+    })
+  })
+
+  // ---------- Xuất video ----------
+  ipcMain.handle(IPC.exportVideo, async (e, req: ExportRequest) => {
+    if (renderCtrl) throw new Error('Đang xuất một video khác.')
+    renderCtrl = new AbortController()
+    const tmpDir = join(app.getPath('temp'), `aies-render-${Date.now()}`)
+    try {
+      await exportProject({
+        project: req.project,
+        outPath: req.outPath,
+        overlays: req.textOverlays,
+        quality: req.quality,
+        hardware: req.hardware,
+        resolvePath: (a) => resolveAssetPath(req.projectFile, a.path),
+        bins: await bins(),
+        tmpDir,
+        signal: renderCtrl.signal,
+        onProgress: (progress, message) => {
+          if (!e.sender.isDestroyed()) e.sender.send(IPC.renderProgress, { runId: 'render', stage: 'render', progress, message, level: 'info' } satisfies ProgressEvent)
+        },
+      })
+      allowPath(dirname(req.outPath))
+      return { outPath: req.outPath }
+    } finally {
+      renderCtrl = null
+    }
+  })
+  ipcMain.handle(IPC.renderCancel, () => renderCtrl?.abort())
+  ipcMain.handle(IPC.reveal, (_e, p: string) => shell.showItemInFolder(p))
+}
