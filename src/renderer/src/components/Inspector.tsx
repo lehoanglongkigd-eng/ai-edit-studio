@@ -2,8 +2,9 @@ import { AlertTriangle, AudioLines, BookmarkPlus, Brain, FileAudio, GraduationCa
 import { useEffect, useState } from 'react'
 import { ASPECT_PRESETS, resolveLayout } from '@shared/aspect'
 import { dirnameOf } from '@shared/paths'
-import type { AspectRatio, AudioClip, Clip, EffectClip, Fit, KeyframeProp, MotionType, Project, TextAnimationType, TextClip, TextKind, Track, TransitionType, VisualClip } from '@shared/schema/project'
+import type { AspectRatio, AudioClip, AudioFxType, Clip, EffectClip, Fit, KeyframeProp, MotionType, Project, TextAnimationType, TextClip, TextKind, Track, TransitionType, VisualClip } from '@shared/schema/project'
 import { MOTION_LABEL } from '@shared/motion'
+import { AUDIO_FX } from '@shared/audiofx'
 import { newId } from '@shared/ids'
 import type { TextPreset } from '@shared/library'
 import { library } from '../store/library'
@@ -310,6 +311,7 @@ function VisualInspector({ clip, track, project }: { clip: VisualClip; track: Tr
           </Field>
         </Section>
       )}
+      {clip.type === 'video' && project.assets.find((a) => a.id === clip.assetId)?.meta.hasAudio && <AudioFxSection value={clip.audioFx} onChange={(v) => upd('Hiệu ứng âm thanh', { audioFx: v === 'none' ? null : v })} />}
       <Section title="Chuyển cảnh vào">
         <Field label="Kiểu">
           <Select<TransitionType>
@@ -381,6 +383,30 @@ function MotionSection({ clip }: { clip: VisualClip }) {
       <Field label="Nảy vào">
         <Toggle checked={Boolean(m?.pop)} onChange={(v) => set({ pop: v })} label="Phóng to rồi bật về khi xuất hiện" />
       </Field>
+    </Section>
+  )
+}
+
+const FX_GROUPS = [...new Set(AUDIO_FX.map((f) => f.group))]
+
+/** Hiệu ứng âm thanh: đổi giọng, không gian, màu âm, sửa tiếng (Preview nghe được sau vài giây xử lý) */
+function AudioFxSection({ value, onChange }: { value: AudioFxType | undefined; onChange: (v: AudioFxType) => void }) {
+  const cur = value ?? 'none'
+  return (
+    <Section title={<span><AudioLines size={12} style={{ verticalAlign: -2 }} /> Hiệu ứng âm thanh</span>} right={cur !== 'none' ? <button className="btn sm ghost" onClick={() => onChange('none')}>Bỏ</button> : undefined}>
+      {FX_GROUPS.map((g) => (
+        <div key={g} style={{ marginBottom: 6 }}>
+          <div className="hint" style={{ marginBottom: 3 }}>{g}</div>
+          <div className="chip-set">
+            {AUDIO_FX.filter((f) => f.group === g).map((f) => (
+              <button key={f.id} className={`chip-toggle${cur === f.id ? ' on' : ''}`} title={f.hint} onClick={() => onChange(cur === f.id ? 'none' : f.id)}>
+                {f.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      ))}
+      {cur !== 'none' && <div className="hint">Preview cần vài giây xử lý lần đầu; video xuất ra áp đúng hiệu ứng này.</div>}
     </Section>
   )
 }
@@ -615,6 +641,7 @@ function AudioInspector({ clip, track, project }: { clip: AudioClip; track: Trac
           <Slider value={clip.fadeOut / 1e6} min={0} max={5} step={0.05} onChange={(v) => upd('Fade ra', { fadeOut: sec(v) }, 'fo')} format={secs} />
         </Field>
       </Section>
+      <AudioFxSection value={clip.audioFx} onChange={(v) => upd('Hiệu ứng âm thanh', { audioFx: v === 'none' ? null : v })} />
       {clip.voice && (
         <Section title={<span><FileAudio size={12} /> Lời thoại & voice</span>}>
           {scene && (

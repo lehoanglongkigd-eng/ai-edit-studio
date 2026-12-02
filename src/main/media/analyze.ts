@@ -71,6 +71,57 @@ export async function analyzeVideo(bins: FfmpegBins, path: string, step = 0.5): 
   return { step, duration: scores.length * step, scores, cuts }
 }
 
+/** Đường cong chuyển động/sáng/màu theo thời gian (montage: tìm đúng giây có hành động) */
+export interface MotionAnalysis {
+  step: number
+  duration: number
+  /** chênh lệch khung hình liên tiếp (YDIF) — cao khi có hành động/chuyển động */
+  motion: number[]
+  /** độ sáng trung bình 0..255 */
+  luma: number[]
+  /** độ bão hoà trung bình */
+  sat: number[]
+  /** điểm cắt cảnh trong file (giây) */
+  cuts: number[]
+}
+
+export async function analyzeMotion(bins: FfmpegBins, path: string, step = 0.25): Promise<MotionAnalysis> {
+  const out = await runCaptureStdout(bins, [
+    '-i', path, '-an', '-vf', `fps=${1 / step},scale=160:-2,signalstats,scdet=threshold=8,metadata=print:file=-`, '-f', 'null', '-',
+  ])
+  const motion: number[] = []
+  const luma: number[] = []
+  const sat: number[] = []
+  const cuts: number[] = []
+  let t = 0
+  let y = 128
+  let s = 30
+  let d = 0
+  let started = false
+  const flush = (): void => {
+    motion.push(Math.round(d * 100) / 100)
+    luma.push(Math.round(y))
+    sat.push(Math.round(s))
+  }
+  for (const line of out.split('\n')) {
+    if (line.startsWith('frame:')) {
+      if (started) flush()
+      started = true
+      const m = /pts_time:([\d.]+)/.exec(line)
+      t = m ? Number(m[1]) : t + step
+    } else if (line.startsWith('lavfi.signalstats.YAVG=')) y = Number(line.split('=')[1])
+    else if (line.startsWith('lavfi.signalstats.SATAVG=')) s = Number(line.split('=')[1])
+    else if (line.startsWith('lavfi.signalstats.YDIF=')) d = Number(line.split('=')[1])
+    else if (line.startsWith('lavfi.scd.score=')) {
+      if (Number(line.split('=')[1]) >= 12 && t > 0) cuts.push(t)
+    }
+  }
+  if (started) flush()
+  // khung đầu không có khung trước để so → lấy bằng khung kế
+  if (motion.length > 1) motion[0] = motion[1]
+  return { step, duration: motion.length * step, motion, luma, sat, cuts }
+}
+
 /**
  * Chọn điểm bắt đầu (giây) cho đoạn dài `len` giây: điểm trung bình cao, không vắt qua điểm cắt,
  * hạn chế trùng đoạn đã dùng.

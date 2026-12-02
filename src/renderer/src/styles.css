@@ -116,15 +116,11 @@ textarea,
   letter-spacing: 0.2px;
   font-size: 13px;
 }
-.brand-logo {
-  width: 20px;
-  height: 20px;
-  border-radius: 6px;
-  background: conic-gradient(from 200deg, #22c7b8, #3b82f6, #a855f7, #22c7b8);
-  display: grid;
-  place-items: center;
-  color: #fff;
-  font-size: 11px;
+.app-logo {
+  width: 22px;
+  height: 22px;
+  object-fit: contain;
+  flex: 0 0 auto;
 }
 .topbar .title-input {
   background: transparent;
@@ -1931,4 +1927,78 @@ label.check {
   position: absolute;
   left: 4px;
   bottom: 22px;
+}
+
+/* ───────── HSL ───────── */
+.hsl-bands {
+  display: flex;
+  gap: 6px;
+  margin: 4px 0 8px;
+}
+.hsl-dot {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  border: 2px solid transparent;
+  cursor: pointer;
+  position: relative;
+  padding: 0;
+}
+.hsl-dot.on {
+  border-color: #fff;
+  box-shadow: 0 0 0 2px var(--accent);
+}
+.hsl-dot.changed::after {
+  content: '';
+  position: absolute;
+  right: -3px;
+  top: -3px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #fff;
+}
+
+/* ───────── Kho SFX ───────── */
+.sfx-search {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 8px;
+  color: var(--muted);
+}
+.sfx-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 4px;
+  border-radius: 6px;
+  cursor: default;
+}
+.sfx-row:hover {
+  background: var(--panel-2);
+}
+.sfx-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+}
+.sfx-play {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 1px solid var(--border-2);
+  background: var(--panel-2);
+  color: var(--text);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  flex: 0 0 auto;
+}
+.sfx-play.on {
+  border-color: var(--accent);
+  color: var(--accent);
 }

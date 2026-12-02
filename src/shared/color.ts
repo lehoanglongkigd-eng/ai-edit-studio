@@ -7,12 +7,13 @@
  *  2) Ma trận 3×3: bão hoà rồi xoay tông màu (cùng ma trận chuẩn của CSS/SVG).
  *  3) Vignette tối góc.
  */
+import { isNeutralHsl } from './hsl'
 import type { ColorAdjust } from './schema/project'
 
 export const NEUTRAL_COLOR: ColorAdjust = { brightness: 0, contrast: 1, saturation: 1 }
 
 /** Các thông số đầy đủ (mặc định trung tính) */
-export function fullColor(c?: ColorAdjust | null): Required<Omit<ColorAdjust, 'look' | 'lookAmount'>> {
+export function fullColor(c?: ColorAdjust | null): Required<Omit<ColorAdjust, 'look' | 'lookAmount' | 'hsl'>> {
   return {
     brightness: c?.brightness ?? 0,
     contrast: c?.contrast ?? 1,
@@ -25,6 +26,8 @@ export function fullColor(c?: ColorAdjust | null): Required<Omit<ColorAdjust, 'l
     hue: c?.hue ?? 0,
     fade: c?.fade ?? 0,
     vignette: c?.vignette ?? 0,
+    whites: c?.whites ?? 0,
+    blacks: c?.blacks ?? 0,
   }
 }
 
@@ -43,7 +46,10 @@ export function isNeutralColor(c?: ColorAdjust | null): boolean {
     Math.abs(f.shadows) < EPS &&
     Math.abs(f.hue) < EPS &&
     Math.abs(f.fade) < EPS &&
-    Math.abs(f.vignette) < EPS
+    Math.abs(f.vignette) < EPS &&
+    Math.abs(f.whites) < EPS &&
+    Math.abs(f.blacks) < EPS &&
+    isNeutralHsl(c.hsl)
   )
 }
 
@@ -64,6 +70,8 @@ export function channelCurve(c: ColorAdjust | null | undefined, ch: 0 | 1 | 2, v
   const ws = Math.pow(clamp01(1 - x / 0.6), 2)
   const wh = Math.pow(clamp01((x - 0.4) / 0.6), 2)
   x += 0.3 * f.shadows * ws + 0.3 * f.highlights * wh
+  // điểm trắng / điểm đen: kéo đầu sáng & đầu tối của dải tông
+  x += 0.18 * f.whites * Math.pow(clamp01((x - 0.55) / 0.45), 1.5) + 0.12 * f.blacks * Math.pow(clamp01(1 - x / 0.45), 1.5)
   x = 0.12 * f.fade + x * (1 - 0.18 * f.fade)
   return clamp01(x)
 }

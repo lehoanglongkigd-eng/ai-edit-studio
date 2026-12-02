@@ -98,6 +98,20 @@ export const KenBurnsSchema = z.object({
   toY: z.number().min(0).max(1),
 })
 
+export const HslBandIdSchema = z.enum(['red', 'orange', 'yellow', 'green', 'aqua', 'blue', 'purple', 'magenta'])
+const HslBandSchema = z.object({ h: z.number().min(-1).max(1), s: z.number().min(-1).max(1), l: z.number().min(-1).max(1) })
+/** HSL theo dải màu: tông / bão hoà / độ sáng riêng cho từng dải */
+export const HslAdjustSchema = z.object({
+  red: HslBandSchema.optional(),
+  orange: HslBandSchema.optional(),
+  yellow: HslBandSchema.optional(),
+  green: HslBandSchema.optional(),
+  aqua: HslBandSchema.optional(),
+  blue: HslBandSchema.optional(),
+  purple: HslBandSchema.optional(),
+  magenta: HslBandSchema.optional(),
+})
+
 export const ColorAdjustSchema = z.object({
   brightness: z.number().min(-1).max(1),
   contrast: z.number().min(0).max(3),
@@ -116,6 +130,11 @@ export const ColorAdjustSchema = z.object({
   fade: z.number().min(0).max(1).optional(),
   /** tối góc */
   vignette: z.number().min(0).max(1).optional(),
+  /** điểm trắng / điểm đen (làm sáng/tối vùng sáng nhất, tối nhất) */
+  whites: z.number().min(-1).max(1).optional(),
+  blacks: z.number().min(-1).max(1).optional(),
+  /** HSL theo dải màu */
+  hsl: HslAdjustSchema.optional(),
   /** bộ lọc có sẵn đã áp (id) & cường độ */
   look: z.string().optional(),
   lookAmount: z.number().min(0).max(1).optional(),
@@ -180,6 +199,29 @@ const visualProps = {
   motion: MotionSchema.optional(),
 }
 
+export const AudioFxSchema = z.enum([
+  'none',
+  'chipmunk',
+  'kid',
+  'deep',
+  'monster',
+  'robot',
+  'echo',
+  'hall',
+  'underwater',
+  'telephone',
+  'radio',
+  'megaphone',
+  'lofi',
+  'bass',
+  'chorus',
+  'vibrato',
+  'tremolo',
+  'clear',
+  'denoise',
+  'loud',
+])
+
 export const VideoClipSchema = z.object({
   ...clipBase,
   type: z.literal('video'),
@@ -189,6 +231,8 @@ export const VideoClipSchema = z.object({
   speed: z.number().min(0.1).max(10),
   volume: z.number().min(0).max(4),
   muted: z.boolean(),
+  /** Hiệu ứng âm thanh (đổi giọng, vang…) */
+  audioFx: AudioFxSchema.optional(),
 })
 
 export const ImageClipSchema = z.object({
@@ -236,6 +280,8 @@ export const AudioClipSchema = z.object({
   fadeIn: TimeUs,
   fadeOut: TimeUs,
   voice: VoiceInfoSchema.optional(),
+  /** Hiệu ứng âm thanh (đổi giọng, vang…) */
+  audioFx: AudioFxSchema.optional(),
   /** Đường cong âm lượng (chỉ dùng thuộc tính 'volume') */
   keyframes: KeyframesSchema.optional(),
 })
@@ -460,6 +506,8 @@ export const GenerationInfoSchema = z.object({
   providers: z.record(z.string(), z.string()),
   warnings: z.array(z.string()),
   stats: z.record(z.string(), z.number()),
+  /** chủ đề video (montage: AI tự nhận ra) */
+  topic: z.string().optional(),
 })
 
 export const ProjectSettingsSchema = z.object({
@@ -531,11 +579,14 @@ export type VisualClip = VideoClip | ImageClip
 export type SourcedClip = VideoClip | AudioClip
 export type TrackType = z.infer<typeof TrackTypeSchema>
 export type TrackRole = z.infer<typeof TrackRoleSchema>
+export type AudioFxType = z.infer<typeof AudioFxSchema>
 export type Track = z.infer<typeof TrackSchema>
 export type AssetKind = z.infer<typeof AssetKindSchema>
 export type AssetMeta = z.infer<typeof AssetMetaSchema>
 export type AssetOrigin = z.infer<typeof AssetOriginSchema>
 export type MusicRights = z.infer<typeof MusicRightsSchema>
+export type HslAdjust = z.infer<typeof HslAdjustSchema>
+export type HslBandId = z.infer<typeof HslBandIdSchema>
 export type Asset = z.infer<typeof AssetSchema>
 export type AssetEye = z.infer<typeof AssetEyeSchema>
 export type Directive = z.infer<typeof DirectiveSchema>

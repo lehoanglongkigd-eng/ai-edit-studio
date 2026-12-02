@@ -9,6 +9,7 @@ import { DEFAULT_SETTINGS, type PublicSettings } from '@shared/schema/settings'
 import type { EditingStyle } from '@shared/schema/style'
 import type { LibraryKind } from '@shared/library'
 import { MUSIC_SOURCES } from '@shared/music'
+import { SFX_SOURCES } from '@shared/sfx'
 import { BUILTIN_STYLES } from '@shared/styles/builtins'
 import { buildDemoProject } from './demo'
 
@@ -66,6 +67,7 @@ function mockApi(): StudioApi {
       onProxyReady: () => () => undefined,
       proxyStats: async () => ({ count: 0, bytes: 0 }),
       proxyClear: async () => 0,
+      audioFx: async (p) => p,
       inspectVoice: async (paths) => paths.map((p) => ({ path: p, isVideo: /\.(mp4|mov|mkv|webm)$/i.test(p), hasAudio: true, durationSec: 151, speechRatio: 0.62 })),
       pathForFile: () => '',
     },
@@ -167,11 +169,17 @@ function mockApi(): StudioApi {
     music: {
       openLibrary: async () => desktopOnly(),
       openExternal: async (id) => {
-        const src = MUSIC_SOURCES.find((s) => s.id === id)
+        const src = [...MUSIC_SOURCES, ...SFX_SOURCES].find((s) => s.id === id)
         if (src) window.open(src.url, '_blank', 'noopener')
       },
       checkRights: async () => desktopOnly(),
       onDownloaded: () => () => undefined,
+    },
+    sfx: {
+      ensure: async () => desktopOnly(),
+      listMine: async () => [],
+      importFiles: async () => desktopOnly(),
+      remove: async () => undefined,
     },
     library: {
       list: async (k) => lib[k] ?? [],

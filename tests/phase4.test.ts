@@ -103,7 +103,7 @@ describe('Claude đạo diễn: applyDirection', () => {
     const projectDir = join(root, 'direct')
     await mkdir(projectDir, { recursive: true })
     const scenes = [0, 1].map(
-      (i): Scene => ({ id: `sc${i}`, index: i, narration: `Cảnh ${i}`, keywords: [], directives: [], start: sec(i * 4), duration: sec(4) }),
+      (i): Scene => ({ id: `sc${i}`, index: i, narration: `Cảnh ${i}`, keywords: [], directives: [], start: sec(i * 4), duration: sec(4), timingSource: 'estimated' }),
     )
     const asset = assetFromProbe(join(projectDir, 'a.mp4'), 'video', { duration: sec(10), width: 1080, height: 1920, hasAudio: false, hasVideo: true })
     const main = createTrack('video', 'main')

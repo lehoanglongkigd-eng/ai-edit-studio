@@ -14,7 +14,7 @@ import { findClip, projectDuration } from '@shared/timeline/ops'
 enablePatches()
 setAutoFreeze(true)
 
-export type Panel = 'media' | 'audio' | 'text' | 'stickers' | 'templates' | 'effects' | 'transitions' | 'brand' | 'styles' | 'ai'
+export type Panel = 'media' | 'audio' | 'sfx' | 'text' | 'stickers' | 'templates' | 'effects' | 'transitions' | 'brand' | 'styles' | 'ai'
 export type DialogName = null | 'autoEdit' | 'styles' | 'export' | 'settings'
 
 interface HistoryEntry {

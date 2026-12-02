@@ -1,4 +1,4 @@
-import { Brain, Clapperboard, Copy, Eye, FileUp, Film, FolderOpen, Gauge, GraduationCap, LayoutTemplate, Loader2, Music, Palette, Plus, ShieldCheck, Shuffle, Sparkles, Sticker, SwatchBook, Type, Wand2 } from 'lucide-react'
+import { AudioWaveform, Brain, Clapperboard, Copy, Eye, FileUp, Film, FolderOpen, Gauge, GraduationCap, LayoutTemplate, Loader2, Music, Palette, Plus, ShieldCheck, Shuffle, Sparkles, Sticker, SwatchBook, Type, Wand2 } from 'lucide-react'
 import { useEffect, useMemo, useState, type MouseEvent as ReactMouseEvent, type ReactElement } from 'react'
 import type { Asset, AssetEye, EffectType, TransitionType } from '@shared/schema/project'
 import { EYE_ROLE_LABEL, EYE_ROLE_SHORT } from '@shared/eye'
@@ -16,6 +16,7 @@ import type { TextPreset } from '@shared/library'
 import { addTextPreset, brandTextPresets, BUILTIN_TEXT_PRESETS, presetCss } from '../lib/textPresets'
 import { loadFonts } from '../lib/fonts'
 import { StickerTab } from './StickerTab'
+import { SfxTab } from './SfxTab'
 import { BrandTab } from './BrandTab'
 import { ClaudeConnect } from './ClaudeConnect'
 import { MusicTab, rightsBadge } from './MusicTab'
@@ -29,6 +30,7 @@ import { ASSET_DRAG_TYPE } from './Timeline'
 const TABS: { id: Panel; label: string; icon: ReactElement }[] = [
   { id: 'media', label: 'Media', icon: <Film size={17} /> },
   { id: 'audio', label: 'Âm thanh', icon: <Music size={17} /> },
+  { id: 'sfx', label: 'SFX', icon: <AudioWaveform size={17} /> },
   { id: 'text', label: 'Văn bản', icon: <Type size={17} /> },
   { id: 'stickers', label: 'Sticker', icon: <Sticker size={17} /> },
   { id: 'templates', label: 'Template', icon: <LayoutTemplate size={17} /> },
@@ -537,6 +539,7 @@ export function ResourcePanel() {
             <MediaTab kinds={['audio']} />
           </MusicTab>
         )}
+        {panel === 'sfx' && <SfxTab />}
         {panel === 'text' && <TextTab />}
         {panel === 'stickers' && <StickerTab />}
         {panel === 'templates' && <TemplatesTab />}

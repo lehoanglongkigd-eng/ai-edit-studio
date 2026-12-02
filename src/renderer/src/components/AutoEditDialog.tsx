@@ -1,4 +1,4 @@
-import { AlertTriangle, Clapperboard, Eye, FileText, FolderPlus, Loader2, Mic, Plus, Sparkles, X } from 'lucide-react'
+import { AlertTriangle, Clapperboard, Eye, FileText, FolderPlus, Loader2, Mic, Music, Plus, Sparkles, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { ASPECT_PRESETS } from '@shared/aspect'
 import { newId } from '@shared/ids'
@@ -21,6 +21,21 @@ const STAGE_WEIGHT: Record<string, [number, number]> = {
   assemble: [0.85, 1],
   done: [1, 1],
 }
+const MONTAGE_WEIGHT: Record<string, [number, number]> = {
+  ingest: [0, 0.3],
+  plan: [0.3, 0.85],
+  assemble: [0.85, 1],
+  done: [1, 1],
+}
+const MONTAGE_LABEL: Record<string, string> = {
+  ingest: 'Đọc media & đo chuyển động',
+  plan: 'AI xem & hiểu clip',
+  assemble: 'Ghép theo nhịp nhạc',
+  done: 'Xong',
+}
+const MUSIC_EXTS = ['mp3', 'wav', 'm4a', 'aac', 'flac', 'ogg', 'opus']
+const DURATIONS = [0, 15, 30, 45, 60]
+
 const STAGE_LABEL: Record<string, string> = {
   ingest: 'Đọc media',
   script: 'Đọc hiểu kịch bản',
@@ -94,6 +109,16 @@ function VoiceChip({ path, info, onRemove }: { path: string; info?: VoiceSourceI
 }
 
 export function AutoEditDialog() {
+  const [mode, setMode] = useState<'script' | 'montage'>('script')
+  const modeRef = useRef(mode)
+  modeRef.current = mode
+  const [musicPath, setMusicPath] = useState<string | null>(null)
+  const [montageSec, setMontageSec] = useState(0)
+  const [topic, setTopic] = useState('')
+  const [montageClaude, setMontageClaude] = useState(true)
+  const [montageTitle, setMontageTitle] = useState(true)
+  const [montageSfx, setMontageSfx] = useState(true)
+  const [keepAudio, setKeepAudio] = useState(false)
   const styles = useEditor((s) => s.styles)
   const activeStyleId = useEditor((s) => s.activeStyleId)
   const [name, setName] = useState('Video mới')
@@ -148,7 +173,7 @@ export function AutoEditDialog() {
     return api.ai.onProgress((e) => {
       setLog((l) => (e.progress >= 0 && l.length && l[l.length - 1].stage === e.stage && l[l.length - 1].level === 'info' && e.level === 'info' ? [...l.slice(0, -1), e] : [...l, e]).slice(-300))
       if (e.progress >= 0) {
-        const [a, b] = STAGE_WEIGHT[e.stage] ?? [0, 1]
+        const [a, b] = (modeRef.current === 'montage' ? MONTAGE_WEIGHT : STAGE_WEIGHT)[e.stage] ?? [0, 1]
         setProgress(a + (b - a) * e.progress)
       }
     })
@@ -165,7 +190,7 @@ export function AutoEditDialog() {
     void api.settings.get().then(setSettings, () => undefined)
   }, [])
   useEffect(() => {
-    if (!isDesktop || (!folders.length && !files.length)) {
+    if (!isDesktop || mode === 'montage' || (!folders.length && !files.length)) {
       setScan(null)
       setScanProg(null)
       return
@@ -194,7 +219,7 @@ export function AutoEditDialog() {
       alive = false
       off()
     }
-  }, [folders, files])
+  }, [folders, files, mode])
   useEffect(() => {
     // kịch bản bảng có thể chứa nhiều phương án → cho chọn
     setVariants([])
@@ -219,7 +244,32 @@ export function AutoEditDialog() {
     setRunning(runId)
     setLog([])
     setProgress(0)
-    const req: AutoEditRequest = {
+    const montage = mode === 'montage'
+    const req: AutoEditRequest = montage
+      ? {
+          runId,
+          mode: 'montage',
+          projectName: name.trim() || 'Montage mới',
+          mediaFolders: folders,
+          mediaFiles: files,
+          voicePaths: [],
+          voiceMode: 'estimate',
+          styleId: style.id,
+          aspectRatio: ar,
+          generateFootage: false,
+          useLlm: false,
+          ...(brandId ? { brandId } : {}),
+          montage: {
+            ...(musicPath ? { musicPath } : {}),
+            durationSec: montageSec,
+            ...(topic.trim() ? { topic: topic.trim() } : {}),
+            useClaude: montageClaude && claudeReady(settings),
+            title: montageTitle,
+            sfx: montageSfx,
+            keepOriginalAudio: keepAudio,
+          },
+        }
+      : {
       runId,
       projectName: name.trim() || 'Video mới',
       scriptPath: pasteMode ? undefined : scriptPath ?? undefined,
@@ -247,8 +297,11 @@ export function AutoEditDialog() {
       editor().load(r.project, r.file || null)
       editor().set('activeStyleId', style.id)
       editor().set('dialog', null)
+      const note = r.warnings.length ? ` · ${r.warnings.length} lưu ý (xem Chi tiết dự án)` : ''
       editor().notify(
-        `AI đã dựng xong ${r.project.scenes.length} phân cảnh${r.warnings.length ? ` · ${r.warnings.length} lưu ý (xem Chi tiết dự án)` : ''}. Sửa tiếp trên timeline nhé!`,
+        montage
+          ? `Đã dựng montage ${r.project.generation?.stats.shots ?? 0} cảnh theo nhịp nhạc${r.project.generation?.topic ? ` · chủ đề "${r.project.generation.topic}"` : ''}${note}. Sửa tiếp trên timeline nhé!`
+          : `AI đã dựng xong ${r.project.scenes.length} phân cảnh${note}. Sửa tiếp trên timeline nhé!`,
         'success',
       )
     } catch (e) {
@@ -258,6 +311,8 @@ export function AutoEditDialog() {
     }
   }
   const hasScript = pasteMode ? scriptText.trim().length > 0 : Boolean(scriptPath)
+  const canRun = mode === 'montage' ? folders.length + files.length > 0 : hasScript
+  const stageLabel = mode === 'montage' ? MONTAGE_LABEL : STAGE_LABEL
   // nhiều clip quay có lời mà chưa bật nhận dạng giọng nói → AI không biết câu nào ở clip nào
   const talkingClips = voices.filter((v) => voiceInfo[v]?.isVideo && voiceInfo[v]?.hasAudio && (voiceInfo[v]?.speechRatio ?? 0) >= 0.05).length
   const needAsr = voiceMode === 'files' && arollOn && talkingClips >= 2 && settings?.providers.asr.type === 'none'
@@ -290,13 +345,56 @@ export function AutoEditDialog() {
               Đóng
             </button>
           )}
-          <button className="btn primary" disabled={!hasScript || Boolean(running) || Boolean(scanProg)} onClick={() => void run()}>
+          <button className="btn primary" disabled={!canRun || Boolean(running) || Boolean(scanProg)} onClick={() => void run()}>
             <Sparkles size={14} /> {running ? 'Đang dựng…' : scanProg ? 'Mắt Thần đang xem…' : 'Bắt đầu dựng'}
           </button>
         </>
       }
     >
       <ClaudeConnect settings={settings} onChange={setSettings} compact={claudeReady(settings)} />
+      <div style={{ display: 'flex', alignItems: 'center', gap: 10, margin: '4px 0 10px' }}>
+        <Segmented<'script' | 'montage'>
+          value={mode}
+          onChange={setMode}
+          accent
+          options={[
+            { value: 'script', label: 'Theo kịch bản + voice' },
+            { value: 'montage', label: 'Chỉ nhạc + video (montage)' },
+          ]}
+        />
+        <span className="hint" style={{ margin: 0 }}>
+          {mode === 'montage' ? 'AI xem hiểu từng clip, chỉ giữ đúng giây đáng giá, cắt theo nhịp nhạc.' : 'Dựng theo lời thoại: phụ đề, voice, chèn cảnh minh hoạ.'}
+        </span>
+      </div>
+      {mode === 'montage' && (
+        <div className="step">
+          <div className="step-num">1</div>
+          <div>
+            <h4>Nhạc & độ dài</h4>
+            <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+              <button
+                className="btn sm"
+                disabled={!isDesktop}
+                onClick={async () => {
+                  const f = await api.dialog.openFiles({ title: 'Chọn file nhạc', filters: [{ name: 'Nhạc', extensions: MUSIC_EXTS }] })
+                  if (f[0]) setMusicPath(f[0])
+                }}
+              >
+                <Music size={13} /> Chọn file nhạc
+              </button>
+              <input className="input" style={{ width: 220, marginLeft: 'auto' }} value={name} onChange={(e) => setName(e.target.value)} placeholder="Tên dự án" />
+            </div>
+            {musicPath ? <Chip path={musicPath} onRemove={() => setMusicPath(null)} /> : <div className="hint">Bỏ trống: tự lấy file nhạc trong thư mục media. Nhạc có giấy phép: tab Âm thanh → YouTube Audio Library / Pixabay.</div>}
+            <div style={{ display: 'flex', gap: 10, alignItems: 'center', marginTop: 8, flexWrap: 'wrap' }}>
+              <span className="hint" style={{ margin: 0 }}>Độ dài</span>
+              <Segmented<string> value={String(montageSec)} onChange={(v) => setMontageSec(Number(v))} options={DURATIONS.map((d) => ({ value: String(d), label: d ? `${d}s` : 'Tự động' }))} />
+            </div>
+            <input className="input" style={{ marginTop: 8 }} value={topic} onChange={(e) => setTopic(e.target.value)} placeholder="Chủ đề (tuỳ chọn) — vd: nấu bò kho, review nồi chiên, du lịch Đà Lạt" />
+            <div className="hint">Không cần ghi: AI tự xem clip để hiểu chủ đề. Ghi thêm giúp AI chọn đúng khoảnh khắc hơn.</div>
+          </div>
+        </div>
+      )}
+      {mode === 'script' && (
       <div className="step">
         <div className="step-num">1</div>
         <div>
@@ -335,6 +433,7 @@ export function AutoEditDialog() {
           )}
         </div>
       </div>
+      )}
       <div className="step">
         <div className="step-num">2</div>
         <div>
@@ -369,9 +468,14 @@ export function AutoEditDialog() {
               <Chip key={f} path={f} onRemove={() => setFiles(files.filter((x) => x !== f))} />
             ))}
           </div>
-          <div className="hint">Đặt tên file/thư mục có nghĩa (vd: "bien-hoang-hon.mp4", "nhac-nen/…") để AI khớp hình với kịch bản tốt hơn. Nhạc nền: file audio trong thư mục media.</div>
+          <div className="hint">
+            {mode === 'montage'
+              ? 'Thêm các clip quay thô (quay dư thoải mái) — AI chỉ lấy đúng giây có hành động, ví dụ lúc thả đồ ăn vào nồi, phần còn lại tự cắt bỏ.'
+              : 'Đặt tên file/thư mục có nghĩa (vd: "bien-hoang-hon.mp4", "nhac-nen/…") để AI khớp hình với kịch bản tốt hơn. Nhạc nền: file audio trong thư mục media.'}
+          </div>
         </div>
       </div>
+      {mode === 'script' && (
       <div className="step">
         <div className="step-num">3</div>
         <div>
@@ -515,8 +619,9 @@ export function AutoEditDialog() {
           </div>
         </div>
       </div>
+      )}
       <div className="step">
-        <div className="step-num">4</div>
+        <div className="step-num">{mode === 'montage' ? 3 : 4}</div>
         <div>
           <h4>Kiểu edit & định dạng</h4>
           <div className="cols-2">
@@ -544,26 +649,44 @@ export function AutoEditDialog() {
                 </option>
               ))}
             </select>
-            <Toggle
-              checked={direct && claudeReady(settings)}
-              disabled={!claudeReady(settings)}
-              onChange={setDirect}
-              label="Claude đạo diễn toàn bộ (chữ, sticker, chuyển cảnh, màu, lời kêu gọi)"
-            />
+            {mode === 'script' ? (
+              <Toggle
+                checked={direct && claudeReady(settings)}
+                disabled={!claudeReady(settings)}
+                onChange={setDirect}
+                label="Claude đạo diễn toàn bộ (chữ, sticker, chuyển cảnh, màu, lời kêu gọi)"
+              />
+            ) : (
+              <Toggle
+                checked={montageClaude && claudeReady(settings)}
+                disabled={!claudeReady(settings)}
+                onChange={setMontageClaude}
+                label={claudeReady(settings) ? 'Claude xem & hiểu từng clip, chọn khoảnh khắc, lên mạch kể' : 'Kết nối Claude để AI xem hiểu clip (không có: chọn theo chuyển động)'}
+              />
+            )}
           </div>
+          {mode === 'montage' && (
+            <div style={{ display: 'flex', gap: 18, flexWrap: 'wrap' }}>
+              <Toggle checked={montageTitle} onChange={setMontageTitle} label="Chữ mở đầu & lời kêu gọi cuối" />
+              <Toggle checked={montageSfx} onChange={setMontageSfx} label="Whoosh ở chuyển cảnh" />
+              <Toggle checked={keepAudio} onChange={setKeepAudio} label="Giữ tiếng gốc của clip (nhỏ dưới nhạc)" />
+            </div>
+          )}
+          {mode === 'script' && (
           <div style={{ display: 'flex', gap: 18, flexWrap: 'wrap' }}>
             <Toggle checked={useLlm} onChange={setUseLlm} label="AI đọc hiểu kịch bản (LLM)" />
             <Toggle checked={genFootage} onChange={setGenFootage} label="Tự tạo/tìm footage khi thiếu hoặc kịch bản yêu cầu" />
             <Toggle checked={useVision} onChange={setUseVision} label="AI thị giác xem nội dung media" />
             <Toggle checked={smartSegments} onChange={setSmartSegments} label="Chọn đoạn đẹp trong video dài" />
           </div>
-          {style?.pacing.beatSync && <div className="hint" style={{ marginTop: 6 }}>Kiểu edit này cắt cảnh theo nhịp nhạc nền (nếu có file nhạc trong thư mục media).</div>}
+          )}
+          {mode === 'script' && style?.pacing.beatSync && <div className="hint" style={{ marginTop: 6 }}>Kiểu edit này cắt cảnh theo nhịp nhạc nền (nếu có file nhạc trong thư mục media).</div>}
         </div>
       </div>
       {(running || log.length > 0) && (
         <div ref={progressRef}>
           <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 6 }}>
-            <b>{running ? STAGE_LABEL[log[log.length - 1]?.stage ?? 'ingest'] ?? 'Đang xử lý' : 'Nhật ký'}</b>
+            <b>{running ? stageLabel[log[log.length - 1]?.stage ?? 'ingest'] ?? 'Đang xử lý' : 'Nhật ký'}</b>
             <span className="timecode">{Math.round(progress * 100)}%</span>
           </div>
           <div className="progress">
@@ -572,7 +695,7 @@ export function AutoEditDialog() {
           <div className="log" ref={logRef} style={{ marginTop: 8 }}>
             {log.map((l, i) => (
               <div key={i} className={l.level}>
-                <span className="stage">[{STAGE_LABEL[l.stage] ?? l.stage}]</span> {l.message}
+                <span className="stage">[{stageLabel[l.stage] ?? l.stage}]</span> {l.message}
               </div>
             ))}
           </div>

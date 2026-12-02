@@ -52,6 +52,13 @@ export async function onMusicDownloaded(d: MusicDownload): Promise<void> {
   try {
     const [pr] = await api.media.probe([d.path])
     if (!pr) return
+    if (d.sfx) {
+      const asset = assetFromProbe(pr.path, 'audio', { ...pr.meta, hasVideo: false }, { type: 'stock', provider: d.sourceId, license: d.license, ...(d.pageUrl ? { sourceUrl: d.pageUrl } : {}), createdAt: new Date().toISOString() }, { tags: ['sfx'] })
+      asset.rights = { status: 'licensed', basis: 'license', note: d.license, checkedAt: new Date().toISOString() }
+      editor().apply('Thêm SFX từ thư viện', (p) => void addAsset(p, asset))
+      editor().notify(`Đã thêm SFX "${asset.name}" từ ${d.sourceName} — có trong tab SFX (SFX của tôi) và tab Âm thanh.`, 'success')
+      return
+    }
     const src = musicSource(d.sourceId)
     const asset = assetFromProbe(pr.path, 'audio', pr.meta, {
       type: 'stock',

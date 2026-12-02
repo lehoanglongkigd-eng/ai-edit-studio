@@ -3,7 +3,7 @@
  * Dùng chung công thức với Export (render-model, aspect) nên preview ≈ video xuất.
  */
 import { kenBurnsAt, placeRect } from '@shared/aspect'
-import type { Asset, EffectClip, Project, Track } from '@shared/schema/project'
+import type { Asset, AudioFxType, EffectClip, Project, Track } from '@shared/schema/project'
 import { clipEnd } from '@shared/timeline/ops'
 import { spanStateAt, textStateAt, visualSpans, volumeAt, type VisualSpan } from '@shared/timeline/render-model'
 import { rasterizeAt } from './textRaster'
@@ -11,8 +11,12 @@ import { GLITCH_SHIFT, maskPath } from '@shared/timeline/transitions'
 import { bwContrast, colorMatrix, glowOpacity, glowSigma1080, grainAlpha, letterboxBar, rgbSplitPx, shakeAt, shakeZoom } from '@shared/timeline/effects'
 import { colorFilter, grainTile, matrixFilter, rgbSplitFilter } from './svgFx'
 import { vignetteAngle } from '@shared/color'
+import { isNeutralHsl } from '@shared/hsl'
+import { hslPass } from './lutGL'
 
 type Resolve = (a: Asset) => string
+/** URL file âm thanh đã áp hiệu ứng (null = chưa sẵn sàng → phát tiếng gốc) */
+type FxResolve = (a: Asset, fx: AudioFxType) => string | null
 
 export class MediaPool {
   private videos = new Map<string, HTMLVideoElement>()
@@ -89,7 +93,7 @@ export class MediaPool {
 const LOOKAHEAD_US = 2_000_000
 
 /** Đồng bộ thời gian/âm lượng của media với đầu phát */
-export function syncMedia(p: Project, t: number, playing: boolean, pool: MediaPool, resolve: Resolve, spans: VisualSpan[]): void {
+export function syncMedia(p: Project, t: number, playing: boolean, pool: MediaPool, resolve: Resolve, spans: VisualSpan[], fxResolve?: FxResolve): void {
   const keep = new Set<string>()
   const assets = new Map(p.assets.map((a) => [a.id, a]))
   for (const s of spans) {
@@ -103,10 +107,23 @@ export function syncMedia(p: Project, t: number, playing: boolean, pool: MediaPo
     const v = pool.video(c.id, resolve(asset))
     const active = t >= s.showStart
     const target = (c.sourceIn + (Math.max(t, s.showStart) - c.start) * c.speed) / 1e6
-    v.muted = c.muted || s.track.muted || t >= clipEnd(c)
-    v.volume = Math.max(0, Math.min(1, volumeAt(c, Math.max(0, t - c.start)) * s.track.volume))
+    const muted = c.muted || s.track.muted || t >= clipEnd(c)
+    const volume = Math.max(0, Math.min(1, volumeAt(c, Math.max(0, t - c.start)) * s.track.volume))
+    // có hiệu ứng âm thanh: tắt tiếng video, phát file đã xử lý song song
+    const fxSrc = c.audioFx && c.audioFx !== 'none' && asset.meta.hasAudio && fxResolve ? fxResolve(asset, c.audioFx) : null
+    v.muted = fxSrc ? true : muted
+    v.volume = volume
     v.playbackRate = c.speed
     syncElement(v, target, playing && active)
+    if (fxSrc) {
+      const key = `${c.id}#fx`
+      keep.add(key)
+      const a = pool.audio(key, fxSrc)
+      a.muted = muted
+      a.volume = volume
+      a.playbackRate = c.speed
+      syncElement(a, target, playing && active)
+    }
   }
   for (const track of p.tracks) {
     if (track.type !== 'audio') continue
@@ -117,7 +134,8 @@ export function syncMedia(p: Project, t: number, playing: boolean, pool: MediaPo
       const asset = assets.get(c.assetId)
       if (!asset) continue
       keep.add(c.id)
-      const a = pool.audio(c.id, resolve(asset))
+      const fxSrc = c.audioFx && c.audioFx !== 'none' && fxResolve ? fxResolve(asset, c.audioFx) : null
+      const a = pool.audio(c.id, fxSrc ?? resolve(asset))
       const active = t >= c.start
       const local = Math.max(0, t - c.start)
       const target = (c.sourceIn + local * c.speed) / 1e6
@@ -209,6 +227,15 @@ export function drawFrame(ctx: CanvasRenderingContext2D, p: Project, t: number, 
             source = img
             sw = img.naturalWidth
             sh = img.naturalHeight
+          }
+        }
+        // HSL theo dải màu: đổi màu nguồn bằng WebGL2 (cùng LUT với file .cube khi xuất)
+        if (source && c.color?.hsl && !isNeutralHsl(c.color.hsl)) {
+          const g = hslPass(source as TexImageSource, sw, sh, c.color.hsl)
+          if (g) {
+            source = g
+            sw = g.width
+            sh = g.height
           }
         }
         const tf = st.transform

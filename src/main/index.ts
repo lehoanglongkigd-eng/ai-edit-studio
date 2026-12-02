@@ -3,6 +3,7 @@
  * Renderer chạy cô lập (contextIsolation + sandbox, không nodeIntegration);
  * mọi truy cập file/FFmpeg/AI đi qua IPC đã khai báo trong @shared/ipc.
  */
+import { APP_NAME } from '@shared/app'
 import { existsSync } from 'node:fs'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
@@ -36,7 +37,7 @@ function createWindow(): BrowserWindow {
     minHeight: 680,
     show: false,
     backgroundColor: '#0e0e11',
-    title: 'AI Edit Studio',
+    title: APP_NAME,
     titleBarStyle: isMac ? 'hiddenInset' : 'hidden',
     trafficLightPosition: { x: 14, y: 13 },
     titleBarOverlay: isMac ? undefined : { color: '#141417', symbolColor: '#d4d4d8', height: 42 },
@@ -60,7 +61,7 @@ function createWindow(): BrowserWindow {
       buttons: ['Lưu', 'Không lưu', 'Huỷ'],
       defaultId: 0,
       cancelId: 2,
-      title: 'AI Edit Studio',
+      title: APP_NAME,
       message: 'Dự án có thay đổi chưa lưu.',
       detail: 'Bạn muốn lưu trước khi đóng?',
     })
@@ -91,7 +92,7 @@ function buildMenu(): void {
       ...(isMac
         ? [
             {
-              label: app.name,
+              label: APP_NAME,
               submenu: [
                 { role: 'about' as const },
                 { label: 'Kiểm tra cập nhật…', click: () => checkForUpdatesFromMenu() },
@@ -126,6 +127,7 @@ app.on('open-file', (ev, file) => {
 })
 
 app.whenReady().then(async () => {
+  app.setAboutPanelOptions({ applicationName: APP_NAME, applicationVersion: app.getVersion(), copyright: 'Nguồn Sống Việt' })
   const settings = await loadSettings()
   for (const dir of [paths.cache, paths.projectsDir(settings)]) {
     await mkdir(dir, { recursive: true }).catch(() => undefined)

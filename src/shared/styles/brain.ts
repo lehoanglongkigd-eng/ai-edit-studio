@@ -10,7 +10,7 @@ export function brainFile(styles: EditingStyle[], appVersion: string): string {
 
 export function parseBrainFile(text: string): EditingStyle[] {
   const j = JSON.parse(text) as { format?: string; styles?: unknown[] }
-  if (j.format !== BRAIN_FORMAT || !Array.isArray(j.styles)) throw new Error('Không phải file bộ não của AI Edit Studio.')
+  if (j.format !== BRAIN_FORMAT || !Array.isArray(j.styles)) throw new Error('Không phải file bộ não của NSV Edit.')
   const out: EditingStyle[] = []
   for (const s of j.styles) {
     const p = EditingStyleSchema.safeParse(s)

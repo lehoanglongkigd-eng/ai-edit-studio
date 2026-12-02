@@ -2,7 +2,7 @@
  * HỢP ĐỒNG IPC giữa Renderer (UI) ↔ Main (Node/FFmpeg/AI).
  * Renderer chỉ gọi qua `window.studio` (contextBridge) — không có quyền Node trực tiếp.
  */
-import type { AspectRatio, Asset, AssetEye, AssetKind, AssetMeta, Clip, MusicRights, Project, WordTiming } from './schema/project'
+import type { AspectRatio, Asset, AudioFxType, AssetEye, AssetKind, AssetMeta, Clip, MusicRights, Project, WordTiming } from './schema/project'
 import type { PublicSettings, SettingsUpdate } from './schema/settings'
 import type { EditingStyle } from './schema/style'
 import type { ObservedStats } from './styles/learn'
@@ -175,6 +175,26 @@ export interface AutoEditRequest {
   brandId?: string
   /** Claude đạo diễn toàn bộ: chữ trên màn hình, sticker, chuyển cảnh, màu từng cảnh, lời kêu gọi cuối */
   direct?: boolean
+  /** 'script' (mặc định) = dựng theo kịch bản + voice · 'montage' = CHỈ NHẠC + VIDEO, AI tự hiểu clip & cắt khoảnh khắc */
+  mode?: 'script' | 'montage'
+  montage?: MontageOptions
+}
+
+export interface MontageOptions {
+  /** file nhạc (bỏ trống = tự tìm file nhạc trong thư mục media) */
+  musicPath?: string
+  /** độ dài mong muốn (giây); 0/bỏ trống = tự chọn theo nội dung & nhạc */
+  durationSec?: number
+  /** gợi ý chủ đề (vd "nấu bò kho") — AI vẫn tự xem hiểu clip */
+  topic?: string
+  /** Claude xem & hiểu từng clip (mặc định bật khi đã kết nối) */
+  useClaude?: boolean
+  /** whoosh ở chuyển cảnh */
+  sfx?: boolean
+  /** chữ mở đầu + lời kêu gọi cuối do Claude viết */
+  title?: boolean
+  /** giữ tiếng gốc của clip (nhỏ, dưới nhạc) */
+  keepOriginalAudio?: boolean
 }
 
 export type DirectorStage = 'ingest' | 'script' | 'voice' | 'plan' | 'footage' | 'assemble' | 'done'
@@ -293,6 +313,13 @@ export interface ReferenceAnalysis {
 }
 
 /** Bài nhạc vừa tải về từ thư viện nhạc trong app */
+/** SFX của tôi (file trong thư viện) */
+export interface SfxFile {
+  path: string
+  name: string
+  addedAt: number
+}
+
 export interface MusicDownload {
   path: string
   sourceId: string
@@ -300,6 +327,8 @@ export interface MusicDownload {
   license: string
   pageUrl?: string
   isAudio: boolean
+  /** tải từ kho SFX (Pixabay Sound Effects) → nằm trong SFX của tôi */
+  sfx?: boolean
 }
 
 export interface CopyStyleResult {
@@ -372,6 +401,8 @@ export interface StudioApi {
     proxyStats(): Promise<{ count: number; bytes: number }>
     /** Xoá toàn bộ proxy (dừng các proxy đang tạo); trả về số file đã xoá */
     proxyClear(): Promise<number>
+    /** Preview hiệu ứng âm thanh: file nguồn đã áp hiệu ứng (cache) */
+    audioFx(path: string, fx: AudioFxType): Promise<string>
     /** Đường dẫn thật của file kéo-thả (Electron webUtils) */
     pathForFile(file: File): string
   }
@@ -434,6 +465,15 @@ export interface StudioApi {
     checkRights(list: { path: string; license?: string; provider?: string }[], fingerprint: boolean): Promise<{ rights: MusicRights[]; errors: string[] }>
     onDownloaded(cb: (d: MusicDownload) => void): () => void
   }
+  /** Kho SFX: dựng sẵn (tạo bằng FFmpeg), SFX của tôi */
+  sfx: {
+    /** đường dẫn file .wav của SFX dựng sẵn (tạo lần đầu) */
+    ensure(id: string): Promise<string>
+    listMine(): Promise<SfxFile[]>
+    /** không truyền file → mở hộp chọn file */
+    importFiles(files?: string[]): Promise<SfxFile[]>
+    remove(path: string): Promise<void>
+  }
   /** Thư viện của tôi: kiểu chữ, template, bộ nhận diện thương hiệu, sticker */
   library: {
     list(kind: LibraryKind): Promise<unknown[]>
@@ -484,6 +524,11 @@ export const IPC = {
   mediaProxies: 'media:proxies',
   mediaProxyStats: 'media:proxy-stats',
   mediaProxyClear: 'media:proxy-clear',
+  mediaAudioFx: 'media:audio-fx',
+  sfxEnsure: 'sfx:ensure',
+  sfxListMine: 'sfx:list-mine',
+  sfxImport: 'sfx:import',
+  sfxRemove: 'sfx:remove',
   proxyReady: 'media:proxyReady',
   scriptVariants: 'ai:scriptVariants',
   asrDetect: 'ai:asrDetect',

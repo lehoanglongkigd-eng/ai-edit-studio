@@ -2,13 +2,14 @@ import { loadProjectFonts, onFontsLoaded } from '../lib/fonts'
 import { Pause, Play, SkipBack, SkipForward, Scan } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ASPECT_PRESETS } from '@shared/aspect'
-import type { AspectRatio } from '@shared/schema/project'
+import type { AspectRatio, Asset, AudioFxType } from '@shared/schema/project'
 import { formatTimecode, frameUs } from '@shared/time'
 import { projectDuration, setAspectRatio } from '@shared/timeline/ops'
 import { visualSpans } from '@shared/timeline/render-model'
 import { expandMotions } from '@shared/motion'
 import { absPath } from '../api'
 import { usePreviewResolver } from '../lib/proxy'
+import { fxSource } from '../lib/audioFx'
 import { MediaPool, drawFrame, syncMedia } from '../lib/compositor'
 import { editor, useEditor } from '../store/editor'
 import { Stage } from './Stage'
@@ -39,6 +40,7 @@ export function Player() {
   const spans = useMemo(() => visualSpans(view), [view])
   // proxy nhẹ cho video nặng (nếu đã tạo xong), không thì file gốc
   const resolve = usePreviewResolver()
+  const fxResolve = useCallback((a: Asset, fx: AudioFxType) => fxSource(absPath(a, file), fx), [file])
   const proxyCount = useEditor((s) => (s.proxyMode !== 'off' ? project.assets.filter((a) => a.kind === 'video' && a.proxy !== 'off' && s.proxies[absPath(a, file)]).length : 0))
   const proxyQueued = useEditor((s) => (s.proxyMode !== 'off' ? s.proxyQueued : 0))
   const proxyView = useEditor((s) => s.proxyView)
@@ -65,9 +67,9 @@ export function Player() {
       const ctx = cv.getContext('2d')
       if (!ctx) return
       drawFrame(ctx, view, t, pool, resolve, spans, { labels: true, scale: PREVIEW_SCALE })
-      syncMedia(view, t, isPlaying, pool, resolve, spans)
+      syncMedia(view, t, isPlaying, pool, resolve, spans, fxResolve)
     },
-    [view, pool, resolve, spans],
+    [view, pool, resolve, spans, fxResolve],
   )
 
   useEffect(() => {

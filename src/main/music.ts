@@ -7,16 +7,22 @@ import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { extname, join } from 'node:path'
 import { BrowserWindow, ipcMain, session, shell, type IpcMainInvokeEvent, type WebContents } from 'electron'
+import { APP_NAME } from '@shared/app'
 import { IPC, type MusicDownload } from '@shared/ipc'
-import { assessRights, musicSource, type SongMatch } from '@shared/music'
+import { assessRights, musicSource as findMusic, type SongMatch } from '@shared/music'
+import { SFX_SOURCES } from '@shared/sfx'
 import type { MusicRights } from '@shared/schema/project'
 import { runFfmpegCapture, runFfprobeJson, type FfmpegBins } from './media/ffmpeg'
 import { allowPath } from './protocol'
+import { sfxMineDir } from './sfx'
 import { getSecret, paths } from './store'
 
 const PARTITION = 'persist:music-library'
 const AUDIO_EXT = new Set(['.mp3', '.wav', '.m4a', '.aac', '.flac', '.ogg', '.opus'])
 export const musicDir = (): string => join(paths.userData, 'library', 'music')
+const isSfxSource = (id: string | undefined): boolean => SFX_SOURCES.some((s) => s.id === id)
+/** nguồn nhạc hoặc kho SFX (dùng chung cửa sổ thư viện) */
+const musicSource = (id: string | undefined): { name: string; url: string; license: string } | undefined => findMusic(id) ?? SFX_SOURCES.find((s) => s.id === id)
 
 /** Cửa sổ thư viện đang mở → giao diện nhận file tải về + nguồn */
 const windows = new Map<number, { sourceId: string; owner: WebContents }>()
@@ -45,7 +51,8 @@ function hookSession(): void {
   ses.on('will-download', (_e, item, wc) => {
     const host = wc ? BrowserWindow.fromWebContents(wc) : null
     const info = host ? windows.get(host.id) : undefined
-    const dir = musicDir()
+    const sfx = isSfxSource(info?.sourceId)
+    const dir = sfx ? sfxMineDir() : musicDir()
     void mkdir(dir, { recursive: true }).catch(() => undefined)
     const target = uniquePath(dir, item.getFilename())
     item.setSavePath(target)
@@ -55,7 +62,7 @@ function hookSession(): void {
       allowPath(dir)
       const src = musicSource(info.sourceId)
       const isAudio = AUDIO_EXT.has(extname(target).toLowerCase())
-      const msg: MusicDownload = { path: target, sourceId: info.sourceId, sourceName: src?.name ?? info.sourceId, license: src?.license ?? '', pageUrl, isAudio }
+      const msg: MusicDownload = { path: target, sourceId: info.sourceId, sourceName: src?.name ?? info.sourceId, license: src?.license ?? '', pageUrl, isAudio, ...(sfx ? { sfx: true } : {}) }
       info.owner.send(IPC.musicDownloaded, msg)
     })
   })
@@ -78,7 +85,7 @@ export function openMusicLibrary(e: IpcMainInvokeEvent, sourceId: string): void 
   const owner = e.sender
   const parent = BrowserWindow.fromWebContents(owner) ?? undefined
   const prefs = { partition: PARTITION, contextIsolation: true, sandbox: true, nodeIntegration: false }
-  const w = new BrowserWindow({ width: 1240, height: 860, title: `${src.name} — AI Edit Studio`, parent, autoHideMenuBar: true, webPreferences: prefs })
+  const w = new BrowserWindow({ width: 1240, height: 860, title: `${src.name} — ${APP_NAME}`, parent, autoHideMenuBar: true, webPreferences: prefs })
   windows.set(w.id, { sourceId, owner })
   const id = w.id
   w.on('closed', () => windows.delete(id))

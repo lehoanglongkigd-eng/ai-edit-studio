@@ -7,8 +7,10 @@
  * và `@shared/aspect` với Preview.
  */
 import { ffmpegColorFilters } from '@shared/color'
+import { isNeutralHsl } from '@shared/hsl'
+import { audioFxFilters } from '@shared/audiofx'
 import { even, kenBurnsAt, placeRect, resolveLayout } from '@shared/aspect'
-import type { Asset, AudioClip, EffectClip, Project, TextClip, Track, VideoClip } from '@shared/schema/project'
+import type { Asset, AudioClip, EffectClip, HslAdjust, Project, TextClip, Track, VideoClip } from '@shared/schema/project'
 import { keyframeExpr } from '@shared/timeline/keyframes'
 import { clipEnd } from '@shared/timeline/ops'
 import {
@@ -155,7 +157,7 @@ export function buildVideoJob(
   win: Window,
   resolvePath: (a: Asset) => string,
   overlays: Map<string, OverlayFile>,
-  opts: { hwDecode?: string | null; decodeThreads?: number } = {},
+  opts: { hwDecode?: string | null; decodeThreads?: number; lutFile?: (adj: HslAdjust) => string | null } = {},
 ): VideoJob {
   const W = p.settings.width
   const H = p.settings.height
@@ -255,6 +257,11 @@ export function buildVideoJob(
       )
     } else if (!stillOnce) {
       f.push(`scale=${dw}:${dh}:flags=bicubic,setsar=1`)
+    }
+    // HSL theo dải màu (LUT 3D) — trước các chỉnh màu khác, cùng thứ tự với Preview
+    if (c.color?.hsl && opts.lutFile && !isNeutralHsl(c.color.hsl)) {
+      const lut = opts.lutFile(c.color.hsl)
+      if (lut) f.push(`lut3d=file=${ffQuotePath(lut)}:interp=trilinear`)
     }
     f.push(...ffmpegColorFilters(c.color))
     f.push('format=rgba')
@@ -436,6 +443,15 @@ export function buildVideoJob(
   return { inputArgs, graph: lines.join(';\n'), outLabel: 'vout', inputCount: inputIndex, frames }
 }
 
+/**
+ * Đường dẫn file làm giá trị tham số bộ lọc FFmpeg. Thoát 2 tầng: tầng tham số (\ ' :) rồi tầng đồ thị (\ ' [ ] , ;).
+ * Đổi \ → / để ổ "C:\…" trên Windows vẫn đúng.
+ */
+export function ffQuotePath(p: string): string {
+  const opt = p.replace(/\\/g, '/').replace(/[\\':]/g, (m) => `\\${m}`)
+  return opt.replace(/[\\'[\],;]/g, (m) => `\\${m}`)
+}
+
 export interface AudioJob {
   inputArgs: string[]
   graph: string | null
@@ -488,7 +504,10 @@ export function buildAudioJob(
       const vol = src.keyframes?.volume?.length
         ? `volume='${keyframeExpr(src.keyframes.volume, 't', (v) => v * track.volume)}':eval=frame`
         : `volume=${N(src.volume * track.volume)}`
-      const f: string[] = ['asetpts=PTS-STARTPTS', ...atempoChain(src.speed), vol]
+      // hiệu ứng âm thanh chạy trên thời gian NGUỒN (trước đổi tốc độ) — giống file "nướng" cho Preview; cắt đuôi vang
+      const fx = audioFxFilters(src.audioFx)
+      const fxChain = fx.length ? [...fx, `atrim=end=${S(dur * src.speed)}`, 'asetpts=PTS-STARTPTS'] : []
+      const f: string[] = ['asetpts=PTS-STARTPTS', ...fxChain, ...atempoChain(src.speed), vol]
       if (src.type === 'audio') {
         if (src.fadeIn > 0) f.push(`afade=t=in:st=0:d=${S(Math.min(src.fadeIn, dur))}`)
         if (src.fadeOut > 0) f.push(`afade=t=out:st=${S(Math.max(0, dur - src.fadeOut))}:d=${S(Math.min(src.fadeOut, dur))}`)

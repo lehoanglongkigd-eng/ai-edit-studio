@@ -58,7 +58,7 @@ export async function installUpdate(save: () => Promise<void>): Promise<void> {
 export async function openUpdateDownload(): Promise<void> {
   try {
     await api.update.openDownload()
-    editor().notify('Đang tải bộ cài bản mới bằng trình duyệt. Mở file .dmg → kéo AI Edit Studio vào Applications → chọn "Thay thế". Dự án, kiểu edit và cài đặt được giữ nguyên.', 'info')
+    editor().notify('Đang tải bộ cài bản mới bằng trình duyệt. Mở file .dmg → kéo NSV Edit vào Applications → chọn "Thay thế". Dự án, kiểu edit và cài đặt được giữ nguyên.', 'info')
   } catch (e) {
     editor().notify(cleanError(e), 'error')
   }

@@ -7,7 +7,8 @@ import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { cpus } from 'node:os'
 import { dirname, join } from 'node:path'
 import type { ExportQuality, HwInfo, TextOverlay } from '@shared/ipc'
-import type { Asset, Project } from '@shared/schema/project'
+import type { Asset, HslAdjust, Project } from '@shared/schema/project'
+import { cubeFile, hslKey, isNeutralHsl } from '@shared/hsl'
 import { projectDuration } from '@shared/timeline/ops'
 import { filterScriptArgs, runFfmpeg, type FfmpegBins } from '../media/ffmpeg'
 import { buildAudioJob, buildVideoJob, countInputs, planWindows, type OverlayFile, type Window } from './graph'
@@ -115,6 +116,21 @@ export async function exportProject(o: ExportOptions): Promise<string> {
     audioTask.catch(() => undefined) // lỗi được ném lại khi chờ bên dưới
     report(0.02, 'Đang trộn âm thanh & dựng hình…')
 
+    // HSL theo dải màu → mỗi bộ HSL khác nhau một file LUT .cube
+    const luts = new Map<string, string>()
+    await mkdir(join(o.tmpDir, 'lut'), { recursive: true })
+    for (const t of p.tracks)
+      for (const c of t.clips) {
+        const hsl = c.type === 'video' || c.type === 'image' ? c.color?.hsl : undefined
+        if (!hsl || isNeutralHsl(hsl)) continue
+        const key = hslKey(hsl)
+        if (luts.has(key)) continue
+        const file = join(o.tmpDir, 'lut', `hsl-${key}.cube`)
+        await writeFile(file, cubeFile(hsl))
+        luts.set(key, file)
+      }
+    const lutFile = (adj: HslAdjust): string | null => luts.get(hslKey(adj)) ?? null
+
     // 3) Video theo khúc — dựng SONG SONG nhiều khúc (ffmpeg dựng hình gần như chỉ dùng 1 nhân CPU cho mỗi tiến trình)
     const fps = p.settings.fps
     const cores = Math.max(1, cpus().length)
@@ -140,7 +156,7 @@ export async function exportProject(o: ExportOptions): Promise<string> {
       const script = join(o.tmpDir, `chunk_${String(i).padStart(4, '0')}.ffgraph`)
       const encode = async (): Promise<void> => {
         doneUs[i] = 0
-        const job = buildVideoJob(p, w, o.resolvePath, overlays, { hwDecode, decodeThreads })
+        const job = buildVideoJob(p, w, o.resolvePath, overlays, { hwDecode, decodeThreads, lutFile })
         await writeFile(script, job.graph)
         await runFfmpeg(
           o.bins,

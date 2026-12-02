@@ -1,6 +1,8 @@
 import { Cpu, Download, FilePlus2, FolderOpen, Save, Sparkles } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { APP_NAME } from '@shared/app'
 import { ASPECT_PRESETS } from '@shared/aspect'
+import appLogo from './assets/app-logo.png'
 import type { AppInfo, RecentProject, RecoveryItem } from '@shared/ipc'
 import type { AspectRatio } from '@shared/schema/project'
 import { frameUs } from '@shared/time'
@@ -87,7 +89,8 @@ function TopBar({ platform }: { platform: string }) {
   return (
     <div className={`topbar ${platform === 'darwin' ? 'mac' : platform === 'win32' ? 'win' : ''}`}>
       <div className="brand">
-        <div className="brand-logo">▶</div>AI Edit Studio
+        <img className="app-logo" src={appLogo} alt="" />
+        {APP_NAME}
       </div>
       <div className="no-drag" style={{ display: 'flex', gap: 2, marginLeft: 8 }}>
         <button className="icon-btn" title="Dự án mới" onClick={() => confirmDiscard() && editor().close()}>
@@ -135,7 +138,7 @@ function Welcome({ info }: { info: AppInfo | null }) {
   return (
     <div className="welcome">
       <div className="welcome-inner">
-        <h1>Chào mừng đến AI Edit Studio</h1>
+        <h1>Chào mừng đến {APP_NAME}</h1>
         <div className="sub">AI dựng toàn bộ video từ kịch bản + media + voice, rồi bạn chỉnh sửa hậu kỳ trên timeline quen thuộc như CapCut.</div>
         <div className="big-cards">
           <div className="big-card hero" onClick={() => editor().set('dialog', 'autoEdit')}>

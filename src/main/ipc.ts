@@ -34,7 +34,7 @@ import {
 } from '@shared/ipc'
 import { resolveAssetPath } from '@shared/paths'
 import { EYE_VERSION } from '@shared/eye'
-import { ProjectSchema, validateProjectIntegrity, type AssetEye, type Project } from '@shared/schema/project'
+import { ProjectSchema, validateProjectIntegrity, type AssetEye, type AudioFxType, type Project } from '@shared/schema/project'
 import type { SettingsUpdate } from '@shared/schema/settings'
 import { EditingStyleSchema, type EditingStyle } from '@shared/schema/style'
 import { BUILTIN_STYLES } from '@shared/styles/builtins'
@@ -44,10 +44,11 @@ import { buildProviders } from './ai/providers/registry'
 import { readScriptFile, readScriptVariants } from './ai/script'
 import { detectWhisperCpp } from './ai/providers/whisper-detect'
 import { testClaude } from './ai/claude-check'
+import { APP_NAME } from '@shared/app'
 import { copyStyleFromVideo } from './ai/copystyle'
 import { resolveFfmpeg, type FfmpegBins } from './media/ffmpeg'
 import { runFfmpegCapture } from './media/ffmpeg'
-import { analyzeVideo, detectBeats, visionFrames, type VideoAnalysis } from './media/analyze'
+import { analyzeMotion, analyzeVideo, detectBeats, visionFrames, type MotionAnalysis, type VideoAnalysis } from './media/analyze'
 import { lookAt, type EyeServices } from './media/eye'
 import { computeWaveform, detectSceneCuts, kindFromExt, makeThumbnail, mapLimit, probeMedia, scanMediaFolder } from './media/probe'
 import { inspectVoiceSource, prepareARoll, prepareVoice } from './media/voice-prep'
@@ -56,8 +57,11 @@ import { allowPath } from './protocol'
 import { exportProject } from './render/exporter'
 import { detectHw } from './render/hw'
 import { ProxyQueue } from './media/proxy'
+import { bakeAudioFx } from './media/audiofx'
 import { listLibrary, registerLibraryIpc } from './library'
 import { registerMusicIpc } from './music'
+import { ensureSfx, registerSfxIpc } from './sfx'
+import { runMontage } from './ai/montage'
 import type { BrandKit } from '@shared/library'
 import {
   addRecent,
@@ -191,6 +195,7 @@ interface RecoveryData {
 export function registerIpc(): void {
   registerLibraryIpc()
   registerMusicIpc(bins)
+  registerSfxIpc(bins)
   ipcMain.handle(IPC.appInfo, async (): Promise<AppInfo> => {
     const s = await loadSettings()
     let ff: FfmpegBins | null = null
@@ -390,7 +395,7 @@ export function registerIpc(): void {
       const r = await dialog.showSaveDialog(win(e)!, {
         title: 'Lưu dự án',
         defaultPath: join(paths.projectsDir(s), safeName(project.name), 'project.json'),
-        filters: [{ name: 'Dự án AI Edit Studio', extensions: ['json'] }],
+        filters: [{ name: `Dự án ${APP_NAME}`, extensions: ['json'] }],
       })
       if (!r.filePath) return null
       target = r.filePath
@@ -446,7 +451,7 @@ export function registerIpc(): void {
       const r = await dialog.showOpenDialog(win(e)!, {
         title: 'Mở dự án',
         defaultPath: paths.projectsDir(s),
-        filters: [{ name: 'Dự án AI Edit Studio', extensions: ['json'] }],
+        filters: [{ name: `Dự án ${APP_NAME}`, extensions: ['json'] }],
         properties: ['openFile'],
       })
       target = r.filePaths[0]
@@ -541,15 +546,41 @@ export function registerIpc(): void {
       const b = await bins()
       const styles = await listStyles()
       const style = styles.find((s) => s.id === req.styleId) ?? styles[0]
-      const scriptText = req.scriptText?.trim() ? req.scriptText : req.scriptPath ? await readScriptFile(req.scriptPath, req.scriptVariant ?? 0) : ''
+      const montage = req.mode === 'montage'
+      const scriptText = montage ? '' : req.scriptText?.trim() ? req.scriptText : req.scriptPath ? await readScriptFile(req.scriptPath, req.scriptVariant ?? 0) : ''
       const stamp = localStamp(new Date())
       const projectDir = req.projectDir ? resolve(req.projectDir) : join(paths.projectsDir(settings), `${safeName(req.projectName)}-${stamp}`)
       req.mediaFolders.forEach(allowPath)
       req.mediaFiles.forEach((p) => allowPath(dirname(p)))
       req.voicePaths.forEach((p) => allowPath(dirname(p)))
+      if (req.montage?.musicPath) allowPath(dirname(req.montage.musicPath))
       allowPath(projectDir)
+      const brandKit = req.brandId ? ((await listLibrary('brands')) as BrandKit[]).find((x) => x.id === req.brandId) ?? null : null
+      if (montage) {
+        const key = await getSecret('anthropic')
+        const llm = settings.providers.llm
+        const model = llm.type === 'anthropic' ? llm.model : settings.providers.vision?.type === 'anthropic' ? settings.providers.vision.model : undefined
+        const { project, warnings } = await runMontage(
+          { req, style, projectDir, runId, brand: brandKit },
+          {
+            bins: b,
+            signal: ctrl.signal,
+            onProgress: (stage, progress, message, level = 'info') => send({ runId, stage, progress, message, level }),
+            motion: (p) => cached<MotionAnalysis>('motion', p, 'v1', () => analyzeMotion(b, p)),
+            beats: (p) => cached<BeatInfo>('beats', p, 'v1', () => detectBeats(b, p)),
+            claude: key ? { apiKey: key, model } : null,
+            sfx: (id) => ensureSfx(b, id),
+          },
+        )
+        const file = join(projectDir, 'project.json')
+        await writeFile(file, JSON.stringify(project, null, 2))
+        await writeFile(join(projectDir, 'project.ai-original.json'), JSON.stringify(project))
+        await addRecent({ name: project.name, file, updatedAt: project.updatedAt })
+        allowProjectAssets(project, file)
+        return { runId, project, file, warnings }
+      }
       const providers = await buildProviders(settings, await secretSnapshot(), b, style.footage.sourcePriority)
-      const brand = req.brandId ? ((await listLibrary('brands')) as BrandKit[]).find((x) => x.id === req.brandId) ?? null : null
+      const brand = brandKit
       if (req.direct && settings.providers.llm.type === 'none') throw new Error('Chế độ "Claude đạo diễn toàn bộ" cần kết nối Claude — dán API key ở thẻ Kết nối Claude.')
       const { project, warnings } = await runDirector(
         { req: { ...req, useLlm: req.useLlm || Boolean(req.direct) }, scriptText, style, projectDir, runId, brand },
@@ -726,5 +757,6 @@ export function registerIpc(): void {
     }
     return n
   })
+  ipcMain.handle(IPC.mediaAudioFx, async (_e, path: string, fx: AudioFxType) => bakeAudioFx(await bins(), paths.cache, path, fx))
   ipcMain.handle(IPC.reveal, (_e, p: string) => shell.showItemInFolder(p))
 }

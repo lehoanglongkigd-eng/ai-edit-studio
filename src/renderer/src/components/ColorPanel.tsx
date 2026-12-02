@@ -4,13 +4,15 @@
  * áp cho tất cả clip.
  */
 import { Copy, ClipboardPaste, Layers, RotateCcw } from 'lucide-react'
+import { useState } from 'react'
+import { HSL_BANDS, isNeutralHsl } from '@shared/hsl'
 import { COLOR_LOOKS, NEUTRAL_COLOR, applyLook, fullColor, isNeutralColor } from '@shared/color'
-import type { ColorAdjust, ImageClip, VideoClip } from '@shared/schema/project'
+import type { ColorAdjust, HslAdjust, HslBandId, ImageClip, VideoClip } from '@shared/schema/project'
 import { findClip, markUserModified } from '@shared/timeline/ops'
 import { editor, useEditor } from '../store/editor'
 import { Field, Section, Slider } from './ui'
 
-type Key = 'exposure' | 'brightness' | 'contrast' | 'highlights' | 'shadows' | 'temperature' | 'tint' | 'saturation' | 'hue' | 'fade' | 'vignette'
+type Key = 'exposure' | 'brightness' | 'contrast' | 'highlights' | 'shadows' | 'whites' | 'blacks' | 'temperature' | 'tint' | 'saturation' | 'hue' | 'fade' | 'vignette'
 
 const SLIDERS: { k: Key; label: string; min: number; max: number; step: number; fmt?: (v: number) => string; group: string }[] = [
   { k: 'exposure', label: 'Phơi sáng', min: -1.5, max: 1.5, step: 0.01, group: 'Ánh sáng' },
@@ -18,6 +20,8 @@ const SLIDERS: { k: Key; label: string; min: number; max: number; step: number; 
   { k: 'contrast', label: 'Tương phản', min: 0.5, max: 1.8, step: 0.01, group: 'Ánh sáng' },
   { k: 'highlights', label: 'Vùng sáng', min: -1, max: 1, step: 0.01, group: 'Ánh sáng' },
   { k: 'shadows', label: 'Vùng tối', min: -1, max: 1, step: 0.01, group: 'Ánh sáng' },
+  { k: 'whites', label: 'Trắng', min: -1, max: 1, step: 0.01, group: 'Ánh sáng' },
+  { k: 'blacks', label: 'Đen', min: -1, max: 1, step: 0.01, group: 'Ánh sáng' },
   { k: 'temperature', label: 'Nhiệt độ', min: -1, max: 1, step: 0.01, group: 'Màu' },
   { k: 'tint', label: 'Sắc độ', min: -1, max: 1, step: 0.01, group: 'Màu' },
   { k: 'saturation', label: 'Bão hoà', min: 0, max: 2, step: 0.01, group: 'Màu' },
@@ -124,9 +128,61 @@ export function ColorPanel({ clip }: { clip: VideoClip | ImageClip }) {
           </div>
         )
       })}
+      <HslEditor clip={clip} write={write} />
       <button className="btn sm" style={{ marginTop: 6, width: '100%' }} onClick={applyAll} title="Dùng cùng màu này cho mọi clip hình/video trong dự án">
         <Layers size={12} /> Áp màu này cho tất cả clip
       </button>
     </Section>
+  )
+}
+
+/** HSL theo dải màu: chọn dải (chấm màu) rồi chỉnh Tông / Bão hoà / Độ sáng của riêng dải đó */
+function HslEditor({ clip, write }: { clip: VideoClip | ImageClip; write: (label: string, color: ColorAdjust | undefined, key?: string) => void }) {
+  const [band, setBand] = useState<HslBandId>('red')
+  const hsl: HslAdjust = clip.color?.hsl ?? {}
+  const cur = hsl[band] ?? { h: 0, s: 0, l: 0 }
+  const info = HSL_BANDS.find((b) => b.id === band)!
+  const setHsl = (next: HslAdjust, label: string, key?: string): void => {
+    const clean: HslAdjust = {}
+    for (const b of HSL_BANDS) {
+      const v = next[b.id]
+      if (v && (Math.abs(v.h) > 1e-3 || Math.abs(v.s) > 1e-3 || Math.abs(v.l) > 1e-3)) clean[b.id] = v
+    }
+    const color: ColorAdjust = { ...NEUTRAL_COLOR, ...clip.color }
+    if (Object.keys(clean).length) color.hsl = clean
+    else delete color.hsl
+    write(label, color, key)
+  }
+  const set = (k: 'h' | 's' | 'l', v: number): void => setHsl({ ...hsl, [band]: { ...cur, [k]: v } }, `HSL ${info.label}`, `hsl-${band}-${k}`)
+  const pct = (v: number): string => `${v > 0 ? '+' : ''}${Math.round(v * 100)}`
+  return (
+    <>
+      <div className="color-group" style={{ display: 'flex', alignItems: 'center' }}>
+        <span style={{ flex: 1 }}>HSL</span>
+        {!isNeutralHsl(hsl) && (
+          <button className="btn sm ghost" title="Đặt lại HSL" onClick={() => setHsl({}, 'Đặt lại HSL')}>
+            <RotateCcw size={11} />
+          </button>
+        )}
+      </div>
+      <div className="hsl-bands">
+        {HSL_BANDS.map((b) => {
+          const v = hsl[b.id]
+          const changed = Boolean(v && (v.h || v.s || v.l))
+          return (
+            <button key={b.id} className={`hsl-dot ${band === b.id ? 'on' : ''} ${changed ? 'changed' : ''}`} style={{ background: b.swatch }} title={b.label} onClick={() => setBand(b.id)} />
+          )
+        })}
+      </div>
+      <Field label={`Tông · ${info.label}`}>
+        <Slider value={cur.h} min={-1} max={1} step={0.01} format={pct} parse={(s) => Number(s) / 100} onChange={(v) => set('h', v)} />
+      </Field>
+      <Field label="Bão hoà">
+        <Slider value={cur.s} min={-1} max={1} step={0.01} format={pct} parse={(s) => Number(s) / 100} onChange={(v) => set('s', v)} />
+      </Field>
+      <Field label="Độ sáng">
+        <Slider value={cur.l} min={-1} max={1} step={0.01} format={pct} parse={(s) => Number(s) / 100} onChange={(v) => set('l', v)} />
+      </Field>
+    </>
   )
 }

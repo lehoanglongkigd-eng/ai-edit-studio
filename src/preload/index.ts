@@ -54,6 +54,7 @@ const api: StudioApi = {
     onProxyReady: sub<ProxyEvent>(IPC.proxyReady),
     proxyStats: inv(IPC.mediaProxyStats),
     proxyClear: inv(IPC.mediaProxyClear),
+    audioFx: inv(IPC.mediaAudioFx),
     pathForFile: (file: File) => webUtils.getPathForFile(file),
   },
   project: {
@@ -99,6 +100,12 @@ const api: StudioApi = {
     openExternal: inv(IPC.musicOpenExternal),
     checkRights: inv(IPC.musicCheckRights),
     onDownloaded: sub<MusicDownload>(IPC.musicDownloaded),
+  },
+  sfx: {
+    ensure: inv(IPC.sfxEnsure),
+    listMine: inv(IPC.sfxListMine),
+    importFiles: inv(IPC.sfxImport),
+    remove: inv(IPC.sfxRemove),
   },
   library: {
     list: inv(IPC.libList),

@@ -30,7 +30,9 @@ const ARTIFACT_WIN = 'AI-Edit-Studio-${version}-win-${arch}.${ext}'
 /** @type {import('electron-builder').Configuration} */
 module.exports = {
   appId: 'vn.aieditstudio.app',
-  productName: 'AI Edit Studio',
+  // tên hiển thị (tên .app/.exe, Dock, lối tắt) — tên nội bộ trong package.json giữ "AI Edit Studio"
+  // để thư mục dữ liệu & key đã lưu không đổi; tên file bộ cài giữ AI-Edit-Studio-* cho bản cũ tự cập nhật được
+  productName: 'NSV Edit',
   copyright: 'Copyright © 2026',
   directories: {
     buildResources: 'build',
@@ -71,6 +73,6 @@ module.exports = {
     perMachine: false,
     allowToChangeInstallationDirectory: true,
     createDesktopShortcut: true,
-    shortcutName: 'AI Edit Studio',
+    shortcutName: 'NSV Edit',
   },
 }
