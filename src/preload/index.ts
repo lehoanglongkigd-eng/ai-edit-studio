@@ -78,6 +78,8 @@ const api: StudioApi = {
     generateFootage: inv(IPC.generateFootage),
     describeMedia: inv(IPC.describeMedia),
     redoScene: inv(IPC.redoScene),
+    scriptVariants: inv(IPC.scriptVariants),
+    detectWhisper: inv(IPC.asrDetect),
     onProgress: sub<ProgressEvent>(IPC.aiProgress),
   },
   render: {

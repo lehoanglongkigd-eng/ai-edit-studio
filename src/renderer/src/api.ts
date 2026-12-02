@@ -142,6 +142,8 @@ function mockApi(): StudioApi {
       generateFootage: async () => desktopOnly(),
       describeMedia: async () => desktopOnly(),
       redoScene: async () => desktopOnly(),
+      scriptVariants: async () => [],
+      detectWhisper: async () => null,
       onProgress: (cb) => {
         progressSubs.add(cb)
         return () => progressSubs.delete(cb)

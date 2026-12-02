@@ -1,8 +1,9 @@
-import { Clapperboard, FileText, FolderPlus, Mic, Plus, Sparkles, X } from 'lucide-react'
+import { AlertTriangle, Clapperboard, FileText, FolderPlus, Mic, Plus, Sparkles, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { ASPECT_PRESETS } from '@shared/aspect'
 import { newId } from '@shared/ids'
-import type { AutoEditRequest, ProgressEvent, VoiceMode, VoiceSourceInfo } from '@shared/ipc'
+import type { AutoEditRequest, ProgressEvent, ScriptVariantInfo, VoiceMode, VoiceSourceInfo } from '@shared/ipc'
+import type { PublicSettings } from '@shared/schema/settings'
 import type { AspectRatio } from '@shared/schema/project'
 import { api, cleanError, isDesktop } from '../api'
 import { editor, useEditor } from '../store/editor'
@@ -30,7 +31,8 @@ const STAGE_LABEL: Record<string, string> = {
 function Chip({ path, onRemove }: { path: string; onRemove: () => void }) {
   return (
     <span className="path-chip" title={path}>
-      <span>{path}</span>
+      {/* LRM hai đầu: ô hiển thị cắt chữ từ bên trái (rtl) nhưng dấu "/" vẫn đúng chỗ */}
+      <span>{`\u200E${path}\u200E`}</span>
       <X size={12} style={{ cursor: 'pointer', flex: '0 0 auto' }} onClick={onRemove} />
     </span>
   )
@@ -68,6 +70,11 @@ export function AutoEditDialog() {
   const [scriptPath, setScriptPath] = useState<string | null>(null)
   const [pasteMode, setPasteMode] = useState(!isDesktop)
   const [scriptText, setScriptText] = useState('')
+  const [variants, setVariants] = useState<ScriptVariantInfo[]>([])
+  const [variant, setVariant] = useState(0)
+  const [settings, setSettings] = useState<PublicSettings | null>(null)
+  const [whisper, setWhisper] = useState<{ binaryPath: string; modelPath: string } | null | undefined>(undefined)
+  const progressRef = useRef<HTMLDivElement>(null)
   const [folders, setFolders] = useState<string[]>([])
   const [files, setFiles] = useState<string[]>([])
   const [voices, setVoices] = useState<string[]>([])
@@ -111,13 +118,27 @@ export function AutoEditDialog() {
   useEffect(() => {
     logRef.current?.scrollTo(0, logRef.current.scrollHeight)
   }, [log])
+  // bấm "Bắt đầu dựng" → cuộn tới thanh tiến trình (nằm cuối hộp thoại)
+  useEffect(() => {
+    if (running) progressRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' })
+  }, [running])
+  useEffect(() => {
+    if (!isDesktop) return
+    void api.settings.get().then(setSettings, () => undefined)
+  }, [])
+  useEffect(() => {
+    // kịch bản bảng có thể chứa nhiều phương án → cho chọn
+    setVariants([])
+    setVariant(0)
+    if (scriptPath && isDesktop) void api.ai.scriptVariants(scriptPath).then(setVariants, () => undefined)
+  }, [scriptPath])
 
   const close = (): void => {
     if (running) return
     editor().set('dialog', null)
   }
   const pickScript = async (): Promise<void> => {
-    const f = await api.dialog.openFiles({ title: 'Chọn file kịch bản', filters: [{ name: 'Kịch bản', extensions: ['txt', 'md', 'docx', 'srt', 'vtt'] }] })
+    const f = await api.dialog.openFiles({ title: 'Chọn file kịch bản', filters: [{ name: 'Kịch bản', extensions: ['txt', 'md', 'docx', 'xlsx', 'srt', 'vtt'] }] })
     if (f[0]) {
       setScriptPath(f[0])
       setPasteMode(false)
@@ -133,6 +154,7 @@ export function AutoEditDialog() {
       runId,
       projectName: name.trim() || 'Video mới',
       scriptPath: pasteMode ? undefined : scriptPath ?? undefined,
+      scriptVariant: pasteMode ? undefined : variant,
       scriptText: pasteMode ? scriptText : undefined,
       mediaFolders: folders,
       mediaFiles: files,
@@ -163,6 +185,20 @@ export function AutoEditDialog() {
     }
   }
   const hasScript = pasteMode ? scriptText.trim().length > 0 : Boolean(scriptPath)
+  // nhiều clip quay có lời mà chưa bật nhận dạng giọng nói → AI không biết câu nào ở clip nào
+  const talkingClips = voices.filter((v) => voiceInfo[v]?.isVideo && voiceInfo[v]?.hasAudio && (voiceInfo[v]?.speechRatio ?? 0) >= 0.05).length
+  const needAsr = voiceMode === 'files' && arollOn && talkingClips >= 2 && settings?.providers.asr.type === 'none'
+  useEffect(() => {
+    if (needAsr && whisper === undefined) void api.ai.detectWhisper().then(setWhisper, () => setWhisper(null))
+  }, [needAsr, whisper])
+  const enableWhisper = async (): Promise<void> => {
+    if (!settings || !whisper) return
+    const { secrets: _has, ...cur } = settings
+    void _has
+    const r = await api.settings.update({ settings: { ...cur, providers: { ...cur.providers, asr: { type: 'whisper-cpp', binaryPath: whisper.binaryPath, modelPath: whisper.modelPath, language: 'vi' } } } })
+    setSettings(r)
+    editor().notify('Đã bật nhận dạng giọng nói (whisper.cpp) — AI sẽ chọn đúng câu, đúng lần quay theo kịch bản', 'success')
+  }
 
   return (
     <Modal
@@ -193,12 +229,25 @@ export function AutoEditDialog() {
           <h4>Kịch bản</h4>
           <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
             <button className="btn sm" onClick={() => void pickScript()} disabled={!isDesktop}>
-              <FileText size={13} /> Chọn file (.txt .md .docx .srt)
+              <FileText size={13} /> Chọn file (.docx .xlsx .txt .md .srt)
             </button>
             <Toggle checked={pasteMode} onChange={setPasteMode} label="Dán nội dung" />
             <input className="input" style={{ width: 220, marginLeft: 'auto' }} value={name} onChange={(e) => setName(e.target.value)} placeholder="Tên dự án" />
           </div>
           {!pasteMode && scriptPath && <Chip path={scriptPath} onRemove={() => setScriptPath(null)} />}
+          {!pasteMode && variants.length > 1 && (
+            <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: 6 }}>
+              <span className="hint" style={{ margin: 0 }}>File có {variants.length} kịch bản — dựng:</span>
+              <select className="select" style={{ flex: 1 }} value={variant} onChange={(e) => setVariant(Number(e.target.value))}>
+                {variants.map((v, i) => (
+                  <option key={i} value={i}>
+                    {v.title} · {v.scenes} phân cảnh
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+          {!pasteMode && variants.length === 1 && <div className="hint">Kịch bản dạng bảng · {variants[0].scenes} phân cảnh</div>}
           {pasteMode && (
             <textarea
               className="textarea"
@@ -282,6 +331,26 @@ export function AutoEditDialog() {
                 <Toggle checked={cleanVoice} onChange={setCleanVoice} label="Làm sạch giọng (lọc ồn, cân âm lượng)" />
                 <Toggle checked={compactPauses} onChange={setCompactPauses} label="Rút gọn khoảng lặng dài" />
               </div>
+              {needAsr && (
+                <div className="aroll-box warn">
+                  <div style={{ display: 'flex', gap: 8, alignItems: 'flex-start' }}>
+                    <AlertTriangle size={15} color="var(--warn)" style={{ flex: '0 0 auto', marginTop: 2 }} />
+                    <div>
+                      <b>Nên bật nhận dạng giọng nói</b>
+                      <div className="hint" style={{ marginTop: 2 }}>
+                        Bạn thêm {talkingClips} clip có lời nhưng chưa bật nhận dạng giọng nói, nên AI không biết câu nào nằm ở clip nào và sẽ ghép các clip theo thứ tự tên file (kể cả lần quay hỏng, quay lại). Bật để AI chọn đúng câu, đúng lần quay tốt nhất theo kịch bản.
+                      </div>
+                      {whisper ? (
+                        <button className="btn sm primary" style={{ marginTop: 6 }} onClick={() => void enableWhisper()}>
+                          Bật whisper.cpp (đã có trên máy)
+                        </button>
+                      ) : whisper === null ? (
+                        <div className="hint">Chưa thấy whisper.cpp trên máy — cài rồi chọn trong Cài đặt AI → Nhận dạng giọng nói.</div>
+                      ) : null}
+                    </div>
+                  </div>
+                </div>
+              )}
               {hasVideoVoice && (
                 <div className="aroll-box">
                   <Toggle checked={arollOn} onChange={setArollOn} label="Dùng luôn HÌNH người nói làm cảnh chính (A-roll)" />
@@ -331,7 +400,7 @@ export function AutoEditDialog() {
         </div>
       </div>
       {(running || log.length > 0) && (
-        <div>
+        <div ref={progressRef}>
           <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 6 }}>
             <b>{running ? STAGE_LABEL[log[log.length - 1]?.stage ?? 'ingest'] ?? 'Đang xử lý' : 'Nhật ký'}</b>
             <span className="timecode">{Math.round(progress * 100)}%</span>

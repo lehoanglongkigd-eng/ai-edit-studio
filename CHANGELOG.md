@@ -5,6 +5,13 @@ ghi chú phát hành trên GitHub và hiện trong app của người dùng ("C�
 
 ## [0.4.3] — chưa phát hành
 - Bộ cài Mac được ký ad-hoc: không còn báo "AI Edit Studio bị hỏng và không thể mở" khi tải về; lần đầu chỉ cần bấm **Vẫn mở** trong Cài đặt hệ thống → Quyền riêng tư & Bảo mật.
+- **A-roll chọn lần quay tốt nhất**: quay nhiều clip theo kịch bản (kể cả quay hỏng, quay lại) → AI nhận dạng lời nói, chọn đúng câu, đúng lần quay khớp kịch bản, cắt gọn đầu/cuối câu.
+- **Kịch bản dạng bảng** (Word .docx và **Excel .xlsx**): mỗi hàng là một phân cảnh, không còn biến tiêu đề cột/chỉ dẫn thành phụ đề; file có nhiều kịch bản → chọn kịch bản muốn dựng ngay trong hộp thoại.
+- Thêm nhiều clip tự quay mà chưa bật nhận dạng giọng nói → hộp thoại cảnh báo và có nút **Bật whisper.cpp** (app tự tìm whisper.cpp + model đã cài); Cài đặt AI cũng tự điền đường dẫn khi chọn whisper.cpp.
+- Sửa khung đen chớp giữa các clip trên track chính khi xuất video.
+- Nhạc nền ngắn hơn video → tự lặp cho đủ, không còn tắt nhạc trước khi hết video.
+- Ảnh không tên rõ ràng không còn bị chèn nhầm sản phẩm khác mã (A-091 dưới chữ của mã khác).
+- Đường dẫn file hiển thị đúng (dấu "/" không nhảy ra cuối); bấm dựng là tự cuộn tới tiến trình; hộp chọn file mở lại thư mục vừa chọn; tên thư mục dự án theo giờ máy thay vì giờ UTC.
 
 ## [0.4.2] — 2026-12-02
 Bản phát hành đầu tiên trên GitHub (gồm toàn bộ tính năng 0.4.0; v0.4.0 và v0.4.1 là các lần build thử bị lỗi, không có bộ cài).

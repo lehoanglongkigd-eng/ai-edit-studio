@@ -38,11 +38,14 @@ export function SettingsDialog() {
   }, [])
   if (!s) return null
   const P = s.providers
-  const edit = (fn: (x: AppSettings) => void): void => {
-    const next = JSON.parse(JSON.stringify(s)) as PublicSettings
-    fn(next)
-    setS(next)
-  }
+  // cập nhật theo trạng thái MỚI NHẤT (an toàn cho cả lời gọi bất đồng bộ, vd tự điền whisper.cpp)
+  const edit = (fn: (x: AppSettings) => void): void =>
+    setS((cur) => {
+      if (!cur) return cur
+      const next = JSON.parse(JSON.stringify(cur)) as PublicSettings
+      fn(next)
+      return next
+    })
   const setSecret = (n: SecretName, v: string | null): void => setSecrets((cur) => ({ ...cur, [n]: v }))
   const save = async (): Promise<void> => {
     try {
@@ -124,11 +127,22 @@ export function SettingsDialog() {
       <Section title="Nhận dạng giọng nói (ASR) — căn lời với voice">
         <Segmented
           value={P.asr.type}
-          onChange={(v) =>
+          onChange={(v) => {
             edit((x) => {
               x.providers.asr = v === 'whisper-cpp' ? { type: 'whisper-cpp', binaryPath: '', modelPath: '', language: 'vi' } : v === 'openai-compatible' ? { type: 'openai-compatible', baseUrl: 'https://api.openai.com/v1', model: 'whisper-1', language: 'vi' } : { type: 'none' }
             })
-          }
+            // tự điền đường dẫn whisper.cpp + model nếu đã cài trên máy
+            if (v === 'whisper-cpp')
+              void api.ai.detectWhisper().then((w) => {
+                if (w)
+                  edit((x) => {
+                    if (x.providers.asr.type === 'whisper-cpp' && !x.providers.asr.binaryPath && !x.providers.asr.modelPath) {
+                      x.providers.asr.binaryPath = w.binaryPath
+                      x.providers.asr.modelPath = w.modelPath
+                    }
+                  })
+              }, () => undefined)
+          }}
           options={[
             { value: 'none', label: 'Không (khoảng lặng)' },
             { value: 'whisper-cpp', label: 'whisper.cpp (local)' },

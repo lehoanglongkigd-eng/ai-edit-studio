@@ -5,6 +5,7 @@ import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { basename, dirname, join, resolve } from 'node:path'
 import { app, BrowserWindow, dialog, ipcMain, shell, type IpcMainInvokeEvent } from 'electron'
 import { newId } from '@shared/ids'
+import { localStamp } from '@shared/time'
 import {
   IPC,
   type AppInfo,
@@ -21,6 +22,7 @@ import {
   type RedoSceneRequest,
   type ReferenceAnalysis,
   type RelinkResult,
+  type ScriptVariantInfo,
   type VoiceRegenRequest,
   type VoiceSourceInfo,
 } from '@shared/ipc'
@@ -32,7 +34,8 @@ import { BUILTIN_STYLES } from '@shared/styles/builtins'
 import { statsFromCutTimes } from '@shared/styles/learn'
 import { generateFootageAsset, redoScene, runDirector, synthesizeVoice, type DirectorDeps } from './ai/director'
 import { buildProviders } from './ai/providers/registry'
-import { readScriptFile } from './ai/script'
+import { readScriptFile, readScriptVariants } from './ai/script'
+import { detectWhisperCpp } from './ai/providers/whisper-detect'
 import { resolveFfmpeg, type FfmpegBins } from './media/ffmpeg'
 import { runFfmpegCapture } from './media/ffmpeg'
 import { analyzeVideo, detectBeats, visionFrames, type VideoAnalysis } from './media/analyze'
@@ -156,19 +159,26 @@ export function registerIpc(): void {
   })
 
   // ---------- Hộp thoại ----------
+  // nhớ thư mục vừa chọn → lần mở sau bắt đầu luôn ở đó (không phải lục lại từ "Tải về")
+  let lastDir: string | undefined
   ipcMain.handle(IPC.openFiles, async (e, opts: { title?: string; filters?: DialogFilter[]; multi?: boolean }) => {
     const r = await dialog.showOpenDialog(win(e)!, {
       title: opts.title,
       filters: opts.filters,
+      defaultPath: lastDir,
       properties: ['openFile', ...(opts.multi ? (['multiSelections'] as const) : [])],
     })
     r.filePaths.forEach((p) => allowPath(dirname(p)))
+    if (r.filePaths[0]) lastDir = dirname(r.filePaths[0])
     return r.filePaths
   })
   ipcMain.handle(IPC.openFolder, async (e, opts?: { title?: string }) => {
-    const r = await dialog.showOpenDialog(win(e)!, { title: opts?.title, properties: ['openDirectory', 'createDirectory'] })
+    const r = await dialog.showOpenDialog(win(e)!, { title: opts?.title, defaultPath: lastDir, properties: ['openDirectory', 'createDirectory'] })
     const p = r.filePaths[0] ?? null
-    if (p) allowPath(p)
+    if (p) {
+      allowPath(p)
+      lastDir = p
+    }
     return p
   })
   ipcMain.handle(IPC.saveFile, async (e, opts: { title?: string; defaultPath?: string; filters?: DialogFilter[] }) => {
@@ -425,7 +435,7 @@ export function registerIpc(): void {
       const styles = await listStyles()
       const style = styles.find((s) => s.id === req.styleId) ?? styles[0]
       const scriptText = req.scriptText?.trim() ? req.scriptText : req.scriptPath ? await readScriptFile(req.scriptPath, req.scriptVariant ?? 0) : ''
-      const stamp = new Date().toISOString().slice(0, 16).replace(/[-:T]/g, '')
+      const stamp = localStamp(new Date())
       const projectDir = req.projectDir ? resolve(req.projectDir) : join(paths.projectsDir(settings), `${safeName(req.projectName)}-${stamp}`)
       req.mediaFolders.forEach(allowPath)
       req.mediaFiles.forEach((p) => allowPath(dirname(p)))
@@ -453,6 +463,10 @@ export function registerIpc(): void {
       runs.delete(runId)
     }
   })
+  ipcMain.handle(IPC.scriptVariants, async (_e, path: string): Promise<ScriptVariantInfo[]> =>
+    (await readScriptVariants(path)).map((v) => ({ title: v.title, scenes: v.scenes })),
+  )
+  ipcMain.handle(IPC.asrDetect, async () => detectWhisperCpp())
   ipcMain.handle(IPC.describeMedia, async (e, list: string[]): Promise<MediaDescription[]> => {
     const settings = await loadSettings()
     const b = await bins()

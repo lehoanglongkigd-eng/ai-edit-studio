@@ -309,6 +309,10 @@ export async function runDirector(input: DirectorInput, deps: DirectorDeps): Pro
           warn(`ASR lỗi → căn theo khoảng lặng: ${(e as Error).message.slice(0, 160)}`)
           fileWords = cands.map(() => [])
         }
+      } else if (cands.length > 1) {
+        warn(
+          `${cands.length} clip có lời nhưng chưa bật nhận dạng giọng nói → ghép các clip theo thứ tự tên file (gồm cả lần quay lại). Bật whisper.cpp trong Cài đặt AI → Nhận dạng giọng nói để AI chọn đúng câu, đúng lần quay theo kịch bản.`,
+        )
       }
       const narrations = narrIdx.map((i) => scenes[i].narration)
       // 3) nhiều clip / đọc lại nhiều lần → chọn take tốt nhất cho từng câu kịch bản
@@ -853,6 +857,10 @@ export async function runDirector(input: DirectorInput, deps: DirectorDeps): Pro
     main.clips.push(...mainClips)
     overlay.clips.push(...planner.broll(mainClips, 0, total))
   }
+  // lưới an toàn: khe hở nhỏ trên track chính xuất ra thành khung đen chớp
+  const assetDur = new Map(project.assets.map((a) => [a.id, a.meta.duration]))
+  const gapsClosed = closeSmallGaps(main.clips, (id) => assetDur.get(id))
+  if (gapsClosed) say(0.1, `Lấp ${gapsClosed} khe hở nhỏ trên track chính (tránh khung đen)`)
 
   // Phụ đề theo lời thoại & mốc từ
   const subs = style.text.subtitles
@@ -917,14 +925,17 @@ export async function runDirector(input: DirectorInput, deps: DirectorDeps): Pro
   // Nhạc nền (tự lặp cho đủ thời lượng, có ducking khi xuất)
   if (music) {
     musicTrack.clips.push(
-      createAudioClip(music, 0, {
-        duration: Math.min(music.meta.duration ?? total, total),
-        volume: style.audio.music.volume,
-        fadeIn: sec(style.audio.music.fadeInSec),
-        fadeOut: sec(style.audio.music.fadeOutSec),
-        name: music.name,
-        ai: { generated: true, runId, reason: beatsUs ? 'Nhạc nền theo kiểu edit · cắt cảnh theo nhịp' : 'Nhạc nền theo kiểu edit' },
-      }),
+      ...musicLoop(music.meta.duration ?? total, total).map((seg, k, all) =>
+        createAudioClip(music!, seg.start, {
+          duration: seg.duration,
+          volume: style.audio.music.volume,
+          // chỗ nối vòng lặp: nhỏ dần/to dần ngắn cho đỡ hụt
+          fadeIn: k === 0 ? sec(style.audio.music.fadeInSec) : sec(0.4),
+          fadeOut: k === all.length - 1 ? sec(style.audio.music.fadeOutSec) : sec(0.4),
+          name: all.length > 1 ? `${music!.name} (lặp ${k + 1})` : music!.name,
+          ai: { generated: true, runId, reason: beatsUs ? 'Nhạc nền theo kiểu edit · cắt cảnh theo nhịp' : 'Nhạc nền theo kiểu edit' },
+        }),
+      ),
     )
   } else if (style.audio.music.enabled) {
     say(0.5, 'Không thấy file nhạc nền trong thư mục media — bỏ qua nhạc.')
@@ -1392,4 +1403,56 @@ export async function transcribeRobust(
     for (const p of tmp) await rm(p, { force: true })
   }
   return best
+}
+
+/** Nhạc nền ngắn hơn video → lặp lại liền nhau cho đủ thời lượng (bỏ mẩu cuối quá ngắn < 0,5s) */
+export function musicLoop(musicUs: number, totalUs: number): { start: number; duration: number }[] {
+  const md = Math.max(sec(1), musicUs)
+  const out: { start: number; duration: number }[] = []
+  for (let t = 0; t < totalUs; t += md) {
+    const d = Math.min(md, totalUs - t)
+    // phần thừa quá ngắn: thà để nhạc kết thúc sớm một chút còn hơn một mẩu lặp vụn
+    if (d < sec(0.5) && out.length) break
+    out.push({ start: t, duration: d })
+  }
+  return out
+}
+
+/**
+ * Lấp khe hở nhỏ (≤ maxGap) trên track chính — khi xuất, khe hở thành khung đen chớp lên.
+ * Ưu tiên kéo dài clip trước (ảnh luôn kéo được; video nếu file nguồn còn đủ), không được thì
+ * kéo clip sau lùi sớm hơn. Trả về số khe đã lấp. Khe lớn (cố ý) giữ nguyên.
+ */
+export function closeSmallGaps(clips: Clip[], assetDur: (assetId: string) => number | undefined, maxGap = sec(0.6)): number {
+  const vis = clips.filter((c) => c.type === 'video' || c.type === 'image').sort((x, y) => x.start - y.start)
+  let fixed = 0
+  const canExtend = (c: Clip, by: number): boolean => {
+    if (c.type === 'image') return true
+    if (c.type !== 'video') return false
+    const d = assetDur(c.assetId)
+    return d !== undefined && c.sourceIn + (c.duration + by) * c.speed <= d
+  }
+  const canPullBack = (c: Clip, by: number): boolean => c.type === 'image' || (c.type === 'video' && c.sourceIn - by * c.speed >= 0)
+  const pullBack = (c: Clip, by: number): void => {
+    if (c.type === 'video') c.sourceIn = Math.max(0, Math.round(c.sourceIn - by * c.speed))
+    c.start -= by
+    c.duration += by
+  }
+  // khe ở đầu video
+  const first = vis[0]
+  if (first && first.start > 1000 && first.start <= maxGap && canPullBack(first, first.start)) {
+    pullBack(first, first.start)
+    fixed++
+  }
+  for (let k = 1; k < vis.length; k++) {
+    const a = vis[k - 1]
+    const b = vis[k]
+    const gap = b.start - clipEnd(a)
+    if (gap <= 1000 || gap > maxGap) continue
+    if (canExtend(a, gap)) a.duration += gap
+    else if (canPullBack(b, gap)) pullBack(b, gap)
+    else continue
+    fixed++
+  }
+  return fixed
 }

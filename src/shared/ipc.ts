@@ -87,6 +87,12 @@ export interface RelinkResult {
 
 export type VoiceMode = 'files' | 'tts' | 'estimate'
 
+/** Một phương án kịch bản trong file bảng */
+export interface ScriptVariantInfo {
+  title: string
+  scenes: number
+}
+
 export interface AutoEditRequest {
   /** Do renderer tạo để có thể huỷ giữa chừng */
   runId?: string
@@ -305,6 +311,10 @@ export interface StudioApi {
     describeMedia(paths: string[]): Promise<MediaDescription[]>
     /** Dựng lại hình ảnh một phân cảnh (giữ phần người dùng đã sửa) */
     redoScene(req: RedoSceneRequest): Promise<RedoSceneResult>
+    /** Các phương án kịch bản trong file bảng (Word/Excel) — rỗng nếu không phải kịch bản bảng */
+    scriptVariants(path: string): Promise<ScriptVariantInfo[]>
+    /** Tìm whisper.cpp + model đã cài trên máy (null nếu không có) */
+    detectWhisper(): Promise<{ binaryPath: string; modelPath: string } | null>
     onProgress(cb: (e: ProgressEvent) => void): () => void
   }
   render: {
@@ -331,6 +341,8 @@ export const IPC = {
   extractFrame: 'media:extractFrame',
   beats: 'media:beats',
   inspectVoice: 'media:inspectVoice',
+  scriptVariants: 'ai:scriptVariants',
+  asrDetect: 'ai:asrDetect',
   aiOriginal: 'project:aiOriginal',
   describeMedia: 'ai:describeMedia',
   redoScene: 'ai:redoScene',

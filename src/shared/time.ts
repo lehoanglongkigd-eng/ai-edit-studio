@@ -41,3 +41,9 @@ export function formatClock(us: number, decimals = 1): string {
 export function formatSeconds(us: number, decimals = 1): string {
   return `${(us / US).toFixed(decimals).replace('.', ',')}s`
 }
+
+/** Mốc thời gian theo giờ máy (không phải UTC) cho tên thư mục dự án: 202612021101 */
+export function localStamp(d: Date): string {
+  const p = (n: number): string => String(n).padStart(2, '0')
+  return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}${p(d.getHours())}${p(d.getMinutes())}`
+}

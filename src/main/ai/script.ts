@@ -130,15 +130,76 @@ export function tablesToScripts(html: string): TableScript[] {
   return out
 }
 
-/** Các kịch bản dạng bảng trong file Word (rỗng nếu không có bảng kịch bản) */
+const xmlText = (x: string): string =>
+  x
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&#(\d+);/g, (_m, d: string) => String.fromCodePoint(Number(d)))
+    .replace(/&amp;/g, '&')
+const htmlEsc = (x: string): string => x.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+const colIndex = (ref: string): number => [...(/^[A-Z]+/.exec(ref)?.[0] ?? 'A')].reduce((n, ch) => n * 26 + ch.charCodeAt(0) - 64, 0) - 1
+
+/**
+ * Bảng tính Excel (.xlsx) → HTML bảng (mỗi sheet một bảng) để đọc như kịch bản bảng của Word.
+ * Bỏ các cột trống ở mọi hàng (bảng thường không bắt đầu từ cột A).
+ */
+export function xlsxSheetsToHtml(sharedStringsXml: string, sheetXmls: string[]): string {
+  const shared = [...sharedStringsXml.matchAll(/<si>([\s\S]*?)<\/si>/g)].map((m) => xmlText([...m[1].matchAll(/<t[^>]*>([\s\S]*?)<\/t>/g)].map((t) => t[1]).join('')))
+  return sheetXmls
+    .map((xml) => {
+      const rows = [...xml.matchAll(/<row[^>]*>([\s\S]*?)<\/row>/g)].map((r) => {
+        const cells: string[] = []
+        for (const c of r[1].matchAll(/<c\s([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g)) {
+          const attrs = c[1]
+          const body = c[2] ?? ''
+          const ref = /\br="([A-Z]+)\d+"/.exec(attrs)?.[1]
+          const i = ref ? colIndex(ref) : cells.length
+          const type = /\bt="([^"]+)"/.exec(attrs)?.[1]
+          const v = /<v>([\s\S]*?)<\/v>/.exec(body)?.[1]
+          const text =
+            type === 's' ? (shared[Number(v)] ?? '') : type === 'inlineStr' ? xmlText([...body.matchAll(/<t[^>]*>([\s\S]*?)<\/t>/g)].map((t) => t[1]).join('')) : v !== undefined ? xmlText(v) : ''
+          cells[i] = text
+        }
+        return cells
+      })
+      const width = Math.max(0, ...rows.map((r) => r.length))
+      const used = Array.from({ length: width }, (_, i) => rows.some((r) => (r[i] ?? '').trim()))
+      const body = rows
+        .map((r) => `<tr>${used.map((u, i) => (u ? `<td>${htmlEsc(r[i] ?? '').replace(/\r?\n/g, '<br>')}</td>` : '')).join('')}</tr>`)
+        .join('')
+      return `<table>${body}</table>`
+    })
+    .join('<p></p>')
+}
+
+async function xlsxToHtml(path: string): Promise<string> {
+  const JSZip = ((await import('jszip')) as unknown as { default: { loadAsync(d: Buffer): Promise<{ file(n: string): { async(t: 'string'): Promise<string> } | null; files: Record<string, unknown> }> } }).default
+  const zip = await JSZip.loadAsync(await readFile(path))
+  const read = async (n: string): Promise<string> => (await zip.file(n)?.async('string')) ?? ''
+  const sheets = Object.keys(zip.files)
+    .filter((n) => /^xl\/worksheets\/sheet\d+\.xml$/.test(n))
+    .sort((a, b) => Number(/(\d+)\.xml$/.exec(a)![1]) - Number(/(\d+)\.xml$/.exec(b)![1]))
+  return xlsxSheetsToHtml(await read('xl/sharedStrings.xml'), await Promise.all(sheets.map(read)))
+}
+
+/** Các kịch bản dạng bảng trong file Word/Excel (rỗng nếu không có bảng kịch bản) */
 export async function readScriptVariants(path: string): Promise<TableScript[]> {
-  if (extname(path).toLowerCase() !== '.docx') return []
+  const ext = extname(path).toLowerCase()
+  if (ext === '.xlsx') return tablesToScripts(await xlsxToHtml(path))
+  if (ext !== '.docx') return []
   const html = (await (await mammothMod()).convertToHtml({ path })).value
   return tablesToScripts(html)
 }
 
 export async function readScriptFile(path: string, variant = 0): Promise<string> {
   const ext = extname(path).toLowerCase()
+  if (ext === '.xlsx') {
+    const tables = await readScriptVariants(path)
+    if (!tables.length) throw new Error('File Excel không có bảng kịch bản (cần một hàng tiêu đề có cột "Lời thoại").')
+    return tables[Math.max(0, Math.min(variant, tables.length - 1))].text
+  }
   if (ext === '.docx') {
     // kịch bản dạng bảng (Thời lượng | Hình ảnh | Lời thoại | Text) → mỗi hàng một phân cảnh
     const tables = await readScriptVariants(path)

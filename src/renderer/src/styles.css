@@ -1525,3 +1525,7 @@ textarea,
 .aroll-box .hint {
   margin-top: 4px;
 }
+.aroll-box.warn {
+  border-color: rgba(245, 165, 36, 0.55);
+  background: rgba(245, 165, 36, 0.08);
+}
