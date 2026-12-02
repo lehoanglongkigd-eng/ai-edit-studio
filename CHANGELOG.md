@@ -3,7 +3,7 @@
 Mỗi lần phát hành, thêm một mục `## [x.y.z] — ngày` ở trên cùng. Nội dung mục đó được đăng làm
 ghi chú phát hành trên GitHub và hiện trong app của người dùng ("Có gì mới").
 
-## [0.4.3] — chưa phát hành
+## [0.4.3] — 2026-12-02
 - **Đổi tên thành NSV Edit**, logo Magic làm biểu tượng app. Dự án, cài đặt, bộ não Kiểu Edit, API key giữ nguyên. Trên Mac, app mới có tên "NSV Edit"; bản "AI Edit Studio" cũ có thể xoá sau khi mở bản mới.
 - **Dựng montage chỉ nhạc + video** (Dựng bằng AI → *Chỉ nhạc + video*): chọn thư mục video/ảnh + 1 bài nhạc, chọn độ dài (tự động / 15–60 giây). App đo chuyển động từng clip. Khi đã kết nối Claude, Claude xem lưới khung hình của mọi clip để hiểu video có gì, đoán chủ đề, chọn khoảnh khắc đáng giá, bỏ đoạn thừa và sắp mạch kể. Mỗi khoảnh khắc được canh đúng giây có hành động (vd lúc thả đồ ăn vào nồi), điểm cắt bắt theo nhịp nhạc, kết thúc tròn câu nhạc. App còn tự tông màu, chuyển cảnh, whoosh, chữ mở đầu và lời kêu gọi theo thương hiệu. Chưa kết nối Claude thì app tự chọn theo chuyển động và độ sáng hình. Tuỳ chọn giữ tiếng gốc của video.
 - **Kho SFX** (tab SFX): 30 hiệu ứng âm thanh tạo ngay trên máy, không bản quyền (whoosh, riser, pop, click, ding, boom, tada, cash, shutter, vỗ tay…), nghe thử và thêm vào timeline. Nút **Whoosh chuyển cảnh** và **Pop cho sticker** gắn tự động. **SFX của tôi**: nhập file riêng hoặc tải từ Pixabay ngay trong app.

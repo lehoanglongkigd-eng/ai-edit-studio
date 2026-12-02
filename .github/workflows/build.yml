@@ -98,5 +98,5 @@ jobs:
         run: |
           gh release create "${{ github.ref_name }}" dist-release/* \
             --repo "$UPDATE_REPO" \
-            --title "AI Edit Studio ${{ github.ref_name }}" \
+            --title "NSV Edit ${{ github.ref_name }}" \
             --notes-file release-notes.md
