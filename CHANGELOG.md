@@ -3,7 +3,9 @@
 Mỗi lần phát hành, thêm một mục `## [x.y.z] — ngày` ở trên cùng. Nội dung mục đó được đăng làm
 ghi chú phát hành trên GitHub và hiện trong app của người dùng ("Có gì mới").
 
-## [0.4.0] — 2026-12-02
+## [0.4.1] — 2026-12-02
+Bản phát hành đầu tiên trên GitHub (gồm toàn bộ tính năng 0.4.0).
+
 - **A-roll — dùng luôn HÌNH người nói** trong video tự quay: AI cắt khoảng lặng ở cả hình lẫn tiếng (luôn khớp miệng, kiểu auto-editor), zoom xen kẽ ở mỗi chỗ cắt cho đỡ giật hình, chèn B-roll minh hoạ đè lên đúng phân cảnh (luôn để thấy mặt ở đầu video; chỗ kịch bản ghi [FOOTAGE] luôn có B-roll), nhạc tự hạ khi người nói lên tiếng. Mỗi đoạn nói là một clip (hình + tiếng) trên track chính — sửa tay như CapCut. "Dựng lại phân cảnh" chỉ làm lại B-roll, giữ người nói.
 - **Tách giọng từ VIDEO tự quay**: thêm video (hoặc file ghi âm) vào mục Voice → app tự nhận diện có giọng nói không, tách tiếng, lọc ồn bằng AI (RNNoise), cân âm lượng chuẩn, rút gọn khoảng lặng dài (ngưỡng tự thích ứng theo độ ồn của từng bản thu). Tuỳ chọn tách giọng khỏi nhạc nền bằng audio-separator/Demucs.
 - **41 phông chữ tiếng Việt** đóng gói kèm app (Be Vietnam Pro, Montserrat, Anton, Playfair Display, Lora, Cormorant, Baloo 2, Dancing Script, Pacifico…), bộ chọn phông có xem trước, kiểu edit chọn phông riêng cho phụ đề/tiêu đề.

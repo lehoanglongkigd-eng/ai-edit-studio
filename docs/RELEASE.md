@@ -36,8 +36,8 @@ File dự án có `schemaVersion`, nên bản mới luôn mở được dự án
 **Bước 5 — Bật quyền cho GitHub Actions đăng bản phát hành**: trên trang kho → *Settings → Actions → General* →
 *Workflow permissions* → chọn **Read and write permissions** → *Save*.
 
-**Bước 6 — Phát hành bản đầu tiên 0.4.0**: `package.json` đã ghi sẵn `0.4.0` và CHANGELOG có mục `[0.4.0]` → chỉ cần làm
-bước 3 *Cách A* từ ý 3 (tạo tag `v0.4.0` trên commit mới nhất → **Push origin**). Khoảng 20 phút sau tab **Releases** có bộ cài.
+**Bước 6 — Phát hành bản đầu tiên** (đã làm: bản **0.4.1**, tag `v0.4.1`). Tag `v0.4.0` là lần thử đầu bị lỗi build, không có bộ cài —
+có thể xoá ở trang *Tags* của kho trên GitHub. Từ nay mỗi bản mới làm theo mục "Mỗi lần phát hành" bên dưới.
 **Người dùng cài bản này một lần bằng tay**; từ đó về sau app tự cập nhật.
 Các bộ cài cũ (0.3.0 trở về trước) chưa có bộ tự cập nhật.
 
@@ -57,7 +57,7 @@ Chỉ khi muốn **gửi bản mới cho người dùng** mới làm mục "Mỗ
 3. Tăng phiên bản và gắn tag — chọn **một** trong hai cách:
 
    **Cách A — chỉ bấm chuột (GitHub Desktop):**
-   1. Mở `package.json`, sửa dòng `"version": "0.4.0"` thành số mới (vd. `0.4.1`; bản có tính năng lớn thì tăng số giữa: `0.5.0`).
+   1. Mở `package.json`, sửa dòng `"version"` thành số mới (vd. `0.4.1` → `0.4.2`; bản có tính năng lớn thì tăng số giữa: `0.5.0`).
    2. GitHub Desktop → Summary `Phát hành 0.4.1` → **Commit to main**.
    3. Tab **History** → chuột phải commit vừa tạo → **Create Tag…** → gõ `v0.4.1` (có chữ v, đúng số trong package.json) → *Create Tag*.
    4. Bấm **Push origin** (GitHub Desktop đẩy kèm tag).
@@ -68,7 +68,7 @@ Chỉ khi muốn **gửi bản mới cho người dùng** mới làm mục "Mỗ
    npm run release:patch
    ```
 
-   `release:patch` cho bản sửa lỗi (0.4.0 → 0.4.1), `release:minor` cho bản có tính năng mới (0.4.x → 0.5.0) — lệnh tự sửa package.json, tạo tag và đẩy lên.
+   `release:patch` cho bản sửa lỗi (0.4.1 → 0.4.2), `release:minor` cho bản có tính năng mới (0.4.x → 0.5.0) — lệnh tự sửa package.json, tạo tag và đẩy lên.
 4. Mở tab **Actions** trên GitHub để xem quá trình build (khoảng 15–25 phút).
    Xong thì tab **Releases** có bản mới, và app của người dùng sẽ nhận trong lần mở tiếp theo.
    Tag sai số phiên bản so với package.json → bước "Gom file phát hành" báo lỗi rõ ràng, không phát hành nhầm.

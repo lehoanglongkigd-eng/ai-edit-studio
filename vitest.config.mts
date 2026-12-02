@@ -7,5 +7,7 @@ export default defineConfig({
     environment: 'node',
     include: ['tests/**/*.test.ts'],
     testTimeout: 180_000,
+    // bước chuẩn bị (tạo video/âm thanh mẫu bằng FFmpeg) chậm hơn nhiều trên máy build của GitHub
+    hookTimeout: 180_000,
   },
 })
