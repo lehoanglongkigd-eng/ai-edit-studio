@@ -5,12 +5,18 @@
 import { gridFor } from '../ai/montage-plan'
 import { runFfmpegCapture, type FfmpegBins } from './ffmpeg'
 
+export type SheetGrid = ReturnType<typeof gridFor>
+
+/** chuỗi lọc dựng lưới (dùng chung cho lượt riêng và lượt gộp với đo chuyển động) */
+export const sheetChain = (g: { delta: number; cols: number; rows: number }): string =>
+  `fps=${(1 / g.delta).toFixed(5)},scale='if(gt(iw,ih),320,180)':-2,tile=${g.cols}x${g.rows}:padding=4:color=black`
+
 /** Lưới khung hình của cả video (tối đa 24 khung, ô 320px) */
 export async function contactSheet(bins: FfmpegBins, path: string, durSec: number, out: string, signal?: AbortSignal): Promise<ReturnType<typeof gridFor>> {
   const g = gridFor(durSec)
   await runFfmpegCapture(
     bins,
-    ['-loglevel', 'error', '-i', path, '-an', '-vf', `fps=${(1 / g.delta).toFixed(5)},scale='if(gt(iw,ih),320,180)':-2,tile=${g.cols}x${g.rows}:padding=4:color=black`, '-frames:v', '1', '-q:v', '5', out],
+    ['-loglevel', 'error', '-i', path, '-an', '-vf', sheetChain(g), '-frames:v', '1', '-q:v', '5', out],
     signal,
   )
   return g

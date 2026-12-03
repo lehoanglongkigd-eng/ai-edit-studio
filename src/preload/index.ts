@@ -1,6 +1,7 @@
 /** Cầu nối an toàn: chỉ lộ các hàm trong StudioApi cho renderer qua window.studio */
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
-import { IPC, type EyeProgress, type MusicDownload, type ProxyEvent, type ProgressEvent, type StudioApi, type UpdateStatus } from '@shared/ipc'
+import type { JobState } from '@shared/templates/job'
+import { IPC, type EyeProgress, type MusicDownload, type ProxyEvent, type ProgressEvent, type RasterJob, type StudioApi, type UpdateStatus } from '@shared/ipc'
 
 const inv =
   <A extends unknown[], R>(ch: string) =>
@@ -116,6 +117,8 @@ const api: StudioApi = {
     preview: inv(IPC.voicePreview),
     manifest: inv(IPC.voiceManifest),
     generate: inv(IPC.voiceGenerate),
+    elevenList: inv(IPC.voiceElevenList),
+    elevenAdd: inv(IPC.voiceElevenAdd),
   },
   music: {
     openLibrary: inv(IPC.musicOpenLibrary),
@@ -148,6 +151,29 @@ const api: StudioApi = {
     cancel: inv(IPC.renderCancel),
     onProgress: sub<ProgressEvent>(IPC.renderProgress),
     reveal: inv(IPC.reveal),
+  },
+  jobs: {
+    submit: inv(IPC.jobsSubmit),
+    list: inv(IPC.jobsList),
+    cancel: inv(IPC.jobsCancel),
+    remove: inv(IPC.jobsRemove),
+    onEvent: sub<JobState>(IPC.jobsEvent),
+    scanSource: inv(IPC.jobsScanSource),
+  },
+  musicLib: {
+    list: inv(IPC.musicLibList),
+    setMood: inv(IPC.musicLibSetMood),
+  },
+  control: {
+    info: inv(IPC.controlInfo),
+    setEnabled: inv(IPC.controlSetEnabled),
+    installClaudeDesktop: inv(IPC.controlInstall),
+    uninstallClaudeDesktop: inv(IPC.controlUninstall),
+  },
+  raster: {
+    onJob: sub<RasterJob>(IPC.rasterJob),
+    done: (r) => ipcRenderer.send(IPC.rasterDone, r),
+    ready: () => ipcRenderer.send(IPC.rasterReady),
   },
 }
 

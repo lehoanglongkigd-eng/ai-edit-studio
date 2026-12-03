@@ -4,6 +4,7 @@
  */
 import type { z } from 'zod'
 import type { AspectRatio } from '@shared/schema/project'
+import type { VoiceEmotion } from '@shared/tts-voices'
 import type { FootageSource } from '@shared/schema/style'
 import type { AsrWord } from '../align'
 
@@ -24,11 +25,27 @@ export interface TtsResult {
   words?: AsrWord[]
 }
 
+/** Tuỳ chọn đọc từng câu — engine không hỗ trợ thì bỏ qua */
+export interface TtsOptions {
+  /** cảm xúc giọng đọc ('auto' / không có = đọc bình thường) */
+  emotion?: VoiceEmotion
+  /** câu trước / sau (ElevenLabs: giữ ngữ điệu liền mạch giữa các câu) */
+  previousText?: string
+  nextText?: string
+  /** mã ngôn ngữ ISO 639-1 (vd 'vi'); không có → tự đoán theo chữ */
+  languageCode?: string
+}
+
 export interface TtsClient {
   id: string
   voice: string
   /** Tổng hợp giọng nói → file âm thanh (+ mốc từ nếu có) */
-  synthesize(text: string, outBase: string, signal?: AbortSignal): Promise<TtsResult>
+  synthesize(text: string, outBase: string, signal?: AbortSignal, opts?: TtsOptions): Promise<TtsResult>
+  /**
+   * (tuỳ chọn) Chuỗi mô tả CÁCH ĐỌC thật sự của câu (model + cảm xúc + thông số giọng) — vào khoá cache voice AI,
+   * đổi cách đọc thì tạo lại. Bắt đầu bằng tên cảm xúc ("news|…"). Không có → khoá theo tên cảm xúc.
+   */
+  style?(text: string, opts?: TtsOptions): string
 }
 
 export interface VisionResult {

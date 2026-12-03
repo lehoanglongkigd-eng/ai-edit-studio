@@ -14,7 +14,7 @@ import { subtitleAnchorY } from '@shared/aspect'
 import { applyLook, COLOR_LOOKS, NEUTRAL_COLOR } from '@shared/color'
 import { faceOnCanvas, pickTextY, textBlockHeight } from '@shared/eye'
 import { buildGraphic, type GraphicContext } from '@shared/brain/graphics'
-import type { Anchor, Edl, EdlAroll, EdlBroll, EdlGraphic, EdlScene, EdlVo, Grade, Graphic } from '@shared/brain/edl'
+import { ENDS_AT_ANCHOR, isSoundFx, type Anchor, type Edl, type EdlAroll, type EdlBroll, type EdlGraphic, type EdlMusic, type EdlScene, type EdlVo, type Grade, type Graphic } from '@shared/brain/edl'
 import type { IndexWord, MediaEntry, MediaIndex, Shot } from '@shared/brain/media-index'
 import type { QaProblem } from '@shared/brain/report'
 import type { ScriptSpec, SpecLine } from '@shared/brain/script-spec'
@@ -23,6 +23,7 @@ import {
   SCHEMA_VERSION,
   type Asset,
   type AssetEye,
+  type AudioClip,
   type ColorAdjust,
   type EffectClip,
   type ImageClip,
@@ -49,7 +50,7 @@ export interface CompileInput {
   brand?: BrandKit | null
   runId: string
   projectName: string
-  /** asset SFX đã tạo sẵn (id SFX → asset) cho fx whoosh/pop */
+  /** asset SFX đã tạo sẵn (id SFX → asset) cho fx âm thanh (whoosh, pop, riser, cine-hit…) */
   sfx?: Map<string, Asset>
   startedAt?: string
 }
@@ -208,7 +209,7 @@ export function compileEdl(input: CompileInput): CompileResult {
     const a = assetFromProbe(
       m.path,
       m.kind,
-      { ...(m.durationSec != null ? { duration: us(m.durationSec) } : {}), ...(m.width ? { width: m.width } : {}), ...(m.height ? { height: m.height } : {}), hasAudio: m.hasAudio, hasVideo: m.kind !== 'audio' },
+      { ...(m.durationSec != null ? { duration: us(m.durationSec) } : {}), ...(m.width ? { width: m.width } : {}), ...(m.height ? { height: m.height } : {}), ...(m.codec ? { codec: m.codec } : {}), hasAudio: m.hasAudio, hasVideo: m.kind !== 'audio' },
       { type: 'local' },
       { tags: [m.role, ...(m.role === 'host' || m.role === 'voice' ? ['voice'] : []), ...(m.tts ? ['tts'] : [])], ...(m.description ? { description: m.description } : {}) },
     )
@@ -316,9 +317,14 @@ export function compileEdl(input: CompileInput): CompileResult {
     const arollEnd = t
     const hasSpeech = segs.length > 0
     const brollSum = sc.broll.reduce((s, b) => s + b.dur, 0)
-    const fill = sc.fillSec ?? (hasSpeech ? 0 : Math.max(3, Math.min(6, brollSum || 4)))
-    const fillUs = fill > 0 ? us(Math.max(hasSpeech ? 0.5 : SCENE_FILL_MIN, Math.min(SCENE_FILL_MAX, fill))) : 0
-    t = arollEnd + fillUs
+    if (sc.lengthSec) {
+      // Mẫu nhanh: cảnh dài đúng lengthSec (không ngắn hơn phần lời)
+      t = Math.max(arollEnd, S + us(sc.lengthSec))
+    } else {
+      const fill = sc.fillSec ?? (hasSpeech ? 0 : Math.max(3, Math.min(6, brollSum || 4)))
+      const fillUs = fill > 0 ? us(Math.max(hasSpeech ? 0.5 : SCENE_FILL_MIN, Math.min(SCENE_FILL_MAX, fill))) : 0
+      t = arollEnd + fillUs
+    }
     sceneSpans.push({ sceneId: sc.sceneId, start: S, end: t, arollEnd, segs })
   }
   const total = t
@@ -369,13 +375,16 @@ export function compileEdl(input: CompileInput): CompileResult {
       problems.push({ severity: 'warn', code: 'host-as-broll', sceneId, message: `B-roll ${b.id} lấy từ file host ${m.name} (người nói bị tắt tiếng)` })
     }
     const len = m.durationSec ?? b.src.out
+    const speed = b.speed && b.speed < 0.999 ? Math.max(0.25, b.speed) : 1
     const sIn = Math.max(0, Math.min(b.src.in, Math.max(0, len - 0.3)))
     const avail = Math.max(0.3, Math.min(len, Math.max(b.src.out, sIn + 0.3)) - sIn)
-    const d = Math.min(dur, us(avail))
+    // quay chậm: một giây nguồn phủ 1/speed giây timeline
+    const d = Math.min(dur, us(avail / speed))
     kbFlip = !kbFlip
     return createVideoClip(asset, start, {
       sourceIn: us(sIn),
       duration: Math.max(sec(0.3), d),
+      ...(speed !== 1 ? { speed } : {}),
       sceneId,
       muted: true,
       volume: 0,
@@ -405,7 +414,7 @@ export function compileEdl(input: CompileInput): CompileResult {
     const extend = (): void => {
       const c = lastClip as VideoClip | ImageClip | null
       if (!c || at >= g1 - sec(0.2)) return
-      const ok = c.type === 'image' || us(srcLen(assetMedia.get(c.assetId) ?? '') ?? 0) >= c.sourceIn + (g1 - c.start)
+      const ok = c.type === 'image' || us(srcLen(assetMedia.get(c.assetId) ?? '') ?? 0) >= c.sourceIn + (g1 - c.start) * c.speed
       if (ok) {
         c.duration = g1 - c.start
         at = g1
@@ -430,6 +439,17 @@ export function compileEdl(input: CompileInput): CompileResult {
       ...voSegs.map((g) => ({ start: g.start, end: g.end, vo: true, items: [] as EdlBroll[] })),
       ...(span.end - span.arollEnd > 1000 ? [{ start: span.arollEnd, end: span.end, vo: false, items: [] as EdlBroll[] }] : []),
     ]
+    // Mẫu nhanh (cảnh dài cố định, không A-roll): đoạn lời + phần lấp liền nhau là MỘT dải B-roll liên tục —
+    // điểm cắt theo đúng độ dài từng B-roll (lưới nhịp), không bị cắt cưỡng bức ở mốc hết lời
+    if (sc.lengthSec && !arollSegs.length && gaps.length > 1) {
+      gaps.sort((x, y) => x.start - y.start)
+      for (let k = gaps.length - 1; k > 0; k--) {
+        if (gaps[k].start - gaps[k - 1].end > 2000) continue
+        gaps[k - 1].end = Math.max(gaps[k - 1].end, gaps[k].end)
+        gaps[k - 1].vo = gaps[k - 1].vo || gaps[k].vo
+        gaps.splice(k, 1)
+      }
+    }
     const gapAt = (at: number): (typeof gaps)[number] | undefined =>
       gaps.find((g) => at >= g.start - sec(0.05) && at < g.end - sec(0.05)) ?? gaps.find((g) => g.start >= at) ?? gaps[gaps.length - 1]
     for (const b of sc.broll) {
@@ -518,9 +538,14 @@ export function compileEdl(input: CompileInput): CompileResult {
       } else if (fx.kind === 'flash') {
         const c = [...main.clips].reverse().find((x) => (x.type === 'video' || x.type === 'image') && x.start <= at + sec(0.15) && x.start >= at - sec(0.6))
         if (c && (c.type === 'video' || c.type === 'image')) c.transitionIn = { type: 'flash', duration: sec(0.25) }
-      } else {
-        const a = input.sfx?.get(fx.kind === 'whoosh' ? 'whoosh' : 'pop')
-        if (a) sfxTrack.clips.push(createAudioClip(a, Math.max(0, at - (fx.kind === 'whoosh' ? sec(0.3) : 0)), { volume: 0.5, sceneId: sc.sceneId, ai: { generated: true, runId, reason: `SFX ${fx.kind}` } }))
+      } else if (isSoundFx(fx.kind)) {
+        const a = input.sfx?.get(fx.kind)
+        if (!a) continue
+        const len = a.meta.duration ?? sec(1)
+        // riser kết thúc đúng điểm neo; whoosh vào sớm 0.3s cho "vút" trùng chỗ cắt; tiếng nện đặt đúng neo
+        const lead = ENDS_AT_ANCHOR.includes(fx.kind) ? len : fx.kind === 'whoosh' || fx.kind === 'swoosh' ? sec(0.3) : 0
+        const base = fx.kind === 'riser' || fx.kind === 'riser-short' ? 0.42 : fx.kind === 'whoosh' || fx.kind === 'swoosh' || fx.kind === 'pop' || fx.kind === 'ding' ? 0.5 : 0.7
+        sfxTrack.clips.push(createAudioClip(a, Math.max(0, at - lead), { volume: Math.min(1.5, base * (fx.gain ?? 1)), sceneId: sc.sceneId, ai: { generated: true, runId, reason: `SFX ${fx.kind}` } }))
       }
     }
   }
@@ -557,8 +582,10 @@ export function compileEdl(input: CompileInput): CompileResult {
   const brand = input.brand ?? null
   const subStyle = brand ? brandTextStyle(subs.style, brand, 'body') : subs.style
   const subPlaced: { start: number; end: number; y0: number; y1: number }[] = []
+  const noSubs = new Set(edl.scenes.filter((s) => s.subtitles === false).map((s) => s.sceneId))
   if (edl.subtitles.on) {
     for (const ls of lineSpans) {
+      if (noSubs.has(ls.sceneId)) continue
       const script = lineText(ls.lineId)
       const heard = ls.words.map((w) => w.text).join(' ')
       // lời nói lệch kịch bản nhiều → phụ đề theo lời thật (đã sửa lỗi chính tả quen thuộc)
@@ -659,21 +686,8 @@ export function compileEdl(input: CompileInput): CompileResult {
   // ───────── 7. Nhạc nền ─────────
   if (edl.music) {
     const a = assetOf(edl.music.mediaId)
-    if (a && total > 0) {
-      const vol = Math.min(1, style.audio.music.volume * edl.music.gain)
-      musicTrack.clips.push(
-        ...musicLoop(a.meta.duration ?? total, total).map((seg, k, all) =>
-          createAudioClip(a, seg.start, {
-            duration: seg.duration,
-            volume: vol,
-            fadeIn: k === 0 ? sec(style.audio.music.fadeInSec) : sec(0.4),
-            fadeOut: k === all.length - 1 ? sec(style.audio.music.fadeOutSec) : sec(0.4),
-            name: all.length > 1 ? `${a.name} (lặp ${k + 1})` : a.name,
-            ai: { generated: true, runId, reason: 'Nhạc nền (tự hạ khi host nói)' },
-          }),
-        ),
-      )
-    } else if (!a) problems.push({ severity: 'warn', code: 'missing-media', message: `Không có file nhạc ${edl.music.mediaId}` })
+    if (a && total > 0) musicTrack.clips.push(...musicClips(edl.music, a, total, style, runId))
+    else if (!a) problems.push({ severity: 'warn', code: 'missing-media', message: `Không có file nhạc ${edl.music.mediaId}` })
   }
 
   // ───────── 8. Ráp dự án ─────────
@@ -722,6 +736,74 @@ export function compileEdl(input: CompileInput): CompileResult {
     brain: { by: edl.by },
   }
   return { project, problems, scenes: sceneSpans, lines: lineSpans, aroll: arollOut, vo: voOut }
+}
+
+/**
+ * Clip nhạc nền theo EDL. Mặc định (edl cũ): phát từ đầu bài, lặp cả bài nếu thiếu.
+ * Mẫu nhanh: `segments` (đoạn nguồn nối tiếp — canh nhạc / lặp theo ô nhịp) hoặc `in` (điểm vào bài),
+ * `volume` (mức tuyệt đối) và `keys` (mức theo đoạn → keyframe volume trên từng clip).
+ */
+export function musicClips(music: EdlMusic, a: Asset, total: number, style: EditingStyle, runId: string): AudioClip[] {
+  const vol = Math.min(1, music.volume ?? style.audio.music.volume * music.gain)
+  const assetLen = a.meta.duration ?? total
+  const fadeIn = sec(music.fadeInSec ?? style.audio.music.fadeInSec)
+  const fadeOut = sec(music.fadeOutSec ?? style.audio.music.fadeOutSec)
+  // đoạn nguồn → vị trí timeline
+  let parts: { start: number; sourceIn: number; duration: number }[]
+  if (music.segments?.length) {
+    parts = []
+    let t0 = 0
+    for (const sg of music.segments) {
+      if (t0 >= total) break
+      const sIn = Math.max(0, Math.min(us(sg.in), assetLen - sec(0.2)))
+      const d = Math.min(Math.max(0, Math.min(us(sg.out), assetLen) - sIn), total - t0)
+      if (d < sec(0.2)) continue
+      parts.push({ start: t0, sourceIn: sIn, duration: d })
+      t0 += d
+    }
+  } else {
+    const sIn = music.in ? Math.max(0, Math.min(us(music.in), assetLen - sec(1))) : 0
+    const first = Math.min(total, assetLen - sIn)
+    parts = [{ start: 0, sourceIn: sIn, duration: first }]
+    if (first < total) for (const seg of musicLoop(assetLen, total - first)) parts.push({ start: first + seg.start, sourceIn: 0, duration: seg.duration })
+  }
+  const keys = [...(music.keys ?? [])].sort((x, y) => x.at - y.at)
+  /** hệ số mức nhạc tại µs timeline (nội suy tuyến tính giữa các mốc) */
+  const gainAt = (tl: number): number => {
+    if (!keys.length) return 1
+    const s = tl / 1e6
+    if (s <= keys[0].at) return keys[0].gain
+    for (let i = 1; i < keys.length; i++) {
+      if (s <= keys[i].at) {
+        const k0 = keys[i - 1]
+        const k1 = keys[i]
+        const f = k1.at - k0.at > 1e-6 ? (s - k0.at) / (k1.at - k0.at) : 1
+        return k0.gain + (k1.gain - k0.gain) * f
+      }
+    }
+    return keys[keys.length - 1].gain
+  }
+  return parts.map((p, k, all) => {
+    const c = createAudioClip(a, p.start, {
+      sourceIn: p.sourceIn,
+      duration: p.duration,
+      volume: vol,
+      fadeIn: k === 0 ? fadeIn : sec(0.05),
+      fadeOut: k === all.length - 1 ? fadeOut : sec(0.05),
+      name: all.length > 1 ? `${a.name} (đoạn ${k + 1})` : a.name,
+      ai: { generated: true, runId, reason: music.segments?.length || music.in ? 'Nhạc nền (canh theo nhịp, tự hạ khi có lời)' : 'Nhạc nền (tự hạ khi host nói)' },
+    })
+    if (keys.length) {
+      // mốc trong clip + hai đầu clip (keyframe t tính từ đầu clip)
+      const ts = new Set<number>([0, p.duration])
+      for (const kf of keys) {
+        const tl = us(kf.at)
+        if (tl > p.start && tl < p.start + p.duration) ts.add(tl - p.start)
+      }
+      c.keyframes = { volume: [...ts].sort((x, y) => x - y).map((t) => ({ t, v: Math.round(Math.min(4, vol * gainAt(p.start + t)) * 1000) / 1000 })) }
+    }
+    return c
+  })
 }
 
 /** Cảnh EDL trống (không A-roll, không B-roll) — tiện cho bộ não offline/agent */

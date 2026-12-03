@@ -1,4 +1,5 @@
 /** Đăng ký toàn bộ kênh IPC (renderer → main) */
+import { cached } from './cache'
 import { createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
@@ -56,6 +57,7 @@ import { resourcePath } from './resources'
 import { allowPath } from './protocol'
 import { exportProject } from './render/exporter'
 import { detectHw } from './render/hw'
+import { renderSlots, renderTmpDir } from './render/service'
 import { ProxyQueue } from './media/proxy'
 import { bakeAudioFx } from './media/audiofx'
 import { listLibrary, registerLibraryIpc } from './library'
@@ -90,7 +92,6 @@ async function bins(): Promise<FfmpegBins> {
 const win = (e: IpcMainInvokeEvent): BrowserWindow | undefined => BrowserWindow.fromWebContents(e.sender) ?? undefined
 const safeName = (s: string): string => s.replace(/[\\/:*?"<>|]+/g, '-').replace(/\s+/g, ' ').trim().slice(0, 60) || 'Du-an'
 const runs = new Map<string, AbortController>()
-let renderCtrl: AbortController | null = null
 let proxyQueue: ProxyQueue | null = null
 
 function allowProjectAssets(p: Project, file: string | null): void {
@@ -101,24 +102,6 @@ function allowProjectAssets(p: Project, file: string | null): void {
 const missingAssets = (p: Project, file: string | null): string[] =>
   p.assets.filter((a) => !/^(data:|https?:)/.test(a.path) && !existsSync(resolveAssetPath(file, a.path))).map((a) => a.id)
 
-/** Cache JSON theo nội dung file (đường dẫn + dung lượng + thời gian sửa) */
-async function cached<T>(kind: string, src: string, extra: string, make: () => Promise<T>): Promise<T> {
-  const st = await stat(src)
-  const key = createHash('sha1').update(`${src}|${st.size}|${st.mtimeMs}|${extra}`).digest('hex').slice(0, 24)
-  const dir = join(paths.cache, kind)
-  const f = join(dir, `${key}.json`)
-  if (existsSync(f)) {
-    try {
-      return JSON.parse(await readFile(f, 'utf8')) as T
-    } catch {
-      // cache hỏng → làm lại
-    }
-  }
-  const v = await make()
-  await mkdir(dir, { recursive: true })
-  await writeFile(f, JSON.stringify(v))
-  return v
-}
 
 /** Dịch vụ phân tích dùng chung cho Director/Dựng lại phân cảnh (có cache) */
 /** Model RNNoise (lọc ồn giọng nói bằng mạng nơ-ron, chạy qua FFmpeg arnndn) — đóng gói trong resources/rnnoise */
@@ -698,35 +681,39 @@ export function registerIpc(): void {
 
   // ---------- Xuất video ----------
   ipcMain.handle(IPC.exportVideo, async (e, req: ExportRequest) => {
-    if (renderCtrl) throw new Error('Đang xuất một video khác.')
-    renderCtrl = new AbortController()
-    const tmpDir = join(app.getPath('temp'), `aies-render-${Date.now()}`)
-    try {
-      await exportProject({
+    // người dùng bấm Xuất → chạy ngay (không xếp hàng sau job tự động)
+    if (renderSlots.has('ui')) throw new Error('Đang xuất một video khác.')
+    const b = await bins()
+    await renderSlots.run('ui', 'Xuất video', async (signal) =>
+      exportProject({
         project: req.project,
         outPath: req.outPath,
         overlays: req.textOverlays,
         quality: req.quality,
         hardware: req.hardware,
-        hw: req.hardware ? await detectHw(await bins()).catch(() => null) : null,
+        hw: req.hardware ? await detectHw(b).catch(() => null) : null,
         resolvePath: (a) => resolveAssetPath(req.projectFile, a.path),
-        bins: await bins(),
-        tmpDir,
-        signal: renderCtrl.signal,
+        bins: b,
+        tmpDir: renderTmpDir('ui'),
+        signal,
+        // đang có job xuất song song → bớt luồng cho đỡ tranh nhau
+        ...(renderSlots.active.length > 1 ? { parallel: 2 } : {}),
         onProgress: (progress, message) => {
           if (!e.sender.isDestroyed()) e.sender.send(IPC.renderProgress, { runId: 'render', stage: 'render', progress, message, level: 'info' } satisfies ProgressEvent)
         },
         onNotice: (message) => {
           if (!e.sender.isDestroyed()) e.sender.send(IPC.renderProgress, { runId: 'render', stage: 'render', progress: -1, message, level: 'warn' } satisfies ProgressEvent)
         },
-      })
-      allowPath(dirname(req.outPath))
-      return { outPath: req.outPath }
-    } finally {
-      renderCtrl = null
-    }
+      }),
+      undefined,
+      true,
+    )
+    allowPath(dirname(req.outPath))
+    return { outPath: req.outPath }
   })
-  ipcMain.handle(IPC.renderCancel, () => renderCtrl?.abort())
+  ipcMain.handle(IPC.renderCancel, () => {
+    renderSlots.cancel('ui')
+  })
   ipcMain.handle(IPC.hwInfo, async () => detectHw(await bins()))
 
   // ---------- Proxy xem trước ----------

@@ -14,6 +14,8 @@ import { registerIpc } from './ipc'
 import { allowPath, handleMediaProtocol, registerMediaScheme } from './protocol'
 import { loadSettings, paths } from './store'
 import { checkForUpdatesFromMenu, initUpdater } from './updater'
+import { closeRender, isRasterWindow } from './render/service'
+import { closeTemplates, initTemplates, jobQueue, registerTemplateIpc, syncControlServer } from './templates/service'
 
 registerMediaScheme()
 
@@ -22,7 +24,21 @@ const smokeOut = argValue('smoke-test')
 const smokeExport = argValue('smoke-export')
 const smokeActions = argValue('smoke-actions')
 let pendingOpen = argValue('open')
+/** mở nền (Claude gọi qua MCP khi app chưa mở): không cửa sổ, ẩn Dock, rảnh lâu thì tự thoát */
+let background = process.argv.includes('--background') && !smokeOut
+let lastActivity = Date.now()
 let mainWindow: BrowserWindow | null = null
+
+// một phiên bản duy nhất (theo thư mục dữ liệu): mở lần hai → đưa cửa sổ đang có lên (kèm file cần mở)
+if (!smokeOut && !app.requestSingleInstanceLock()) {
+  app.quit()
+  process.exit(0)
+}
+app.on('second-instance', (_e, argv) => {
+  const open = argv.find((a) => a.startsWith('--open='))?.slice(7)
+  if (argv.includes('--background')) return
+  showMainWindow(open)
+})
 let dirtyState: { dirty: boolean; projectId: string | null } = { dirty: false, projectId: null }
 let forceClose = false
 
@@ -122,7 +138,8 @@ function buildMenu(): void {
 // macOS: mở file dự án từ Finder
 app.on('open-file', (ev, file) => {
   ev.preventDefault()
-  if (mainWindow) mainWindow.webContents.send(IPC.appOpenProject, file)
+  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(IPC.appOpenProject, file)
+  else if (app.isReady()) showMainWindow(file)
   else pendingOpen = file
 })
 
@@ -143,7 +160,26 @@ app.whenReady().then(async () => {
     mainWindow?.close()
   })
   buildMenu()
-  mainWindow = createWindow()
+  registerTemplateIpc()
+  // hàng đợi Mẫu nhanh (khôi phục job dở) + cổng điều khiển cho Claude
+  void initTemplates({
+    broadcast: (ch, payload) => {
+      if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(ch, payload)
+    },
+    openProject: async (file) => {
+      if (!existsSync(file)) return false
+      showMainWindow(file)
+      return true
+    },
+    touch: () => {
+      lastActivity = Date.now()
+    },
+    log: (m) => console.log(m),
+  })
+    .then(() => syncControlServer())
+    .catch((e: Error) => console.error('[templates]', e))
+  if (background) enterBackground()
+  else mainWindow = openMainWindow()
   void initUpdater({
     isDirty: () => dirtyState.dirty,
     beforeQuit: () => {
@@ -151,10 +187,13 @@ app.whenReady().then(async () => {
     },
   })
 
-  ipcMain.once(IPC.appReady, () => {
-    if (pendingOpen && existsSync(pendingOpen)) mainWindow?.webContents.send(IPC.appOpenProject, resolve(pendingOpen))
+  let smokeStarted = false
+  ipcMain.on(IPC.appReady, (e) => {
+    if (!mainWindow || e.sender !== mainWindow.webContents) return
+    if (pendingOpen && existsSync(pendingOpen)) mainWindow.webContents.send(IPC.appOpenProject, resolve(pendingOpen))
     pendingOpen = undefined
-    if (smokeOut) {
+    if (smokeOut && !smokeStarted) {
+      smokeStarted = true
       // Chế độ kiểm thử tự động: (tuỳ chọn) xuất video từ giao diện, chụp màn hình rồi thoát
       setTimeout(async () => {
         for (const act of (smokeActions ?? '').split(',').filter(Boolean)) {
@@ -178,15 +217,78 @@ app.whenReady().then(async () => {
       }, Number(argValue('smoke-delay') ?? 3500))
     }
   })
-  mainWindow.webContents.on('console-message', (details) => {
-    if (smokeOut || !app.isPackaged) console.log(`[renderer:${details.level}] ${details.message}`)
-  })
 
   app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) mainWindow = createWindow()
+    if (!mainWindow || mainWindow.isDestroyed()) showMainWindow()
   })
+
+  // chạy nền: rảnh (không job, không lệnh từ Claude) 10 phút → tự thoát
+  setInterval(() => {
+    if (background && (!mainWindow || mainWindow.isDestroyed()) && !jobsBusy() && Date.now() - lastActivity > 10 * 60_000) app.quit()
+  }, 60_000).unref()
 })
 
+/** cửa sổ chính + log renderer + chuyển sang chạy nền khi đóng mà job còn chạy */
+function openMainWindow(): BrowserWindow {
+  const w = createWindow()
+  w.webContents.on('console-message', (details) => {
+    if (smokeOut || !app.isPackaged) console.log(`[renderer:${details.level}] ${details.message}`)
+  })
+  w.on('closed', () => {
+    if (mainWindow === w) mainWindow = null
+    if (smokeOut) return
+    // cửa sổ vẽ chữ ẩn không tính → tự quyết định thay window-all-closed
+    const others = BrowserWindow.getAllWindows().filter((x) => !x.isDestroyed() && !isRasterWindow(x))
+    if (others.length) return
+    if (jobsBusy()) enterBackground()
+    else if (process.platform !== 'darwin') app.quit()
+  })
+  return w
+}
+
 app.on('window-all-closed', () => {
-  if (process.platform !== 'darwin' || smokeOut) app.quit()
+  if (smokeOut) return app.quit()
+  // còn job đang chạy → ở lại chạy nền cho xong (Claude/hàng đợi vẫn làm việc)
+  if (jobsBusy()) {
+    enterBackground()
+    return
+  }
+  if (process.platform !== 'darwin') app.quit()
 })
+
+app.on('before-quit', () => {
+  closeRender()
+  void closeTemplates()
+})
+
+function jobsBusy(): boolean {
+  try {
+    const b = jobQueue().busy
+    return b.running + b.queued > 0
+  } catch {
+    return false
+  }
+}
+
+function enterBackground(): void {
+  background = true
+  lastActivity = Date.now()
+  if (process.platform === 'darwin') app.dock?.hide()
+}
+
+/** mở (hoặc đưa lên) cửa sổ chính; thoát chế độ chạy nền */
+function showMainWindow(openFile?: string): void {
+  if (background) {
+    background = false
+    if (process.platform === 'darwin') void app.dock?.show()
+  }
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    if (openFile) pendingOpen = openFile
+    mainWindow = openMainWindow()
+    return
+  }
+  if (mainWindow.isMinimized()) mainWindow.restore()
+  mainWindow.show()
+  mainWindow.focus()
+  if (openFile && existsSync(openFile)) mainWindow.webContents.send(IPC.appOpenProject, resolve(openFile))
+}

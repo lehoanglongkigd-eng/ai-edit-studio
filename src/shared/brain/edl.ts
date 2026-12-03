@@ -31,6 +31,8 @@ export const GraphicSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('countdown'), from: z.number(), to: z.number(), unit: z.enum(['sec', 'days', 'hms']) }),
   z.object({ kind: z.literal('keyword'), text: z.string(), reveal: z.enum(['word', 'line', 'none']) }),
   z.object({ kind: z.literal('endcard'), text: z.string().optional(), logo: z.boolean() }),
+  /** thanh tít kiểu bản tin (khối màu brand + dòng phụ) */
+  z.object({ kind: z.literal('lowerthird'), title: z.string(), sub: z.string().optional() }),
 ])
 export type Graphic = z.infer<typeof GraphicSchema>
 export type GraphicKind = Graphic['kind']
@@ -67,6 +69,8 @@ export const EdlBrollSchema = z.object({
   /** thời lượng trên timeline (giây) */
   dur: z.number().positive(),
   motion: BrollMotionSchema,
+  /** tốc độ phát (0.5 = quay chậm 2×) — bỏ trống = 1 */
+  speed: z.number().min(0.25).max(1).optional(),
   why: z.string().optional(),
 })
 export type EdlBroll = z.infer<typeof EdlBrollSchema>
@@ -84,8 +88,20 @@ export const EdlGraphicSchema = z.object({
 })
 export type EdlGraphic = z.infer<typeof EdlGraphicSchema>
 
-export const FxKindSchema = z.enum(['punch-in', 'flash', 'shake', 'whoosh', 'pop'])
-export const EdlFxSchema = z.object({ kind: FxKindSchema, anchor: AnchorSchema, dur: z.number().positive().optional() })
+export const FxKindSchema = z.enum(['punch-in', 'flash', 'shake', 'whoosh', 'pop', 'swoosh', 'riser', 'riser-short', 'hit', 'boom', 'cine-hit', 'bass-drop', 'ding', 'punch'])
+export type FxKind = z.infer<typeof FxKindSchema>
+/** fx là tiếng (SFX) — id trùng id trong src/shared/sfx.ts */
+export const SOUND_FX: readonly FxKind[] = ['whoosh', 'pop', 'swoosh', 'riser', 'riser-short', 'hit', 'boom', 'cine-hit', 'bass-drop', 'ding', 'punch']
+export const isSoundFx = (k: FxKind): boolean => SOUND_FX.includes(k)
+/** riser: tiếng dâng KẾT THÚC đúng điểm neo (bắt đầu sớm bằng độ dài file) */
+export const ENDS_AT_ANCHOR: readonly FxKind[] = ['riser', 'riser-short']
+export const EdlFxSchema = z.object({
+  kind: FxKindSchema,
+  anchor: AnchorSchema,
+  dur: z.number().positive().optional(),
+  /** độ to SFX (1 = chuẩn) */
+  gain: z.number().min(0).max(2).optional(),
+})
 export type EdlFx = z.infer<typeof EdlFxSchema>
 
 export const SceneStatusSchema = z.enum(['ok', 'partial', 'not_shot'])
@@ -97,6 +113,10 @@ export const EdlSceneSchema = z.object({
   vo: z.array(EdlVoSchema).default([]),
   /** cảnh không có lời (cả host lẫn voice): độ dài dựng bằng B-roll + chữ (giây) */
   fillSec: z.number().positive().optional(),
+  /** độ dài CỐ ĐỊNH của cảnh (giây, Mẫu nhanh) — cảnh dài đúng chừng này (không ngắn hơn phần lời), bỏ giới hạn lấp 2–8s */
+  lengthSec: z.number().positive().max(600).optional(),
+  /** false = không phụ đề cho lời của cảnh này (vd. hook đã có tít chạy theo chữ) */
+  subtitles: z.boolean().optional(),
   broll: z.array(EdlBrollSchema),
   graphics: z.array(EdlGraphicSchema),
   fx: z.array(EdlFxSchema),
@@ -125,15 +145,35 @@ export const GradeSchema = z.object({
 })
 export type Grade = z.infer<typeof GradeSchema>
 
+/** Nhạc nền theo EDL. Mặc định: phát từ đầu bài, lặp nếu thiếu, mức = style × gain. */
+export const EdlMusicSchema = z.object({
+  mediaId: z.string(),
+  gain: z.number().min(0).max(2),
+  duck: z.boolean(),
+  /** điểm vào bài (giây nguồn) */
+  in: z.number().min(0).optional(),
+  /** các đoạn nguồn phát nối tiếp từ đầu video (canh nhạc / lặp theo ô nhịp) — có thì bỏ qua `in` */
+  segments: z.array(z.object({ in: z.number().min(0), out: z.number().min(0) })).max(64).optional(),
+  /** mức nhạc tuyệt đối 0..1 (đè mức của kiểu edit) */
+  volume: z.number().min(0).max(1).optional(),
+  /** mức nhạc theo đoạn: tại giây `at` của video, nhân mức với `gain` (nội suy tuyến tính giữa các mốc) */
+  keys: z.array(z.object({ at: z.number().min(0), gain: z.number().min(0).max(2) })).max(64).optional(),
+  fadeInSec: z.number().min(0).max(10).optional(),
+  fadeOutSec: z.number().min(0).max(10).optional(),
+})
+export type EdlMusic = z.infer<typeof EdlMusicSchema>
+
 export const EdlSchema = z.object({
   v: z.literal(1),
-  by: z.enum(['claude', 'heuristic']),
+  by: z.enum(['claude', 'heuristic', 'template']),
+  /** dựng bằng Mẫu nhanh: mẫu nào, job nào, bản thứ mấy, seed (dựng lại y hệt) */
+  template: z.object({ id: z.string(), jobId: z.string().optional(), variant: z.number().int().optional(), seed: z.number().int().optional() }).optional(),
   scriptHash: z.string(),
   indexHash: z.string(),
   aspect: AspectRatioSchema,
   scenes: z.array(EdlSceneSchema),
   subtitles: z.object({ on: z.boolean(), mode: z.enum(['line', 'karaoke']) }),
-  music: z.object({ mediaId: z.string(), gain: z.number().min(0).max(2), duck: z.boolean() }).optional(),
+  music: EdlMusicSchema.optional(),
   grade: GradeSchema.optional(),
   notes: z.array(z.string()),
 })

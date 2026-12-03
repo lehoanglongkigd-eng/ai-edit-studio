@@ -11,7 +11,9 @@ import { basename, join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { runFfmpegCapture, type FfmpegBins } from '../../media/ffmpeg'
 import type { AsrWord } from '../align'
-import { fetchBytes, fetchJson, trimSlash, type AsrClient, type TtsClient, type TtsResult } from './types'
+import { elevenModel, elevenVoiceSettings, emotionTag, hasVietnamese, resolveElevenModel } from '@shared/tts-voices'
+import { elevenFetch, ElevenHttpError } from './eleven-voices'
+import { fetchBytes, fetchJson, trimSlash, type AsrClient, type TtsClient, type TtsOptions, type TtsResult } from './types'
 
 function run(cmd: string, args: string[], opts: { signal?: AbortSignal; timeoutMs?: number } = {}): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -352,31 +354,94 @@ export function wordsFromCharTimes(chars: string[], starts: number[], ends: numb
 }
 
 interface ElevenResponse {
-  audio_base64: string
+  audio_base64?: string
   alignment?: { characters: string[]; character_start_times_seconds: number[]; character_end_times_seconds: number[] } | null
 }
 
-/** ElevenLabs: POST /v1/text-to-speech/{voice_id}/with-timestamps (header xi-api-key) */
-export function elevenLabsTts(cfg: { voiceId: string; model: string }, apiKey: string): TtsClient {
+/**
+ * Ký tự nằm trong thẻ [..] (thẻ cảm xúc eleven_v3) → khoảng trắng: thẻ không thành "từ" trong phụ đề karaoke,
+ * mốc của chữ thật giữ nguyên (mốc ElevenLabs phủ mọi ký tự gửi lên, kể cả thẻ).
+ */
+function blankTagChars(chars: string[]): string[] {
+  let depth = 0
+  return chars.map((ch) => {
+    let out = ''
+    for (const c of ch) {
+      if (c === '[') depth++
+      else if (c === ']' && depth > 0) depth--
+      else if (!depth) out += c
+    }
+    return out || ' '
+  })
+}
+
+/** Cách đọc một câu: model thật sự dùng (câu tiếng Việt + model không có tiếng Việt → model mặc định), thân request */
+function elevenPlan(cfg: { model: string }, text: string, opts: TtsOptions | undefined) {
+  const lang = opts?.languageCode || (hasVietnamese(text) ? 'vi' : undefined)
+  const model = resolveElevenModel(cfg.model, lang ? /^vi\b/i.test(lang) : false)
+  const info = elevenModel(model)
+  const tag = info.tags ? emotionTag(opts?.emotion) : ''
+  const settings = elevenVoiceSettings(opts?.emotion, model)
+  const body = {
+    text: tag ? `${tag} ${text}` : text,
+    model_id: model,
+    voice_settings: settings,
+    ...(info.langCode && lang ? { language_code: lang } : {}),
+    ...(info.context && opts?.previousText?.trim() ? { previous_text: opts.previousText.trim() } : {}),
+    ...(info.context && opts?.nextText?.trim() ? { next_text: opts.nextText.trim() } : {}),
+  }
+  return { model, info, tag, settings, body, lang: info.langCode ? lang : undefined }
+}
+
+const sleep = (ms: number, signal?: AbortSignal): Promise<void> =>
+  new Promise((res, rej) => {
+    const t = setTimeout(res, ms)
+    signal?.addEventListener(
+      'abort',
+      () => {
+        clearTimeout(t)
+        rej(new Error('Đã huỷ'))
+      },
+      { once: true },
+    )
+  })
+
+/**
+ * ElevenLabs: POST /v1/text-to-speech/{voice_id}/with-timestamps (header xi-api-key).
+ * Gửi voice_settings theo cảm xúc; language_code / previous_text / next_text / thẻ [cảm xúc] chỉ khi model hỗ trợ.
+ * `id` ghi model dùng cho câu tiếng Việt (model không có tiếng Việt → ELEVEN_DEFAULT_MODEL). fetchImpl: để test.
+ */
+export function elevenLabsTts(cfg: { voiceId: string; model: string }, apiKey: string, fetchImpl?: typeof fetch): TtsClient {
   return {
-    id: `elevenlabs:${cfg.model}`,
+    id: `elevenlabs:${resolveElevenModel(cfg.model, true)}`,
     voice: cfg.voiceId,
-    async synthesize(text, outBase, signal): Promise<TtsResult> {
-      const r = await fetchJson<ElevenResponse>(
-        `https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(cfg.voiceId)}/with-timestamps?output_format=mp3_44100_128`,
-        {
-          method: 'POST',
-          signal,
-          timeoutMs: 300_000,
-          headers: { 'xi-api-key': apiKey, 'Content-Type': 'application/json' },
-          body: JSON.stringify({ text, model_id: cfg.model || 'eleven_multilingual_v2' }),
-        },
-      )
+    style(text, opts) {
+      const p = elevenPlan(cfg, text, opts)
+      const s = p.settings
+      return [opts?.emotion || 'auto', p.model, [s.stability, s.similarity_boost, s.style, s.use_speaker_boost ? 1 : 0, s.speed ?? '-'].join(','), p.tag, p.lang ?? ''].join('|')
+    },
+    async synthesize(text, outBase, signal, opts): Promise<TtsResult> {
+      const p = elevenPlan(cfg, text, opts)
+      const path = `/v1/text-to-speech/${encodeURIComponent(cfg.voiceId)}/with-timestamps?output_format=mp3_44100_128`
+      let r: ElevenResponse
+      for (let attempt = 0; ; attempt++) {
+        try {
+          r = await elevenFetch<ElevenResponse>(apiKey, path, { method: 'POST', body: p.body, signal, timeoutMs: 300_000 }, fetchImpl)
+          break
+        } catch (e) {
+          // quá số yêu cầu cùng lúc của gói / máy chủ bận → chờ rồi thử lại (tối đa 2 lần)
+          const retry = e instanceof ElevenHttpError && (e.status === 429 || e.status >= 500) && attempt < 2 && !signal?.aborted
+          if (!retry) throw e
+          await sleep(1000 * (attempt + 1) * 2, signal)
+        }
+      }
+      if (!r.audio_base64) throw new Error('ElevenLabs không trả về âm thanh — thử lại hoặc chọn giọng khác.')
       const out = `${outBase}.mp3`
       await writeFile(out, Buffer.from(r.audio_base64, 'base64'))
       const al = r.alignment
-      const words = al ? wordsFromCharTimes(al.characters, al.character_start_times_seconds, al.character_end_times_seconds) : undefined
-      return { path: out, words }
+      const chars = al?.characters?.length ? (p.info.tags ? blankTagChars(al.characters) : al.characters) : null
+      const words = al && chars ? wordsFromCharTimes(chars, al.character_start_times_seconds, al.character_end_times_seconds) : undefined
+      return { path: out, words: words?.length ? words : undefined }
     },
   }
 }

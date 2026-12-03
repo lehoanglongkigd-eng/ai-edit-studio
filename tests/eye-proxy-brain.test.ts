@@ -191,21 +191,33 @@ describe('Xuất video — tăng tốc phần cứng', () => {
     expect(softwareArgs('draft')).toEqual(['-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '28'])
   })
 
-  it('ảnh tĩnh giải mã một lần rồi lặp khung trong filter; video có thể giải mã bằng GPU', () => {
+  it('ảnh tĩnh giải mã một lần rồi lặp khung trong filter; chỉ HEVC giải mã bằng GPU (H.264 / chưa rõ codec → CPU)', () => {
     const p: Project = createProject({ name: 't', aspectRatio: '9:16' })
     const track = ensureTrack(p, 'video', 'main')
     const img = assetFromProbe('/m/a.jpg', 'image', { width: 1080, height: 1080, hasAudio: false, hasVideo: true })
-    const v = assetFromProbe('/m/b.mp4', 'video', { width: 2160, height: 3840, duration: sec(10), hasAudio: true, hasVideo: true })
-    p.assets.push(img, v)
-    track.clips.push(createImageClip(img, 0, { duration: sec(2) }), createVideoClip(v, sec(2), { duration: sec(1) }))
-    const w = planWindows(sec(3), p.settings.fps, 60)[0]
+    const v = assetFromProbe('/m/b.mp4', 'video', { width: 2160, height: 3840, duration: sec(10), hasAudio: true, hasVideo: true, codec: 'hevc' })
+    const h = assetFromProbe('/m/c.mp4', 'video', { width: 3840, height: 2160, duration: sec(10), hasAudio: true, hasVideo: true, codec: 'h264' })
+    const u = assetFromProbe('/m/d.mp4', 'video', { width: 1080, height: 1920, duration: sec(10), hasAudio: true, hasVideo: true })
+    p.assets.push(img, v, h, u)
+    track.clips.push(
+      createImageClip(img, 0, { duration: sec(2) }),
+      createVideoClip(v, sec(2), { duration: sec(1) }),
+      createVideoClip(h, sec(3), { duration: sec(1) }),
+      createVideoClip(u, sec(4), { duration: sec(1) }),
+    )
+    const w = planWindows(sec(5), p.settings.fps, 60)[0]
     const job = buildVideoJob(p, w, (a) => a.path, new Map(), { hwDecode: 'videotoolbox', decodeThreads: 4 })
     const imgIdx = job.inputArgs.indexOf('/m/a.jpg')
     expect(job.inputArgs.slice(Math.max(0, imgIdx - 6), imgIdx)).not.toContain('-loop')
     expect(job.graph).toMatch(/loop=loop=\d+:size=1/)
-    const vIdx = job.inputArgs.indexOf('/m/b.mp4')
-    const before = job.inputArgs.slice(0, vIdx)
-    expect(before.join(' ')).toContain('-hwaccel videotoolbox -threads 4')
+    const argsBefore = (file: string): string => {
+      const i = job.inputArgs.indexOf(file)
+      const prev = job.inputArgs.lastIndexOf('-i', i - 2)
+      return job.inputArgs.slice(prev + 1, i).join(' ')
+    }
+    expect(argsBefore('/m/b.mp4')).toContain('-hwaccel videotoolbox -threads 4')
+    expect(argsBefore('/m/c.mp4')).not.toContain('-hwaccel')
+    expect(argsBefore('/m/d.mp4')).not.toContain('-hwaccel')
   })
 })
 

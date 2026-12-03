@@ -1,0 +1,251 @@
+/**
+ * LƯỚI ĐIỂM CẮT + CHỌN CLIP cho Mẫu nhanh — hàm thuần (không I/O), có seed:
+ *  - cutGrid: chia Hook / Thân / CTA thành các shot, điểm cắt bám nhịp nhạc, nhịp nhanh/chậm theo mood
+ *  - assignClips: hook lấy khoảnh khắc mạnh nhất, CTA lấy cảnh "chốt", thân lấy các khoảnh khắc còn lại theo
+ *    trình tự source; một video KHÔNG lặp đoạn, các bản trong cùng mẻ tránh dùng lại đoạn/clip của nhau.
+ */
+import type { MusicMood } from '@shared/music-mood'
+import { seededRandom } from '@shared/ids'
+import type { SectionTiming } from '@shared/templates/timing'
+import type { MotionAnalysis } from '../media/analyze'
+import { heuristicHighlights, layoutOnBeats, windowIn, type Highlight } from '../ai/montage-plan'
+
+export type Section = 'hook' | 'body' | 'cta'
+
+export interface GridSlot {
+  section: Section
+  /** giây timeline */
+  start: number
+  dur: number
+}
+
+export interface ClipInfo {
+  id: string
+  name: string
+  kind: 'video' | 'image'
+  /** giây (ảnh: 0) */
+  durationSec: number
+  /** thứ tự trong source (tên file tự nhiên) — trình tự kể chuyện */
+  order: number
+  unusable?: boolean
+  /** clip có người nói/đứng hình (B-roll vẫn dùng được, chỉ ưu tiên thấp cho hook) */
+  people?: boolean
+  subject?: string
+  highlights: Highlight[]
+  motion?: MotionAnalysis | null
+}
+
+export interface Assigned extends GridSlot {
+  clipId: string
+  /** giây nguồn */
+  in: number
+  out: number
+  /** 1 = thường, < 1 = quay chậm */
+  speed: number
+  motion: 'none' | 'push-in' | 'kenburns' | 'zoom-product'
+  key: string
+  what: string
+}
+
+/** độ dài shot trung bình theo mood (giây) */
+export const SHOT_SEC: Record<MusicMood, number> = { dramatic: 1.7, news: 2.6, happy: 1.5, review: 2.3, daily: 2.5, calm: 3.2, epic: 2.1 }
+/** mood cho phép quay chậm khi khoảnh khắc ngắn hơn shot */
+const SLOWMO: Record<MusicMood, boolean> = { dramatic: true, news: false, happy: false, review: false, daily: false, calm: true, epic: true }
+
+const r3 = (v: number): number => Math.round(v * 1000) / 1000
+
+/** Chia [0, len] thành n đoạn bám nhịp (beats tính từ đầu đoạn); đoạn cuối luôn kết thúc đúng len */
+function splitOnBeats(len: number, n: number, beats: number[], rng: () => number, minShot: number): { start: number; dur: number }[] {
+  if (n <= 1 || len < minShot * 2) return [{ start: 0, dur: len }]
+  const lens = Array.from({ length: n }, () => (len / n) * (0.8 + rng() * 0.4))
+  const out = layoutOnBeats(lens, beats, len, minShot)
+  if (!out.length) return [{ start: 0, dur: len }]
+  const last = out[out.length - 1]
+  last.dur = len - last.start
+  return out
+}
+
+/** Lưới shot cho cả video. `beats` = nhịp trên timeline (giây). */
+export function cutGrid(t: Pick<SectionTiming, 'hook' | 'body' | 'cta'>, beats: number[], mood: MusicMood, seed: number): GridSlot[] {
+  const rng = seededRandom(seed ^ 0x9e3779b9)
+  const avg = SHOT_SEC[mood]
+  const rel = (a: number, b: number): number[] => beats.filter((x) => x > a + 0.05 && x < b - 0.05).map((x) => x - a)
+  const out: GridSlot[] = []
+  const add = (section: Section, a: number, b: number, n: number, minShot: number): void => {
+    for (const p of splitOnBeats(b - a, n, rel(a, b), rng, minShot)) out.push({ section, start: r3(a + p.start), dur: r3(p.dur) })
+  }
+  const hookLen = t.hook.end - t.hook.start
+  add('hook', t.hook.start, t.hook.end, hookLen <= 3.6 ? 1 : Math.max(2, Math.round(hookLen / 2.6)), 1)
+  const bodyLen = t.body.end - t.body.start
+  if (bodyLen > 0.05) add('body', t.body.start, t.body.end, Math.max(1, Math.round(bodyLen / avg)), Math.min(1, avg * 0.6))
+  if (t.cta) out.push({ section: 'cta', start: r3(t.cta.start), dur: r3(t.cta.end - t.cta.start) })
+  // khớp tuyệt đối: slot sau bắt đầu đúng chỗ slot trước kết thúc
+  for (let i = 1; i < out.length; i++) out[i - 1].dur = r3(out[i].start - out[i - 1].start)
+  return out
+}
+
+interface Moment {
+  key: string
+  clip: ClipInfo
+  from: number
+  to: number
+  importance: number
+  kind: string
+  what: string
+}
+
+const HOOK_KINDS = new Set(['action', 'reveal', 'people'])
+const CTA_KINDS = new Set(['result', 'reveal', 'establishing'])
+
+function momentsOf(c: ClipInfo): Moment[] {
+  if (c.unusable) return []
+  const key = (from: number): string => `${c.id}@${from.toFixed(1)}`
+  if (c.kind === 'image') return [{ key: key(0), clip: c, from: 0, to: 0, importance: 2, kind: 'detail', what: c.subject || c.name }]
+  let hs = c.highlights.filter((h) => h.to > h.from || c.durationSec < 1)
+  if (!hs.length && c.motion?.motion.length) hs = heuristicHighlights(c.motion)
+  if (!hs.length) hs = [{ from: c.durationSec * 0.2, to: c.durationSec * 0.8, what: c.subject || c.name, importance: 2, kind: 'establishing' }]
+  return hs.map((h) => ({ key: key(h.from), clip: c, from: h.from, to: h.to, importance: h.importance, kind: h.kind, what: h.what || c.subject || c.name }))
+}
+
+/** Đoạn phụ trượt trên clip dài (khi khoảnh khắc không đủ cho số shot) — tránh trùng đoạn đã chọn */
+function extraWindows(c: ClipInfo, len: number, taken: { from: number; to: number }[]): Moment[] {
+  if (c.kind !== 'video' || c.unusable || c.durationSec < len + 0.5) return []
+  const out: Moment[] = []
+  for (let a = 0.2; a + len <= c.durationSec - 0.1; a += Math.max(len, 1.5)) {
+    if (taken.some((t) => a < t.to + 0.3 && a + len > t.from - 0.3)) continue
+    out.push({ key: `${c.id}@${a.toFixed(1)}x`, clip: c, from: a, to: a + len, importance: 1.5, kind: 'establishing', what: c.subject || c.name })
+  }
+  return out
+}
+
+export interface AssignOptions {
+  seed: number
+  mood: MusicMood
+  /** đoạn đã dùng trong các bản trước của mẻ (key → số lần) — bị phạt để các bản khác nhau */
+  used?: Map<string, number>
+  /** clip đã dùng làm hook ở bản trước (mở đầu khác nhau) */
+  hookUsed?: Set<string>
+}
+
+export interface AssignResult {
+  assigned: Assigned[]
+  warnings: string[]
+}
+
+export function assignClips(slots: GridSlot[], clips: ClipInfo[], o: AssignOptions): AssignResult {
+  const rng = seededRandom(o.seed)
+  const used = o.used ?? new Map<string, number>()
+  const hookUsed = o.hookUsed ?? new Set<string>()
+  const clipUse = new Map<string, number>()
+  for (const [k, n] of used) {
+    const id = k.split('@')[0]
+    clipUse.set(id, (clipUse.get(id) ?? 0) + n)
+  }
+  const warnings: string[] = []
+  const all = clips.flatMap(momentsOf)
+  if (!all.length) throw new Error('Không có video/ảnh nào dùng được trong thư mục source.')
+  const jitter = new Map(all.map((m) => [m.key, rng()]))
+  const base = (m: Moment): number => m.importance + (jitter.get(m.key) ?? 0) * 1.2 - 1.6 * (used.get(m.key) ?? 0) - 0.5 * (clipUse.get(m.clip.id) ?? 0) - (m.clip.kind === 'image' ? 0.8 : 0)
+  const taken = new Set<string>()
+  const takenRanges = new Map<string, { from: number; to: number }[]>()
+  const take = (m: Moment): Moment => {
+    taken.add(m.key)
+    const r = takenRanges.get(m.clip.id) ?? []
+    r.push({ from: m.from, to: m.to })
+    takenRanges.set(m.clip.id, r)
+    return m
+  }
+  const best = (score: (m: Moment) => number, pool: Moment[] = all): Moment | null => {
+    let b: Moment | null = null
+    let bs = -Infinity
+    for (const m of pool) {
+      if (taken.has(m.key)) continue
+      const s = score(m)
+      if (s > bs) {
+        bs = s
+        b = m
+      }
+    }
+    return b
+  }
+
+  const pick = new Map<GridSlot, Moment>()
+  // hook: khoảnh khắc mạnh nhất, mở đầu khác các bản trước
+  for (const s of slots.filter((x) => x.section === 'hook')) {
+    const m = best((m) => base(m) + (m.importance >= 4 ? 1.2 : 0) + (HOOK_KINDS.has(m.kind) ? 0.5 : 0) - (hookUsed.has(m.clip.id) ? 3 : 0) - (m.clip.kind === 'image' ? 1 : 0))
+    if (m) pick.set(s, take(m))
+  }
+  // CTA: cảnh chốt (thành quả / lộ diện / toàn cảnh)
+  const ctaSlot = slots.find((x) => x.section === 'cta')
+  if (ctaSlot) {
+    const m = best((m) => base(m) + (CTA_KINDS.has(m.kind) ? 0.8 : 0) - (m.clip.id === [...pick.values()][0]?.clip.id ? 2 : 0))
+    if (m) pick.set(ctaSlot, take(m))
+  }
+  // thân: chọn N khoảnh khắc tốt nhất còn lại, rồi xếp theo trình tự source
+  const bodySlots = slots.filter((x) => x.section === 'body')
+  const chosen: Moment[] = []
+  for (let i = 0; i < bodySlots.length; i++) {
+    const m = best((m) => base(m) - 0.4 * chosen.filter((c) => c.clip.id === m.clip.id).length)
+    if (!m) break
+    chosen.push(take(m))
+  }
+  if (chosen.length < bodySlots.length) {
+    const avgLen = bodySlots.reduce((s, x) => s + x.dur, 0) / Math.max(1, bodySlots.length)
+    const extra = clips.flatMap((c) => extraWindows(c, avgLen, takenRanges.get(c.id) ?? []))
+    while (chosen.length < bodySlots.length) {
+      const m = best(base, extra)
+      if (!m) break
+      chosen.push(take(m))
+    }
+  }
+  let repeats = 0
+  while (chosen.length < bodySlots.length) {
+    // source quá ít: dùng lại khoảnh khắc ít dùng nhất (khác clip vừa đặt), báo cho người dùng
+    const m = all[(chosen.length + repeats) % all.length]
+    chosen.push(m)
+    repeats++
+  }
+  if (repeats) warnings.push(`Source ít hình: ${repeats} shot phải dùng lại đoạn đã có — thêm clip để video đa dạng hơn.`)
+  chosen.sort((a, b) => a.clip.order - b.clip.order || a.from - b.from)
+  // tránh hai shot liền nhau cùng một clip: lấy lần lượt món sớm nhất (theo trình tự) khác clip vừa đặt
+  const rest = [...chosen]
+  chosen.length = 0
+  while (rest.length) {
+    const prev = chosen[chosen.length - 1]?.clip.id
+    // clip còn nhiều món quá nửa → phải đặt nó ngay (không thì cuối cùng hai món liền nhau)
+    const count = new Map<string, number>()
+    for (const m of rest) count.set(m.clip.id, (count.get(m.clip.id) ?? 0) + 1)
+    const [top, n] = [...count.entries()].sort((x, y) => y[1] - x[1])[0]
+    const k = n * 2 > rest.length && top !== prev ? rest.findIndex((m) => m.clip.id === top) : rest.findIndex((m) => m.clip.id !== prev)
+    chosen.push(rest.splice(k >= 0 ? k : 0, 1)[0])
+  }
+  bodySlots.forEach((s, i) => {
+    if (chosen[i]) pick.set(s, chosen[i])
+  })
+
+  const slow = SLOWMO[o.mood]
+  const assigned: Assigned[] = []
+  let k = 0
+  for (const s of slots) {
+    const m = pick.get(s) ?? pick.get(slots.find((x) => pick.has(x))!)!
+    const c = m.clip
+    let speed = 1
+    let a = 0
+    let b = 0
+    if (c.kind === 'video') {
+      const natural = m.to - m.from + 0.6
+      // khoảnh khắc ngắn hơn shot → quay chậm (mood cho phép) thay vì lấy phần thừa nhạt
+      if (slow && natural < s.dur * 0.85) speed = Math.max(0.5, Math.round((natural / s.dur) * 20) / 20)
+      if (c.durationSec < s.dur * speed) speed = Math.max(0.5, Math.round((c.durationSec / s.dur) * 20) / 20)
+      const need = Math.min(c.durationSec, s.dur * speed)
+      a = windowIn(c.motion ?? null, m.from, m.to, need, c.durationSec)
+      b = Math.min(c.durationSec, a + need)
+    }
+    const motion: Assigned['motion'] = c.kind === 'image' ? 'kenburns' : s.section === 'hook' || s.section === 'cta' ? 'push-in' : k++ % 3 === 2 ? 'push-in' : 'none'
+    assigned.push({ ...s, clipId: c.id, in: r3(a), out: r3(b), speed, motion, key: m.key, what: m.what })
+  }
+  for (const x of assigned) used.set(x.key, (used.get(x.key) ?? 0) + 1)
+  const hook = assigned.find((x) => x.section === 'hook')
+  if (hook) hookUsed.add(hook.clipId)
+  return { assigned, warnings }
+}

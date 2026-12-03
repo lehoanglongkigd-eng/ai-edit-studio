@@ -6,7 +6,7 @@ import { AlertTriangle, Loader2, Play, Square } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { mediaUrl, type VoiceOptions } from '@shared/ipc'
 import type { TtsProvider } from '@shared/schema/settings'
-import { defaultTts, FPT_VOICES, TTS_ENGINES, ttsLabel, ttsProblem, type TtsEngine } from '@shared/tts-voices'
+import { defaultTts, FPT_VOICES, TTS_ENGINES, ttsLabel, ttsProblem, type TtsEngine, type VoiceEmotion } from '@shared/tts-voices'
 import { api, cleanError, isDesktop } from '../api'
 import { editor } from '../store/editor'
 import { Slider } from './ui'
@@ -43,7 +43,7 @@ export function useVoiceOptions(): VoiceOptions | null {
 /** Giọng thực sự dùng (null → theo Cài đặt) */
 export const effectiveTts = (v: TtsProvider | null, o: VoiceOptions | null): TtsProvider | null => v ?? o?.settings ?? null
 
-export function VoicePicker({ value, onChange, options, sample, compact, settingsLink }: { value: TtsProvider | null; onChange(v: TtsProvider | null): void; options: VoiceOptions | null; sample?: string; compact?: boolean; /** hiện nút mở Cài đặt AI (không dùng trong hộp thoại khác) */ settingsLink?: boolean }) {
+export function VoicePicker({ value, onChange, options, sample, compact, settingsLink, emotion }: { value: TtsProvider | null; onChange(v: TtsProvider | null): void; options: VoiceOptions | null; sample?: string; compact?: boolean; /** hiện nút mở Cài đặt AI (không dùng trong hộp thoại khác) */ settingsLink?: boolean; /** nghe thử theo cảm xúc này */ emotion?: VoiceEmotion }) {
   const [busy, setBusy] = useState(false)
   const [stop, setStop] = useState<null | (() => void)>(null)
   useEffect(() => () => stopPlayback(), [])
@@ -59,7 +59,7 @@ export function VoicePicker({ value, onChange, options, sample, compact, setting
     }
     setBusy(true)
     try {
-      const p = await api.voice.preview(value, sample || 'Ưu đãi độc quyền chỉ có trên livestream hôm nay, mọi người nhớ vào săn deal nhé!')
+      const p = await api.voice.preview(value, sample || 'Ưu đãi độc quyền chỉ có trên livestream hôm nay, mọi người nhớ vào săn deal nhé!', emotion)
       const s = playFile(p, () => setStop(null))
       setStop(() => s)
     } catch (e) {
@@ -114,7 +114,7 @@ export function VoicePicker({ value, onChange, options, sample, compact, setting
             ))}
           </select>
         )}
-        {value?.type === 'elevenlabs' && <input className="input" placeholder="Voice ID ElevenLabs" value={value.voiceId} onChange={(e) => onChange({ ...value, voiceId: e.target.value.trim() })} />}
+        {value?.type === 'elevenlabs' && <input className="input" placeholder="Voice ID ElevenLabs" title={value.name ? `${value.name} · ${value.voiceId}` : undefined} value={value.voiceId} onChange={(e) => onChange({ ...value, voiceId: e.target.value.trim(), name: undefined })} />}
         {value?.type === 'openai-compatible' && <input className="input" placeholder="Tên giọng (vd alloy)" value={value.voice} onChange={(e) => onChange({ ...value, voice: e.target.value.trim() })} />}
         <button className="btn sm" disabled={!isDesktop || busy || Boolean(problem)} onClick={() => void preview()} title="Đọc thử một câu bằng giọng này">
           {busy ? <Loader2 size={12} className="spin" /> : stop ? <Square size={12} /> : <Play size={12} />} {stop ? 'Dừng' : 'Nghe thử'}

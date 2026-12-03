@@ -155,12 +155,42 @@ export function countInputs(p: Project, win: Window, overlays: Map<string, Overl
   return n
 }
 
+/** codec video có thể mang kênh trong suốt (ProRes 4444, PNG/QuickTime Animation, VP8/VP9 webm…) */
+const ALPHA_CODECS = /^(prores|qtrle|png|apng|vp8|vp9|hap|ffv1|rawvideo|utvideo|cfhd|dnxhd|gif|webp|tiff)/i
+
+/**
+ * Phần nhìn thấy của một lớp đứng yên (tâm cx,cy; cỡ w×h) trong khung W×H.
+ * overlay (nền yuv420) làm tròn vị trí: (int)x & ~1 → tính y hệt để điểm ảnh trùng khớp; mọi biên đều chẵn.
+ * null = lớp nằm gọn trong khung (không cần cắt) hoặc không thấy gì.
+ */
+export function visibleCrop(cx: number, cy: number, w: number, h: number, W: number, H: number): { sx: number; sy: number; w: number; h: number; x: number; y: number } | null {
+  const lx = Math.trunc(cx - w / 2) & ~1
+  const ly = Math.trunc(cy - h / 2) & ~1
+  const sx = Math.max(0, -lx) & ~1
+  const sy = Math.max(0, -ly) & ~1
+  const ex = Math.min(w, W - lx)
+  const ey = Math.min(h, H - ly)
+  const cw = Math.min(w - sx, Math.ceil((ex - sx) / 2) * 2)
+  const ch = Math.min(h - sy, Math.ceil((ey - sy) / 2) * 2)
+  if (cw <= 0 || ch <= 0 || (cw >= w && ch >= h)) return null
+  return { sx, sy, w: cw, h: ch, x: lx + sx, y: ly + sy }
+}
+
+/** codec đáng giải mã bằng phần cứng (chưa rõ codec → phần mềm cho chắc) */
+export const hwDecodable = (codec: string | undefined): boolean => !!codec && /^(hevc|h265|prores)$/i.test(codec)
+
+/** định dạng điểm ảnh cho zoompan: YUV 8-bit (nhanh), có alpha khi nguồn có thể trong suốt */
+export function zoomFormat(type: string, codec: string | undefined, path: string): 'yuv420p' | 'yuva420p' {
+  if (type === 'video') return codec && ALPHA_CODECS.test(codec) ? 'yuva420p' : 'yuv420p'
+  return /\.(jpe?g|jfif|heic|heif|bmp)$/i.test(path) ? 'yuv420p' : 'yuva420p'
+}
+
 export function buildVideoJob(
   p: Project,
   win: Window,
   resolvePath: (a: Asset) => string,
   overlays: Map<string, OverlayFile>,
-  opts: { hwDecode?: string | null; decodeThreads?: number; lutFile?: (adj: HslAdjust) => string | null } = {},
+  opts: { hwDecode?: string | null; decodeThreads?: number; lutFile?: (adj: HslAdjust) => string | null; /** false = không cắt phần ngoài khung (để so sánh / gỡ lỗi) */ visibleCrop?: boolean } = {},
 ): VideoJob {
   const W = p.settings.width
   const H = p.settings.height
@@ -213,8 +243,9 @@ export function buildVideoJob(
     if (c.type === 'video') {
       const v = c as VideoClip
       const srcStart = v.sourceIn + (L - v.start) * v.speed
-      // giải mã phần cứng (nếu bật): ffmpeg tự quay về giải mã phần mềm khi file không hỗ trợ
-      if (opts.hwDecode && asset.kind === 'video') inputArgs.push('-hwaccel', opts.hwDecode)
+      // giải mã phần cứng chỉ cho HEVC / ProRes: nhanh hơn ~1,5×. H.264 thì CPU giải mã nhanh hơn, còn VideoToolbox
+      // làm RƠI KHUNG với một số file (Sony XAVC 4K: mất ~7% khung → giật) nên luôn giải mã phần mềm
+      if (opts.hwDecode && asset.kind === 'video' && hwDecodable(asset.meta.codec)) inputArgs.push('-hwaccel', opts.hwDecode)
       inputArgs.push('-threads', String(opts.decodeThreads ?? 2), '-ss', S(Math.max(0, srcStart)), '-t', S((len + 2 * fUs) * v.speed), '-i', path)
     } else if (stillOnce) {
       // ảnh tĩnh: giải mã & thu phóng MỘT lần rồi lặp khung trong filter (nhanh hơn nhiều so với -loop 1 giải mã lại từng khung)
@@ -238,9 +269,23 @@ export function buildVideoJob(
     const dw = even(rect.w)
     const dh = even(rect.h)
     const f: string[] = []
+    // Lớp đứng yên mà tràn khung (VD footage 16:9 phủ khung 9:16 → rộng 3414px, chỉ thấy 1080px):
+    // cắt phần ngoài khung NGAY sau bước thu phóng → chỉnh màu / đổi RGBA / ghép lớp làm trên ít điểm ảnh hơn ~3×.
+    // Chỉ làm khi vị trí & kích thước không đổi theo thời gian → kết quả trùng từng điểm ảnh với cách cũ.
+    const still = !kf?.x?.length && !kf?.y?.length && !hasScaleKf && !zoomTr && !kf?.rotation?.length && !spinTr && tf.rotation % 360 === 0
+    const moving = span.inDur > 0 && Boolean(mo.slide || mo.push || mo.whip || mo.shake || mo.glitch)
+    const spatialFx = inTr && (Boolean(mo.blur) || Boolean(mo.glitch) || isMaskTransition(span.inType))
+    const vis = opts.visibleCrop !== false && still && !moving && !spatialFx && !(span.outPush && b > clipEnd(c)) ? visibleCrop(Number(N(tf.x * W)), Number(N(tf.y * H)), dw, dh, W, H) : null
+    const cropF = vis ? `crop=w=${vis.w}:h=${vis.h}:x=${vis.sx}:y=${vis.sy}:exact=1` : null
+    // họa tiết tối góc (vignette) tính theo khung của lớp → cắt SAU chỉnh màu để giữ đúng hình cũ
+    const cropAfterColor = (c.color?.vignette ?? 0) > 0.001
     // ảnh tĩnh: thu phóng một lần (ở cỡ cần cho Ken Burns nếu có) rồi lặp thành chuỗi khung
     const loopStill = (w: number, h: number): void => {
-      f.push(`scale=${w}:${h}:flags=bicubic,setsar=1`, `loop=loop=${stillFrames - 1}:size=1:start=0`, `setpts=N/${F}/TB`)
+      // Ken Burns: đổi sang YUV MỘT lần trước khi lặp khung (xem ghi chú zoompan bên dưới)
+      const fmt = c.kenBurns ? `,format=${zoomFormat(c.type, asset.meta.codec, path)}` : ''
+      // không Ken Burns: cắt phần ngoài khung một lần, trước khi lặp
+      const crop = !c.kenBurns && cropF && !cropAfterColor ? `,${cropF}` : ''
+      f.push(`scale=${w}:${h}:flags=bicubic,setsar=1${fmt}${crop}`, `loop=loop=${stillFrames - 1}:size=1:start=0`, `setpts=N/${F}/TB`)
     }
     if (stillOnce) loopStill(c.kenBurns ? dw * 2 : dw, c.kenBurns ? dh * 2 : dh)
     else {
@@ -253,7 +298,9 @@ export function buildVideoJob(
       const pr = `min(1,(on+${off})/${total})`
       const kb0 = kenBurnsAt(c.kenBurns, 0)
       const kb1 = kenBurnsAt(c.kenBurns, 1)
-      if (!stillOnce) f.push(`scale=${dw * 2}:${dh * 2}:flags=bicubic,setsar=1`)
+      // zoompan thu phóng từng khung bằng swscale; để ffmpeg tự chọn định dạng thì hay rơi vào RGB ở cỡ 2× → chậm gần 3 lần.
+      // Ép YUV (giữ alpha khi nguồn có thể trong suốt) — hình như cũ (SSIM 0,99), xuất nhanh hơn ~2,6×.
+      if (!stillOnce) f.push(`scale=${dw * 2}:${dh * 2}:flags=bicubic,setsar=1,format=${zoomFormat(c.type, asset.meta.codec, path)}`)
       f.push(
         `zoompan=z='${N(kb0.zoom)}+${N(kb1.zoom - kb0.zoom)}*${pr}':` +
           `x='(iw-iw/zoom)*(${N(kb0.fx)}+${N(kb1.fx - kb0.fx)}*${pr})':` +
@@ -262,12 +309,14 @@ export function buildVideoJob(
     } else if (!stillOnce) {
       f.push(`scale=${dw}:${dh}:flags=bicubic,setsar=1`)
     }
+    if (cropF && !cropAfterColor && (c.kenBurns || !stillOnce)) f.push(cropF)
     // HSL theo dải màu (LUT 3D) — trước các chỉnh màu khác, cùng thứ tự với Preview
     if (c.color?.hsl && opts.lutFile && !isNeutralHsl(c.color.hsl)) {
       const lut = opts.lutFile(c.color.hsl)
       if (lut) f.push(`lut3d=file=${ffQuotePath(lut)}:interp=trilinear`)
     }
     f.push(...ffmpegColorFilters(c.color))
+    if (cropF && cropAfterColor) f.push(cropF)
     f.push('format=rgba')
     const t0 = c.start - L // thời điểm (stream) bắt đầu chuyển cảnh vào
     const Pin = `clip((t-${S(t0)})/${S(Math.max(1, span.inDur))},0,1)` // tiến độ chuyển cảnh theo thời gian stream
@@ -354,8 +403,9 @@ export function buildVideoJob(
     const T0 = S(c.start - win.from) // overlay time t → thời gian trong clip = t - T0
     const cx = kf?.x?.length ? `(${keyframeExpr(kf.x, `(t-${T0})`, (v) => v * W)})` : N(tf.x * W)
     const cy = kf?.y?.length ? `(${keyframeExpr(kf.y, `(t-${T0})`, (v) => v * H)})` : N(tf.y * H)
-    let x = `${cx}-w/2`
-    let y = `${cy}-h/2`
+    // lớp đã cắt theo khung → đặt đúng chỗ phần nhìn thấy (đã tính sẵn, số chẵn như overlay làm tròn)
+    let x = vis ? String(vis.x) : `${cx}-w/2`
+    let y = vis ? String(vis.y) : `${cy}-h/2`
     const mv = mo.slide ?? mo.push
     if (span.inDur > 0 && mv) {
       const e = `pow(1-clip((t-${T0})/${S(span.inDur)},0,1),3)`
@@ -555,7 +605,8 @@ export function buildAudioJob(
   const other = mix(buses.other, 'buso')
   const finals: string[] = []
   if (voice && music && opts.ducking) {
-    lines.push('[busv]asplit=2[busv1][busvsc]')
+    // lời ngắn hơn video (vd chỉ có hook) → kéo dài bằng khoảng lặng, nếu không sidechaincompress dừng nhạc ngay khi hết lời
+    lines.push(`[busv]apad=whole_dur=${S(totalUs)},asplit=2[busv1][busvsc]`)
     lines.push('[busm][busvsc]sidechaincompress=threshold=0.04:ratio=6:attack=15:release=350[busmd]')
     finals.push('busv1')
     music = 'busmd'

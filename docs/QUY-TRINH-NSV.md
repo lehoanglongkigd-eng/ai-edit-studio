@@ -2,6 +2,8 @@
 
 Mục tiêu: team chỉ cần **có kịch bản đúng mẫu** (tự viết, hoặc để Claude viết ở trang **Kịch bản & Voice**) và **quay đúng luật** — app tự chọn lần quay hay nhất, cắt khớp lời thoại, lấy tiếng đúng nguồn cho từng câu (host / file voice / giọng AI), chèn B-roll, chữ, giá, hiệu ứng, rồi xuất báo cáo để xem lại.
 
+**Cần nhiều video tin ngắn từ một thư mục clip, không cần kịch bản?** Dùng **Mẫu nhanh ⚡** (mục 8) — hoặc nói với Claude để Claude ra lệnh cho app (mục 9).
+
 **Ba thứ bỏ vào là đủ:** kịch bản → `01_Kich-ban`, source quay thô → `02_Quay-Host` / `04_B-roll`, voice → `03_Voice` (không có voice thì app tự đọc bằng giọng AI theo cột Voice của kịch bản).
 
 ---
@@ -196,7 +198,67 @@ Bảng Thuộc tính chỉ hiện tóm tắt màu và nút **Chỉnh màu → m�
 
 ---
 
-## 8. Mẹo
+## 8. Mẫu nhanh ⚡ — video thời sự hàng loạt, tự xuất MP4
+
+Dùng khi có một thư mục clip / ảnh (**không cần kịch bản**) và cần nhiều video ngắn kiểu tin nóng thật nhanh.
+
+**Mở:** thẻ **Mẫu nhanh ⚡** ở trang chủ, hoặc *Dựng bằng AI* → **Mẫu nhanh ⚡**. Chọn kiểu edit **Thời sự** (Beauty, Hàng loạt sắp có).
+
+| Mục | Điền gì |
+|---|---|
+| **Source** | thư mục chứa video / ảnh |
+| **Số video** | 1–20 bản. Mỗi bản chọn clip và cảnh mở đầu khác nhau |
+| **Khung hình, thời lượng** | mặc định 9:16; 15 / 20 / 30 / 45 / 60 giây hoặc tuỳ |
+| **Hook** | lời mở đầu, giọng AI đọc. Chọn giọng + cảm xúc (*Tự động* = theo mood nhạc) |
+| **Thân** | *Chỉ nhạc*: phần còn lại của thời lượng là nhạc + hình cắt theo beat · *Nhạc + voice đọc tiếp*: gõ thêm lời, có phụ đề |
+| **Mood nhạc** | Kịch tích, Tin tức, Vui vẻ, Review, Daily, Nhẹ nhàng, Hùng tráng. App tự chọn bài trong kho |
+| **Chữ** (tuỳ chọn) | mỗi dòng một câu. App rải đều trong thân, mỗi dòng hiện **đúng một lần**, theo thứ tự |
+| **CTA** (tuỳ chọn) | chữ chốt (vd *THEO DÕI NGAY*) + SFX chốt hạ |
+
+- **Thanh ước lượng** cuối form hiện Hook | Thân | CTA (giây) và vị trí từng dòng chữ. Dòng nào không đủ chỗ thì app báo trước khi dựng: bớt dòng hoặc tăng thời lượng.
+- Bấm **Dựng** → nút **Job** trên thanh trên hiện tiến độ. Đóng hộp, làm việc khác cũng được.
+- **Kết quả** ở `~/Movies/NSV Edit/<tên>-<thời điểm>/` (đổi trong Cài đặt → *Kho nhạc theo mood* → *Video Mẫu nhanh*):
+  - `<tên>_v1.mp4`, `_v2.mp4`…, mỗi video kèm ảnh xem trước `.jpg`;
+  - `report.json`: bài nhạc, clip đã dùng, chữ, thời gian từng bước;
+  - `attribution.txt` khi có bài nhạc online cần ghi nguồn. Đăng video thì chép dòng này vào mô tả.
+- Muốn chỉnh một bản: trong bảng Job bấm biểu tượng 🎬 cạnh bản đó để mở dự án, rồi chỉnh tay hoặc *Sửa bằng lời*.
+
+**Kho nhạc** (Cài đặt → *Kho nhạc theo mood*):
+
+- App quét kho nhạc của app và các thư mục bạn thêm, tự chấm mood từng bài (nhịp, năng lượng, tên bài). Thêm thư mục xong thì bấm *Lưu* rồi **Quét lại**.
+- Chấm sai thì bấm *Xem / sửa mood từng bài* và đổi tay. App nhớ, quét lại không mất.
+- Bật *Tìm online*: mood nào thiếu bài thì app tìm trên Openverse, **chỉ lấy bài cho phép dùng thương mại** (CC0 / CC-BY) và tải 2 bài vào kho.
+- Đặt tên file nhạc có từ gợi ý mood (vd *"trailer tension"*, *"happy"*, *"chill"*, *"epic"*) thì app chấm đúng hơn.
+
+**Giọng ElevenLabs:** Cài đặt → giọng đọc chọn **ElevenLabs** và nhập API key.
+
+- Ô chọn giọng trong form có tìm kiếm (Adam, nam, trầm…), lọc giọng Việt **Bắc / Trung / Nam** từ thư viện cộng đồng, nghe thử.
+- Cảm xúc: Bản tin, Kịch tích, Gấp gáp, Hào hứng, Ấm áp, Nghiêm túc, Trung tính.
+- Model mặc định *Flash v2.5* (đọc tiếng Việt). *Eleven v3* biểu cảm mạnh nhất.
+- Câu đã tạo được nhớ lại theo giọng + cảm xúc + lời, dựng lại không tốn thêm.
+- Không có key thì app dùng giọng máy miễn phí.
+
+**Nhanh nhất khi:** chép đủ clip vào thư mục rồi mới dựng. Source đã phân tích được nhớ lại, nên lần dựng sau cùng thư mục, hay thêm bản, chỉ phân tích clip mới.
+
+---
+
+## 9. Ra lệnh từ Claude (MCP) — sản xuất video không cần người ngồi máy
+
+1. Cài đặt → **Kết nối Claude (MCP)** → bật **Cổng điều khiển**. Cổng chỉ nhận lệnh trong máy này và có mã bảo vệ.
+2. **Claude Desktop**: bấm **Cài vào Claude Desktop**, rồi khởi động lại Claude Desktop. App chỉ thêm mục `nsv-edit`, giữ nguyên các mục khác và có bản sao lưu.
+   **Claude Code**: bấm copy lệnh `claude mcp add nsv-edit …` và dán vào Terminal.
+3. Nói với Claude, ví dụ:
+   - *«Tôi vừa chép clip vào ~/Footage/Bao-lu, dựng 3 video thời sự 30 giây, nhạc kịch tính, có CTA»*
+   - *«Làm 5 bản 20 giây từ thư mục này, hook: …, chữ: …»*
+
+   Claude tự xem ảnh ghép khung hình của source, viết hook / chữ / CTA (nếu bạn chưa đưa), gọi app dựng, chờ xong rồi trả đường dẫn MP4.
+- App **không cần mở cửa sổ**: Claude gọi thì app tự bật chạy nền, rảnh 10 phút thì tự tắt.
+- Job do Claude ra lệnh hiện trong bảng **Job** với nhãn *Claude*. Bạn mở dự án / thư mục như job tự tạo.
+- Việc Claude làm được: xem trạng thái app, quét source, xem danh sách giọng và nhạc theo mood, tạo mẻ video, theo dõi / huỷ job, mở dự án trong app.
+
+---
+
+## 10. Mẹo
 
 - Viết **mã sản phẩm** trong lời thoại hoặc cột Mã SP → app ghép B-roll và đối chiếu giá chính xác hơn.
 - Giá trên chữ và giá nói **phải trùng** — app so từng mã và báo nếu lệch.

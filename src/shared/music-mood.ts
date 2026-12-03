@@ -1,0 +1,574 @@
+/**
+ * MOOD NHẠC cho «Mẫu nhanh»: người dùng chọn mood (kịch tích, vui vẻ, review, daily…), app tự tìm bài hợp mood
+ * trong kho nhạc của mình (tự gắn mood theo đặc trưng âm thanh + tên bài), kho thiếu thì tìm online bài cho phép
+ * dùng thương mại.
+ *
+ * File này THUẦN (không import node) — renderer dùng chung: chấm mood, chọn bài, khớp nhạc vào độ dài video
+ * (vào/ra đúng nhịp mạnh, kết thúc tự nhiên nếu được, lặp theo ô nhịp khi bài ngắn).
+ */
+import { z } from 'zod'
+
+export const MusicMoodSchema = z.enum(['dramatic', 'happy', 'review', 'daily', 'news', 'calm', 'epic'])
+export type MusicMood = z.infer<typeof MusicMoodSchema>
+
+export interface MoodDef {
+  id: MusicMood
+  label: string
+  hint: string
+}
+
+export const MOODS: MoodDef[] = [
+  { id: 'dramatic', label: 'Kịch tích', hint: 'căng, dồn dập — tin nóng, bóc phốt, giật tít' },
+  { id: 'news', label: 'Tin tức', hint: 'nhịp đều, nghiêm túc — bản tin, thông báo' },
+  { id: 'happy', label: 'Vui vẻ', hint: 'tươi, nhịp nhanh — khuyến mãi, sự kiện vui' },
+  { id: 'review', label: 'Review', hint: 'nhẹ, hiện đại — giới thiệu, đánh giá sản phẩm' },
+  { id: 'daily', label: 'Daily', hint: 'đời thường, chill — vlog, một ngày của…' },
+  { id: 'calm', label: 'Nhẹ nhàng', hint: 'chậm, êm — kể chuyện, cảm xúc' },
+  { id: 'epic', label: 'Hùng tráng', hint: 'hoành tráng, cao trào — ra mắt, chiến dịch lớn' },
+]
+
+export const moodLabel = (m: MusicMood): string => MOODS.find((d) => d.id === m)?.label ?? m
+
+const MOOD_IDS = MusicMoodSchema.options
+
+// ───────── Đặc trưng nhạc (main/music-lib/features.ts tính, có cache) ─────────
+
+export interface MusicFeatures {
+  v: 1
+  durationSec: number
+  bpm: number
+  /** giây (theo file nguồn) */
+  beats: number[]
+  /** độ dài 1 ô nhịp 4/4 (giây); 0 = không rõ nhịp */
+  barSec: number
+  /** phách mạnh (đầu ô nhịp) */
+  downbeats: number[]
+  /** độ to ngắn hạn theo từng giây, chuẩn hoá 0..1 theo chính bài */
+  loudness: number[]
+  /** 0..1 năng lượng tuyệt đối (từ độ to tích hợp LUFS) — so sánh được giữa các bài */
+  energy: number
+  /** 0..1 độ sáng (tỉ lệ năng lượng dải cao ~ trọng tâm phổ) */
+  brightness: number
+  /** 0..1 độ biến thiên độ to theo thời gian */
+  dynamics: number
+  /** đoạn ~8 ô nhịp sôi nhất */
+  peak: { start: number; end: number }
+  /** hết tiếng (đã bỏ khoảng lặng cuối) */
+  endSec: number
+  /** bài tự kết (nhỏ dần/ngân tắt về im lặng) chứ không bị cắt ngang */
+  naturalEnd: boolean
+  /** (bổ sung) độ tin cậy dò nhịp 0..1 — thấp thì không bám nhịp khi cắt nhạc */
+  beatConfidence?: number
+}
+
+// ───────── Từ khoá theo mood (tên file / tên bài / thư mục) ─────────
+
+export const MOOD_KEYWORDS: Record<MusicMood, string[]> = {
+  dramatic: [
+    'dramatic', 'drama', 'epic trailer', 'trailer', 'tension', 'tense', 'suspense', 'suspenseful', 'thriller', 'intense', 'dark', 'action', 'chase',
+    'urgent', 'mystery', 'mysterious', 'investigation', 'crime', 'horror', 'danger', 'conflict', 'hybrid trailer', 'countdown',
+    'kịch tính', 'gay cấn', 'căng thẳng', 'hồi hộp', 'bí ẩn', 'nguy hiểm', 'giật gân', 'kinh dị', 'bóc phốt', 'điều tra', 'phá án',
+  ],
+  news: [
+    'news', 'newsroom', 'breaking news', 'news intro', 'broadcast', 'headline', 'headlines', 'bulletin', 'report', 'reportage', 'journal', 'newscast',
+    'information', 'current affairs', 'world news', 'tv news',
+    'tin tức', 'thời sự', 'bản tin', 'tin nóng', 'điểm tin', 'thông báo', 'phóng sự', 'tin mới', 'tin nhanh',
+  ],
+  happy: [
+    'happy', 'happiness', 'joy', 'joyful', 'fun', 'funny', 'upbeat', 'cheerful', 'positive', 'summer', 'party', 'sunny', 'ukulele', 'whistle',
+    'whistling', 'celebration', 'dance', 'kids', 'playful', 'bright', 'carefree', 'feel good',
+    'vui', 'vui vẻ', 'vui tươi', 'tươi vui', 'tươi sáng', 'sôi động', 'rộn ràng', 'lễ hội', 'khuyến mãi', 'tết', 'hài hước', 'năng động',
+  ],
+  review: [
+    'review', 'unboxing', 'product', 'tech', 'technology', 'corporate', 'modern', 'minimal', 'commercial', 'advertising', 'advert', 'presentation',
+    'showcase', 'business', 'startup', 'innovation', 'future bass', 'gadget', 'promo',
+    'đánh giá', 'giới thiệu', 'sản phẩm', 'trải nghiệm', 'mở hộp', 'công nghệ', 'quảng cáo', 'thương mại',
+  ],
+  daily: [
+    'vlog', 'daily', 'lofi', 'lo fi', 'chill', 'chillhop', 'chillout', 'acoustic', 'everyday', 'morning', 'coffee', 'cafe', 'walk', 'travel',
+    'lifestyle', 'weekend', 'jazzy', 'hip hop', 'groove', 'routine',
+    'hằng ngày', 'hàng ngày', 'đời thường', 'cà phê', 'buổi sáng', 'một ngày', 'du lịch', 'cuộc sống', 'thường ngày', 'dạo phố',
+  ],
+  calm: [
+    'calm', 'peaceful', 'relax', 'relaxing', 'ambient', 'soft', 'gentle', 'piano', 'meditation', 'sleep', 'emotional', 'sad', 'slow', 'tender',
+    'nostalgic', 'nostalgia', 'dreamy', 'serene', 'lullaby', 'melancholy', 'reflective', 'healing',
+    'nhẹ nhàng', 'êm dịu', 'êm đềm', 'sâu lắng', 'cảm xúc', 'thư giãn', 'buồn', 'tĩnh lặng', 'du dương', 'kể chuyện', 'bình yên', 'chữa lành',
+  ],
+  epic: [
+    'epic', 'heroic', 'hero', 'cinematic', 'orchestral', 'orchestra', 'anthem', 'triumph', 'triumphant', 'victory', 'inspiring', 'inspirational',
+    'motivational', 'motivation', 'powerful', 'glory', 'legend', 'legendary', 'battle', 'majestic', 'uplifting',
+    'hùng tráng', 'hoành tráng', 'sử thi', 'chiến thắng', 'truyền cảm hứng', 'cao trào', 'ra mắt', 'hào hùng', 'khí thế',
+  ],
+}
+
+/** câu tìm tiếng Anh cho Openverse (thử lần lượt) */
+export const MOOD_QUERIES: Record<MusicMood, string[]> = {
+  dramatic: ['dramatic tension', 'suspense', 'cinematic tension', 'dark action'],
+  news: ['news', 'news background', 'broadcast', 'corporate background'],
+  happy: ['happy upbeat', 'cheerful', 'ukulele', 'upbeat pop'],
+  review: ['corporate', 'technology', 'modern upbeat', 'background corporate'],
+  daily: ['lofi', 'chill', 'acoustic', 'chillhop'],
+  calm: ['calm piano', 'ambient', 'relaxing', 'peaceful'],
+  epic: ['epic', 'epic orchestral', 'cinematic epic', 'heroic'],
+}
+
+/** bỏ dấu tiếng Việt, tách camelCase, gộp ký tự lạ thành khoảng trắng */
+function foldText(s: string): string {
+  return s
+    .replace(/([a-z])([A-Z])/g, '$1 $2')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[̀-ͯ]/g, '')
+    .replace(/đ/g, 'd')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim()
+}
+
+const FOLDED_KEYWORDS: Record<MusicMood, { kw: string; w: number }[]> = Object.fromEntries(
+  MOOD_IDS.map((m) => [m, [...new Set(MOOD_KEYWORDS[m].map(foldText))].filter(Boolean).map((kw) => ({ kw, w: 1 + 0.5 * (kw.split(' ').length - 1) }))]),
+) as Record<MusicMood, { kw: string; w: number }[]>
+
+/** prototype đặc trưng theo mood: [trung bình, độ lệch] */
+const PROTO: Record<MusicMood, { bpm: [number, number]; energy: [number, number]; brightness: [number, number]; dynamics: [number, number] }> = {
+  dramatic: { bpm: [128, 26], energy: [0.7, 0.2], brightness: [0.38, 0.22], dynamics: [0.6, 0.22] },
+  news: { bpm: [116, 14], energy: [0.62, 0.18], brightness: [0.55, 0.18], dynamics: [0.25, 0.16] },
+  happy: { bpm: [124, 14], energy: [0.72, 0.18], brightness: [0.72, 0.16], dynamics: [0.25, 0.18] },
+  review: { bpm: [104, 14], energy: [0.58, 0.18], brightness: [0.6, 0.18], dynamics: [0.22, 0.16] },
+  daily: { bpm: [88, 14], energy: [0.48, 0.18], brightness: [0.45, 0.18], dynamics: [0.25, 0.18] },
+  calm: { bpm: [72, 18], energy: [0.3, 0.2], brightness: [0.3, 0.2], dynamics: [0.35, 0.25] },
+  epic: { bpm: [100, 28], energy: [0.78, 0.18], brightness: [0.45, 0.22], dynamics: [0.72, 0.2] },
+}
+
+const clamp = (x: number, lo: number, hi: number): number => Math.min(hi, Math.max(lo, x))
+const r3 = (x: number): number => Math.round(x * 1000) / 1000
+
+/** độ giống prototype 0..1 theo đặc trưng (tempo xét cả nửa/gấp đôi vì máy dò nhịp hay nhầm quãng tám) */
+function featureSim(f: MusicFeatures, m: MusicMood): number {
+  const p = PROTO[m]
+  const z2 = (x: number, [mu, sd]: [number, number]): number => ((x - mu) / sd) ** 2
+  let tempo: number
+  if (f.bpm > 0) {
+    tempo = Infinity
+    for (const [x, pen] of [[f.bpm, 0], [f.bpm * 2, 0.35], [f.bpm / 2, 0.35]] as const) if (x >= 50 && x <= 200) tempo = Math.min(tempo, z2(x, p.bpm) + pen)
+    if (!Number.isFinite(tempo)) tempo = z2(f.bpm, p.bpm)
+  } else tempo = 0.5 * z2(70, p.bpm) // không có nhịp ~ chậm/êm
+  const d2 = (1 * tempo + 1.2 * z2(f.energy, p.energy) + 0.8 * z2(f.brightness, p.brightness) + 1 * z2(f.dynamics, p.dynamics)) / 4
+  return Math.exp(-d2)
+}
+
+/**
+ * Điểm hợp mood 0..1. Từ khoá trong tên (tiếng Việt/Anh) quyết định mạnh: mood có từ khoá luôn > 0.5 và luôn hơn mood
+ * không có; đặc trưng âm thanh (tempo, năng lượng, độ sáng, biến thiên) định phần còn lại.
+ */
+export function scoreMoods(f: MusicFeatures | null, name: string): Record<MusicMood, number> {
+  const text = ` ${foldText(name)} `
+  const kw = {} as Record<MusicMood, number>
+  for (const m of MOOD_IDS) {
+    let w = 0
+    for (const k of FOLDED_KEYWORDS[m]) if (text.includes(` ${k.kw} `)) w += k.w
+    kw[m] = w > 0 ? 1 - Math.exp(-1.5 * w) : 0
+  }
+  const anyKw = MOOD_IDS.some((m) => kw[m] > 0)
+  const feat = {} as Record<MusicMood, number>
+  if (f) {
+    const sims = MOOD_IDS.map((m) => featureSim(f, m))
+    const top = Math.max(...sims, 1e-9)
+    MOOD_IDS.forEach((m, i) => (feat[m] = 0.6 * sims[i] + 0.4 * (sims[i] / top)))
+  }
+  const out = {} as Record<MusicMood, number>
+  for (const m of MOOD_IDS) {
+    const fm = f ? feat[m] : 0.5
+    const v = anyKw ? 0.6 * kw[m] + 0.35 * fm + 0.05 : f ? 0.9 * fm : 0.25
+    out[m] = r3(clamp(v, 0, 1))
+  }
+  return out
+}
+
+export function topMood(scores: Record<MusicMood, number>): MusicMood {
+  let best: MusicMood = MOOD_IDS[0]
+  for (const m of MOOD_IDS) if ((scores[m] ?? 0) > (scores[best] ?? 0)) best = m
+  return best
+}
+
+// ───────── Bài trong kho ─────────
+
+export interface TrackLicense {
+  code: 'cc0' | 'pdm' | 'by' | 'by-sa'
+  url?: string
+  creator?: string
+  title?: string
+  sourceUrl?: string
+  attribution: string
+}
+
+export interface LibTrack {
+  path: string
+  title: string
+  durationSec: number
+  bpm: number
+  mood: MusicMood
+  scores: Record<MusicMood, number>
+  /** người dùng tự gán mood */
+  manual?: boolean
+  source: 'library' | 'folder' | 'openverse'
+  license?: TrackLicense
+  naturalEnd: boolean
+  energy: number
+}
+
+/** mức hợp của bài với mood + độ dài cần (0 = không hợp) */
+function trackFit(t: LibTrack, mood: MusicMood, needSec: number): number {
+  let m: number
+  if (t.manual) {
+    if (t.mood !== mood) return 0
+    m = 1.3 // người dùng đã chọn tay → luôn ưu tiên
+  } else {
+    const s = t.scores?.[mood] ?? 0
+    const isTop = t.mood === mood
+    if (isTop ? s < 0.3 : s < 0.55) return 0
+    m = s + (isTop ? 0.15 : 0)
+  }
+  const dur = t.durationSec
+  let len: number
+  if (dur >= needSec) len = t.naturalEnd ? 1 : 0.88
+  else if (t.bpm > 0 && dur >= 8) len = 0.5 + 0.3 * Math.min(1, dur / Math.max(1, needSec)) // lặp theo ô nhịp được
+  else len = (0.2 * dur) / Math.max(1, needSec)
+  return 0.65 * m + 0.35 * len
+}
+
+/** PRNG nhỏ, tất định theo seed */
+function mulberry32(seed: number): () => number {
+  let a = (Math.floor(seed) * 2654435761) >>> 0
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0
+    let t = a
+    t = Math.imul(t ^ (t >>> 15), t | 1)
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61)
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+  }
+}
+
+/**
+ * Chọn bài cho mood: ưu tiên mood gán tay / mood chính, đủ dài (hoặc lặp được), tự kết. Bài trong `exclude` chỉ dùng khi
+ * không còn bài nào hợp. Cùng seed → cùng bài; nhiều bài tốt ngang nhau thì seed khác cho bài khác. null = kho thiếu mood.
+ */
+export function pickTrack(tracks: LibTrack[], mood: MusicMood, needSec: number, opts: { exclude?: Iterable<string>; seed?: number } = {}): LibTrack | null {
+  const excl = new Set(opts.exclude ?? [])
+  const fits = tracks.map((t) => ({ t, s: trackFit(t, mood, needSec) })).filter((x) => x.s > 0)
+  if (!fits.length) return null
+  const fresh = fits.filter((x) => !excl.has(x.t.path))
+  const pool = (fresh.length ? fresh : fits).sort((a, b) => b.s - a.s || (a.t.path < b.t.path ? -1 : a.t.path > b.t.path ? 1 : 0))
+  const floor = pool[0].s - 0.1
+  const top = pool.filter((x) => x.s >= floor).slice(0, 6)
+  if (top.length === 1) return top[0].t
+  const rnd = mulberry32((opts.seed ?? 0) + 1)
+  rnd()
+  const w = top.map((x) => 0.04 + x.s - floor)
+  let r = rnd() * w.reduce((a, b) => a + b, 0)
+  for (let i = 0; i < top.length; i++) {
+    r -= w[i]
+    if (r <= 0) return top[i].t
+  }
+  return top[top.length - 1].t
+}
+
+// ───────── Khớp nhạc vào độ dài video ─────────
+
+export interface MusicWindow {
+  mode: 'backtime' | 'peak' | 'loop' | 'head'
+  /** các đoạn nguồn phát nối nhau từ 0 trên timeline; tổng = needSec */
+  segments: { in: number; out: number }[]
+  fadeInSec: number
+  fadeOutSec: number
+  endsNaturally: boolean
+}
+
+type Seg = { in: number; out: number }
+
+interface Grid {
+  downs: number[]
+  beats: number[]
+  bar: number
+  beat: number
+}
+
+const EPS = 1e-6
+/** lệch tối đa (giây) để coi là downbeat rơi đúng anchor */
+const ANCHOR_TOL = 0.06
+/** dưới mức này coi như không rõ nhịp */
+export const MIN_BEAT_CONFIDENCE = 0.15
+
+function gridOf(f: MusicFeatures): Grid | null {
+  if (!(f.bpm >= 40 && f.bpm <= 240) || !(f.barSec >= 0.8 && f.barSec <= 8) || (f.beatConfidence ?? 1) < MIN_BEAT_CONFIDENCE) return null
+  const end = f.endSec + 0.05
+  const downs = f.downbeats.filter((d) => d >= -EPS && d <= end)
+  if (downs.length < 2) return null
+  return { downs, beats: f.beats.filter((b) => b >= -EPS && b <= end), bar: f.barSec, beat: 60 / f.bpm }
+}
+
+/** độ to trung bình (0..1) của đoạn nguồn [a, b) */
+function meanLoud(f: MusicFeatures, a: number, b: number): number {
+  const L = f.loudness
+  if (!L.length || b <= a) return 0
+  let s = 0
+  let w = 0
+  for (let i = Math.max(0, Math.floor(a)); i < Math.min(L.length, Math.ceil(b)); i++) {
+    const o = Math.min(b, i + 1) - Math.max(a, i)
+    if (o > 0) {
+      s += L[i] * o
+      w += o
+    }
+  }
+  return w ? s / w : 0
+}
+
+const nearestDist = (arr: number[], x: number): number => arr.reduce((best, v) => Math.min(best, Math.abs(v - x)), Infinity)
+
+/** độ dài phần đuôi (nhỏ dần) cuối bài, ước từ độ to theo giây */
+function tailLen(f: MusicFeatures): number {
+  const n = Math.min(f.loudness.length, Math.ceil(f.endSec))
+  if (n < 2) return 1
+  const sorted = f.loudness.slice(0, n).sort((a, b) => a - b)
+  const body = sorted[Math.floor(0.8 * (n - 1))]
+  let i = n - 1
+  while (i >= 0 && f.loudness[i] < body - 0.15) i--
+  return Math.max(0, f.endSec - (i + 1))
+}
+
+type StartKind = 'zero' | 'down' | 'beat' | 'off'
+const START_BONUS: Record<StartKind, number> = { zero: 0.6, down: 0.5, beat: 0.25, off: 0 }
+
+function startKind(g: Grid | null, t: number): StartKind {
+  if (t <= 0.02) return 'zero'
+  if (!g) return 'off'
+  const tol = Math.min(0.06, g.beat * 0.15)
+  if (nearestDist(g.downs, t) <= tol) return 'down'
+  if (nearestDist(g.beats, t) <= tol) return 'beat'
+  return 'off'
+}
+
+function fadeInFor(k: StartKind, g: Grid | null): number {
+  if (k === 'zero') return 0
+  if (k === 'down') return 0.05
+  if (k === 'beat') return 0.15
+  return clamp(g ? g.beat : 0.5, 0.3, 0.8) // vào giữa câu nhạc → mở dần lâu hơn
+}
+
+/** downbeat (trên timeline) gần anchor nhất: độ lệch có dấu (timeline − anchor) + thời điểm nguồn */
+function nearestTimelineDown(segs: Seg[], g: Grid, a: number): { off: number; src: number } | null {
+  let t0 = 0
+  let best: { off: number; src: number } | null = null
+  for (const s of segs) {
+    for (const d of g.downs) {
+      if (d < s.in - EPS || d >= s.out - EPS) continue
+      const off = t0 + d - s.in - a
+      if (!best || Math.abs(off) < Math.abs(best.off)) best = { off, src: d }
+    }
+    t0 += s.out - s.in
+  }
+  return best
+}
+
+/** điểm cộng khi một downbeat mạnh rơi đúng anchor (đầu CTA) */
+function anchorScore(f: MusicFeatures, segs: Seg[], g: Grid, a: number): number {
+  const n = nearestTimelineDown(segs, g, a)
+  if (!n || Math.abs(n.off) > ANCHOR_TOL) return 0
+  const rise = meanLoud(f, n.src, n.src + 2) - meanLoud(f, n.src - 2, n.src)
+  return 2 + 0.5 * clamp(rise * 3, 0, 1)
+}
+
+function finish(mode: MusicWindow['mode'], segs: Seg[], fadeIn: number, fadeOut: number, endsNaturally: boolean, T: number): MusicWindow {
+  const segments = segs.filter((s) => s.out - s.in > 1e-4).map((s) => ({ in: Math.max(0, s.in), out: s.out }))
+  const fo = Math.min(fadeOut, T / 3)
+  const fi = Math.min(fadeIn, Math.max(0, T * 0.8 - fo))
+  return { mode, segments, fadeInSec: r3(fi), fadeOutSec: r3(fo), endsNaturally }
+}
+
+/** khoảng có thể xê dịch điểm kết: đệm vào khoảng lặng cuối file / cắt bớt đuôi ngân */
+function endSlack(f: MusicFeatures, g: Grid | null): { padMax: number; cutMax: number } {
+  const D = Math.max(f.durationSec, f.endSec)
+  return {
+    padMax: clamp(D - f.endSec, 0, g ? Math.max(0.5, g.bar / 2) : 0.5),
+    cutMax: clamp(tailLen(f) * 0.35, 0, g ? Math.min(1, g.bar / 2) : 0.5),
+  }
+}
+
+/** xê dịch điểm kết: đệm lặng (e > 0) nhẹ, cắt đuôi ngân (e < 0) nặng hơn */
+const endPenalty = (e: number): number => 0.4 * Math.abs(e) + (e < 0 ? 1.2 * -e : 0)
+/** cắt quá 0.12 s đuôi ngân → không còn tính là kết tự nhiên, fade nhẹ phần cắt */
+const CUT_OK = 0.12
+const tailCutFade = (e: number): number => (e < -CUT_OK ? clamp(-e + 0.3, 0.3, 1.5) : 0)
+
+/** BACKTIME: kết tự nhiên rơi đúng cuối video; điểm vào bám downbeat, căn anchor nếu xê dịch trong 1 ô nhịp được */
+function backtime(f: MusicFeatures, T: number, g: Grid | null, a: number | undefined): MusicWindow | null {
+  const in0 = f.endSec - T
+  if (in0 < -EPS) return null
+  const { padMax, cutMax } = endSlack(f, g)
+  const es = new Set<number>([0])
+  if (in0 <= cutMax + EPS) es.add(-in0)
+  if (g) {
+    for (const d of g.downs) if (Math.abs(d - in0) <= g.bar) es.add(d - in0)
+    for (const b of g.beats) if (Math.abs(b - in0) <= g.beat) es.add(b - in0)
+    if (a !== undefined) for (const d of g.downs) if (Math.abs(d - a - in0) <= g.bar) es.add(d - a - in0)
+  }
+  let best: { score: number; segs: Seg[]; e: number; kind: StartKind } | null = null
+  for (const e of es) {
+    if (e < -cutMax - EPS || e > padMax + EPS || in0 + e < -EPS) continue
+    const inn = Math.max(0, in0 + e)
+    const segs = [{ in: inn, out: inn + T }]
+    const kind = startKind(g, inn)
+    const score = START_BONUS[kind] - endPenalty(e) + (g && a !== undefined ? anchorScore(f, segs, g, a) : 0)
+    if (!best || score > best.score + 1e-9) best = { score, segs, e, kind }
+  }
+  if (!best) return null
+  return finish('backtime', best.segs, fadeInFor(best.kind, g), tailCutFade(best.e), best.e >= -CUT_OK, T)
+}
+
+/** PEAK: bài đủ dài nhưng bị cắt ở cuối → đặt đoạn sôi nhất ở nửa sau/anchor, vào trên downbeat, fade ~1 ô nhịp */
+function peakWindow(f: MusicFeatures, T: number, g: Grid, a: number | undefined): MusicWindow {
+  const maxIn = Math.max(0, f.endSec - T)
+  const cands = new Set<number>([0])
+  for (const d of g.downs) if (d <= maxIn + EPS) cands.add(Math.min(d, maxIn))
+  if (a !== undefined) for (const d of g.downs) if (d - a >= -EPS && d - a <= maxIn + EPS) cands.add(clamp(d - a, 0, maxIn))
+  const ps = f.peak.start
+  const pe = Math.max(f.peak.end, ps + 1e-3)
+  let best: { score: number; segs: Seg[]; kind: StartKind } | null = null
+  for (const inn of cands) {
+    const segs = [{ in: inn, out: inn + T }]
+    const late = meanLoud(f, inn + T / 2, inn + T)
+    const cover = Math.max(0, Math.min(pe, inn + T) - Math.max(ps, inn + T * 0.35)) / (pe - ps)
+    const kind = startKind(g, inn)
+    let score = late + 0.8 * cover + 0.5 * START_BONUS[kind]
+    if (a !== undefined) score += anchorScore(f, segs, g, a) + 0.3 * meanLoud(f, inn + a, inn + Math.min(T, a + 2 * g.bar))
+    if (!best || score > best.score + 1e-9) best = { score, segs, kind }
+  }
+  const b = best ?? { segs: [{ in: 0, out: T }], kind: 'zero' as StartKind }
+  return finish('peak', b.segs, fadeInFor(b.kind, g), clamp(g.bar, 1, 3), false, T)
+}
+
+/** LOOP: bài ngắn hơn video → lặp nguyên ô nhịp (vào/ra trên downbeat); kết tự nhiên nếu được, không thì fade */
+function loopWindow(f: MusicFeatures, T: number, g: Grid, a: number | undefined): MusicWindow | null {
+  const A = f.endSec
+  const ds = g.downs
+  const limit = f.naturalEnd ? Math.max(A - tailLen(f), ds[1]) : A
+  // vùng lặp: ưu tiên bội 4 ô nhịp (một câu nhạc), đoạn sôi
+  let reg: { ls: number; le: number; score: number } | null = null
+  for (let i = 0; i < ds.length - 1; i++) {
+    for (const nb of [16, 8, 4, 2, 1]) {
+      const j = i + nb
+      if (j >= ds.length || ds[j] > limit + EPS || ds[j] - ds[i] < 1.5) continue
+      const score = meanLoud(f, ds[i], ds[j]) + (nb % 4 === 0 ? 0.3 : 0) + 0.25 * Math.min(1, nb / 8) - 0.01 * i
+      if (!reg || score > reg.score + 1e-9) reg = { ls: ds[i], le: ds[j], score }
+    }
+  }
+  if (!reg) return null
+  const { ls, le } = reg
+  const body = le - ls
+  type Plan = { segs: Seg[]; score: number; natural: boolean; e: number }
+  const plans: Plan[] = []
+  const evaluate = (segs: Seg[] | null, natural: boolean, e: number): void => {
+    if (!segs?.length) return
+    let score = START_BONUS[startKind(g, segs[0].in)] - 0.02 * segs.length
+    if (natural) score += 2.5 - endPenalty(e)
+    if (a !== undefined) score += anchorScore(f, segs, g, a)
+    plans.push({ segs, score, natural, e })
+  }
+
+  // kết tự nhiên: dựng ngược từ cuối — [ls, hết bài] ← các vòng [ls, le] ← đoạn mở đầu [le − phần dư, le]
+  if (f.naturalEnd) {
+    const { padMax, cutMax } = endSlack(f, g)
+    const build = (e: number): Seg[] | null => {
+      const endN = A + e
+      if (endN <= ls + 0.5) return null
+      let rem = T - (endN - ls)
+      if (rem <= EPS) return null
+      const mids: Seg[] = []
+      while (rem > le + EPS) {
+        mids.push({ in: ls, out: le })
+        rem -= body
+      }
+      return rem > 1e-3 ? [{ in: le - rem, out: le }, ...mids, { in: ls, out: endN }] : [...mids, { in: ls, out: endN }]
+    }
+    const es = new Set<number>([0])
+    const base = build(0)
+    if (base) {
+      const first = base[0].in
+      es.add(-first)
+      for (const d of ds) if (Math.abs(d - first) <= g.bar) es.add(d - first)
+      if (a !== undefined) {
+        const n = nearestTimelineDown(base, g, a)
+        if (n) for (const x of [n.off, n.off - g.bar, n.off + g.bar]) es.add(x)
+      }
+    }
+    for (const e of es) if (e >= -cutMax - EPS && e <= padMax + EPS) evaluate(build(e), true, e)
+  }
+
+  // kết bằng fade: dựng xuôi — [vào, le] → các vòng [ls, le] → [ls, ls + phần dư] (có thể chạy quá le)
+  const buildFade = (in1: number): Seg[] | null => {
+    if (in1 < -EPS || in1 >= le - 0.25) return null
+    const segs: Seg[] = [{ in: Math.max(0, in1), out: le }]
+    let rem = T - (le - segs[0].in)
+    if (rem <= EPS) return null
+    while (rem > A - ls + EPS) {
+      segs.push({ in: ls, out: le })
+      rem -= body
+    }
+    if (rem > 1e-3) segs.push({ in: ls, out: ls + rem })
+    return segs
+  }
+  const ins = new Set<number>([0, ds[0]])
+  if (a !== undefined) {
+    for (const b0 of [0, ds[0]]) {
+      const n = nearestTimelineDown(buildFade(b0) ?? [], g, a)
+      if (n) for (const x of [n.off, n.off - g.bar, n.off + g.bar]) ins.add(b0 + x)
+    }
+  }
+  for (const in1 of ins) evaluate(buildFade(in1), false, 0)
+
+  if (!plans.length) return null
+  const best = plans.reduce((p, q) => (q.score > p.score + 1e-9 ? q : p))
+  const fadeIn = fadeInFor(startKind(g, best.segs[0].in), g)
+  if (best.natural) return finish('loop', best.segs, fadeIn, tailCutFade(best.e), best.e >= -CUT_OK, T)
+  return finish('loop', best.segs, fadeIn, clamp(g.bar, 1, 3), false, T)
+}
+
+/** HEAD: không rõ nhịp → phát từ đầu bài (lặp cả bài nếu ngắn), fade cuối */
+function headWindow(f: MusicFeatures, T: number): MusicWindow {
+  const A = f.endSec > 0.5 ? f.endSec : f.durationSec
+  if (!(A >= 1)) return { mode: 'head', segments: [], fadeInSec: 0, fadeOutSec: 0, endsNaturally: false } // < 1 s: không phải bài nhạc
+  const segs: Seg[] = []
+  let rem = T
+  while (rem > A + EPS) {
+    segs.push({ in: 0, out: A })
+    rem -= A
+  }
+  segs.push({ in: 0, out: rem })
+  return finish('head', segs, 0, Math.min(2, T / 4), false, T)
+}
+
+/**
+ * Khớp bài vào độ dài video `needSec`. Các đoạn phát nối nhau từ 0, tổng đúng needSec. `anchorSec` (thời điểm trên
+ * timeline, thường là đầu CTA) — cố cho một downbeat mạnh rơi đúng đó.
+ *  - backtime: bài tự kết & đủ dài → chọn điểm vào để kết tự nhiên rơi ở cuối video (không cần fade)
+ *  - peak: đủ dài nhưng bị cắt → đoạn sôi nhất phủ nửa sau/anchor, fade ~1 ô nhịp
+ *  - loop: bài ngắn → lặp nguyên ô nhịp trên downbeat
+ *  - head: nhịp yếu/không rõ → từ đầu bài
+ */
+export function chooseMusicWindow(f: MusicFeatures, needSec: number, opts: { anchorSec?: number } = {}): MusicWindow {
+  const T = needSec
+  if (!(T > 0)) return { mode: 'head', segments: [], fadeInSec: 0, fadeOutSec: 0, endsNaturally: false }
+  const a = opts.anchorSec !== undefined && opts.anchorSec > 0.05 && opts.anchorSec < T - 0.05 ? opts.anchorSec : undefined
+  const g = gridOf(f)
+  if (f.endSec >= T - EPS) {
+    if (f.naturalEnd && tailLen(f) <= 0.4 * T + 1) {
+      const w = backtime(f, T, g, a)
+      if (w) return w
+    }
+    return g ? peakWindow(f, T, g, a) : headWindow(f, T)
+  }
+  if (g) {
+    const w = loopWindow(f, T, g, a)
+    if (w) return w
+  }
+  return headWindow(f, T)
+}

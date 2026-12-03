@@ -1,5 +1,7 @@
+import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import react from '@vitejs/plugin-react'
+import { build as esbuild } from 'esbuild'
 import { defineConfig, externalizeDepsPlugin } from 'electron-vite'
 import type { Plugin } from 'vite'
 
@@ -22,9 +24,33 @@ const cspPlugin = (): Plugin => ({
   transformIndexHtml: (html) => html.replace('<head>', `<head>\n    <meta http-equiv="Content-Security-Policy" content="${CSP}" />`),
 })
 
+/**
+ * Cầu MCP cho Claude Desktop / Claude Code: một file .cjs tự đủ (gồm zod) → out/mcp/nsv-mcp.cjs.
+ * Chạy bằng chính file app ở chế độ node (ELECTRON_RUN_AS_NODE=1) — máy người dùng không cần cài Node.
+ */
+const mcpBridgePlugin = (): Plugin => ({
+  name: 'nsv-mcp-bridge',
+  apply: 'build',
+  async closeBundle() {
+    const version = (JSON.parse(readFileSync('package.json', 'utf8')) as { version: string }).version
+    await esbuild({
+      entryPoints: ['src/mcp/bridge.ts'],
+      bundle: true,
+      platform: 'node',
+      format: 'cjs',
+      target: 'node20',
+      outfile: 'out/mcp/nsv-mcp.cjs',
+      alias: { '@shared': resolve('src/shared') },
+      define: { __NSV_VERSION__: JSON.stringify(version) },
+      legalComments: 'none',
+      logLevel: 'warning',
+    })
+  },
+})
+
 export default defineConfig({
   main: {
-    plugins: [externalizeDepsPlugin()],
+    plugins: [externalizeDepsPlugin(), mcpBridgePlugin()],
     resolve: { alias },
   },
   preload: {

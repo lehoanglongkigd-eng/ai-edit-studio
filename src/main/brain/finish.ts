@@ -4,7 +4,7 @@
  */
 import { mkdir, writeFile } from 'node:fs/promises'
 import { basename, join } from 'node:path'
-import type { Edl } from '@shared/brain/edl'
+import { isSoundFx, type Edl } from '@shared/brain/edl'
 import type { MediaIndex, TakeIndex } from '@shared/brain/media-index'
 import type { BrainReport, QaProblem } from '@shared/brain/report'
 import type { ScriptSpec } from '@shared/brain/script-spec'
@@ -71,17 +71,19 @@ export async function finishEdit(input: FinishInput, deps: FinishDeps): Promise<
   // ── dựng ──
   check()
   const sfx = new Map<string, Asset>()
-  const wanted = new Set(edl.scenes.flatMap((s) => s.fx.filter((f) => f.kind === 'whoosh' || f.kind === 'pop').map((f) => f.kind)))
+  const wanted = new Set(edl.scenes.flatMap((s) => s.fx.filter((f) => isSoundFx(f.kind)).map((f) => f.kind)))
   if (deps.sfx)
-    for (const id of wanted) {
-      try {
-        const p = await deps.sfx(id)
-        const pr = await deps.probe(p)
-        sfx.set(id, assetFromProbe(pr.path, 'audio', { ...pr.meta, hasVideo: false }, { type: 'generated', provider: 'nsv-sfx', license: 'SFX dựng sẵn của NSV Edit', createdAt: input.startedAt.toISOString() }, { tags: ['sfx'], name: `SFX · ${id}` }))
-      } catch {
-        // không có SFX vẫn dựng được
-      }
-    }
+    await Promise.all(
+      [...wanted].map(async (id) => {
+        try {
+          const p = await deps.sfx!(id)
+          const pr = await deps.probe(p)
+          sfx.set(id, assetFromProbe(pr.path, 'audio', { ...pr.meta, hasVideo: false }, { type: 'generated', provider: 'nsv-sfx', license: 'SFX dựng sẵn của NSV Edit', createdAt: input.startedAt.toISOString() }, { tags: ['sfx'], name: `SFX · ${id}` }))
+        } catch {
+          // không có SFX vẫn dựng được
+        }
+      }),
+    )
   const compiled = compileEdl({ edl, spec, index, style, brand: input.brand, runId: input.runId, projectName: input.projectName, sfx, startedAt: input.startedAt.toISOString() })
   const project = compiled.project
   for (const a of sfx.values()) if (project.tracks.some((t) => t.clips.some((c) => c.type === 'audio' && c.assetId === a.id))) project.assets.push(a)

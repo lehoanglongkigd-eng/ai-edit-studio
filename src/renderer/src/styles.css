@@ -1139,7 +1139,7 @@ textarea,
 }
 .big-cards {
   display: grid;
-  grid-template-columns: 1.25fr 1.25fr 1fr 1fr;
+  grid-template-columns: repeat(3, minmax(0, 1.25fr)) repeat(2, minmax(0, 1fr));
   gap: 14px;
 }
 .big-card {
@@ -2636,4 +2636,388 @@ label.check {
   .big-cards {
     grid-template-columns: 1fr 1fr;
   }
+}
+
+/* ───────── Mẫu nhanh ⚡ (Thời sự / Beauty / Hàng loạt) ───────── */
+.qt-kinds {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 16px;
+}
+.qt-kind {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border-2);
+  background: var(--panel-2);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+.qt-kind span {
+  font-size: 11.5px;
+  color: var(--muted);
+  line-height: 1.4;
+}
+.qt-kind.on {
+  border-color: var(--accent);
+  background: linear-gradient(135deg, rgba(34, 199, 184, 0.16), rgba(59, 130, 246, 0.08));
+}
+.qt-kind:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.qt-moods {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  margin-top: 10px;
+}
+.qt-mood {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: 12px;
+  border: 1px solid var(--border-2);
+  background: var(--panel-2);
+  color: var(--text);
+  font-size: 12px;
+  cursor: pointer;
+}
+.qt-mood span {
+  font-size: 10.5px;
+  color: var(--dim);
+}
+.qt-mood.on {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.qt-mood.on span {
+  color: var(--accent);
+  opacity: 0.8;
+}
+.qt-voices {
+  margin-top: 8px;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--panel);
+}
+.qt-search {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--dim);
+}
+.qt-search .input {
+  width: 220px;
+}
+.qt-voice-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+  gap: 5px;
+  max-height: 180px;
+  overflow: auto;
+  margin-top: 8px;
+}
+.qt-voice {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+  padding: 5px 8px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: var(--panel-2);
+  color: var(--text);
+  text-align: left;
+  font-size: 12px;
+  cursor: pointer;
+}
+.qt-voice span {
+  font-size: 10.5px;
+  color: var(--muted);
+}
+.qt-voice.on {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.qt-estimate {
+  margin-top: 4px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--panel);
+  position: sticky;
+  bottom: -18px;
+}
+.qt-bar {
+  position: relative;
+  display: flex;
+  height: 26px;
+  border-radius: 6px;
+  overflow: hidden;
+  font-size: 11px;
+  font-weight: 600;
+}
+.qt-seg {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  white-space: nowrap;
+  overflow: hidden;
+  min-width: 0;
+}
+.qt-seg.hook {
+  background: #5b3f15;
+  color: #f5c46b;
+}
+.qt-seg.body {
+  background: #173651;
+  color: #8cc4f2;
+}
+.qt-seg.cta {
+  background: #5a1d24;
+  color: #ff9aa5;
+}
+.qt-narr {
+  position: absolute;
+  bottom: 0;
+  height: 4px;
+  background: var(--ok);
+  opacity: 0.8;
+}
+.qt-texts {
+  position: relative;
+  height: 16px;
+  margin-top: 4px;
+}
+.qt-text {
+  position: absolute;
+  top: 0;
+  height: 14px;
+  border-radius: 3px;
+  background: var(--accent-soft);
+  border: 1px solid var(--accent);
+  color: var(--accent);
+  font-size: 9.5px;
+  line-height: 12px;
+  text-align: center;
+  overflow: hidden;
+}
+.qt-total {
+  margin-top: 6px;
+  font-size: 12px;
+}
+.qt-problem {
+  margin: 0 auto 0 0 !important;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--warn);
+  max-width: 420px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ───────── Bảng job (thanh trên) ───────── */
+.jobs-wrap {
+  position: relative;
+}
+.jobs-pop {
+  position: absolute;
+  right: 0;
+  top: 34px;
+  width: 440px;
+  max-height: 70vh;
+  display: flex;
+  flex-direction: column;
+  background: var(--panel);
+  border: 1px solid var(--border-2);
+  border-radius: 10px;
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.5);
+  z-index: 60;
+}
+.jobs-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border);
+}
+.jobs-list {
+  overflow: auto;
+  padding: 6px;
+}
+.job-row {
+  padding: 8px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--panel-2);
+  margin-bottom: 6px;
+}
+.job-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+}
+.job-origin {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 6px;
+  border-radius: 9px;
+  background: rgba(217, 119, 87, 0.18);
+  color: #e8a185;
+  font-size: 10.5px;
+}
+.job-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 11px;
+  color: var(--muted);
+}
+.job-status.done {
+  color: var(--ok);
+}
+.job-status.error {
+  color: var(--danger);
+}
+.job-status.running {
+  color: var(--accent);
+}
+.job-prog {
+  height: 4px;
+  border-radius: 2px;
+  background: var(--panel-4);
+  margin-top: 6px;
+  overflow: hidden;
+}
+.job-prog div {
+  height: 100%;
+  background: var(--accent);
+  transition: width 0.4s;
+}
+.job-msg {
+  font-size: 11.5px;
+  color: var(--muted);
+  margin-top: 4px;
+}
+.job-row.error .job-msg {
+  color: var(--danger);
+}
+.job-variants {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 6px;
+}
+.job-v {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 1px 2px 1px 7px;
+  border-radius: 6px;
+  border: 1px solid var(--border-2);
+  font-size: 11px;
+  color: var(--muted);
+}
+.job-v.done {
+  border-color: rgba(52, 211, 153, 0.4);
+  color: var(--text);
+}
+.job-v.running {
+  border-color: var(--accent);
+}
+.job-v.error {
+  border-color: rgba(240, 82, 82, 0.5);
+  color: var(--danger);
+}
+.job-v .icon-btn {
+  width: 20px;
+  height: 20px;
+}
+.job-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 4px;
+  margin-top: 4px;
+}
+
+/* ───────── Cài đặt: Kết nối Claude + Kho nhạc ───────── */
+.mcp-cmd {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.mcp-cmd code {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 5px 8px;
+  border-radius: 6px;
+  background: var(--panel-3);
+  border: 1px solid var(--border);
+  font-size: 11px;
+  user-select: all;
+}
+.lib-folders {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+.lib-folder {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  font-size: 12px;
+}
+.lib-folder span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.lib-folder.dim {
+  color: var(--muted);
+}
+.lib-tracks {
+  margin-top: 8px;
+  max-height: 260px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 4px;
+}
+.lib-track {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 4px;
+  border-radius: 6px;
+  font-size: 12px;
+}
+.lib-track:hover {
+  background: var(--panel-2);
+}
+.lib-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }

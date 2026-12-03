@@ -1,4 +1,4 @@
-import { Clapperboard, Cpu, Download, FilePlus2, FolderOpen, Save, ScrollText, Sparkles } from 'lucide-react'
+import { Clapperboard, Cpu, Download, FilePlus2, FolderOpen, Save, ScrollText, Sparkles, Zap } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { APP_NAME } from '@shared/app'
 import { ASPECT_PRESETS } from '@shared/aspect'
@@ -12,8 +12,11 @@ import { newId } from '@shared/ids'
 import { deleteClips, splitAtPlayhead } from '@shared/timeline/ops'
 import { beatSyncAction, describeAllMedia, duplicateSelected, learnFromProject, redoSceneAction } from './lib/actions'
 import { api, cleanError, isDesktop } from './api'
-import { AutoEditDialog } from './components/AutoEditDialog'
-import { ExportDialog, buildTextOverlays } from './components/ExportDialog'
+import { AutoEditDialog, openQuickTemplate } from './components/AutoEditDialog'
+import { JobsButton } from './components/templates/JobsPanel'
+import { watchJobs } from './store/jobs'
+import { ExportDialog } from './components/ExportDialog'
+import { buildTextOverlays } from './lib/overlays'
 import { Inspector } from './components/Inspector'
 import { Player } from './components/Player'
 import { ResourcePanel } from './components/ResourcePanel'
@@ -119,6 +122,7 @@ function TopBar({ platform }: { platform: string }) {
         </>
       )}
       <span className="spacer" />
+      <JobsButton onOpenProject={(f) => void openProject(f)} />
       <UpdateButton onSave={() => saveProject()} />
       <button className="icon-btn" title="Cài đặt (AI, cập nhật)" onClick={() => editor().set('dialog', 'settings')}>
         <Cpu size={16} />
@@ -157,6 +161,11 @@ function Welcome({ info }: { info: AppInfo | null }) {
             <Sparkles size={22} color="var(--accent)" />
             <h3>Dựng video bằng AI</h3>
             <p>Chọn một thư mục dự án — AI đọc kịch bản, nghe từng lần quay, nhìn hình và tự dựng: chọn lần quay, B-roll, chữ, nhạc, màu.</p>
+          </div>
+          <div className="big-card hero" onClick={() => openQuickTemplate()}>
+            <Zap size={22} color="var(--accent)" />
+            <h3>Mẫu nhanh ⚡</h3>
+            <p>Thời sự: gõ câu hook, chọn mood nhạc — app tự dựng và xuất hàng loạt MP4 từ thư mục source. Claude cũng ra lệnh được (MCP).</p>
           </div>
           <div className="big-card hero-2" onClick={() => editor().set('view', 'script')}>
             <ScrollText size={22} color="var(--accent)" />
@@ -296,6 +305,7 @@ export function App() {
       if (!list.some((s) => s.id === editor().activeStyleId) && list[0]) editor().set('activeStyleId', list[0].id)
     })
     const off = api.app.onOpenProject((f) => void openProject(f))
+    const offJobs = watchJobs()
     const offUpdates = watchUpdates()
     // Móc kiểm thử tự động: chạy lệnh rồi báo tóm tắt trạng thái
     ;(window as unknown as { __aiesSmokeAction?: (a: string) => Promise<string> }).__aiesSmokeAction = async (a) => {
@@ -379,6 +389,7 @@ export function App() {
     return () => {
       off()
       offUpdates()
+      offJobs()
     }
   }, [])
 

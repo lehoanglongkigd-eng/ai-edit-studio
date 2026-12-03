@@ -2,6 +2,7 @@
  * Truy cập API desktop (window.studio). Khi chạy giao diện trên trình duyệt (npm run dev:web)
  * sẽ dùng bản GIẢ LẬP với dự án mẫu để phát triển/duyệt UI nhanh.
  */
+import { mockTemplateApis } from './lib/mock-jobs'
 import { mediaUrl, type AutoEditResult, type OpenedProject, type ProgressEvent, type RecoveryItem, type StudioApi, type UpdateStatus } from '@shared/ipc'
 import { resolveAssetPath } from '@shared/paths'
 import type { Asset } from '@shared/schema/project'
@@ -196,7 +197,10 @@ function mockApi(): StudioApi {
       preview: async () => desktopOnly(),
       manifest: async (folder) => ({ dir: `${folder}/03_Voice/AI`, tts: null, items: [] }),
       generate: async () => desktopOnly(),
+      elevenList: async () => ({ voices: [], error: 'Chỉ có trong ứng dụng desktop.' }),
+      elevenAdd: async () => desktopOnly(),
     },
+    ...mockTemplateApis(),
     music: {
       openLibrary: async () => desktopOnly(),
       openExternal: async (id) => {

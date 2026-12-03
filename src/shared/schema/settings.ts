@@ -24,8 +24,8 @@ export const TtsProviderSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('openai-compatible'), baseUrl: z.string(), model: z.string(), voice: z.string() }),
   /** FPT.AI TTS v5 — giọng Việt: banmai, lannhi, leminh, myan, thuminh, giahuy, linhsan; speed -3..+3 */
   z.object({ type: z.literal('fpt'), voice: z.string(), speed: z.number().int().min(-3).max(3) }),
-  /** ElevenLabs — có mốc thời gian từng ký tự → karaoke chính xác */
-  z.object({ type: z.literal('elevenlabs'), voiceId: z.string(), model: z.string() }),
+  /** ElevenLabs — có mốc thời gian từng ký tự → karaoke chính xác; `name` chỉ để hiển thị */
+  z.object({ type: z.literal('elevenlabs'), voiceId: z.string(), model: z.string(), name: z.string().optional() }),
 ])
 
 /** AI thị giác: mô tả nội dung media để khớp hình theo ngữ nghĩa */
@@ -107,6 +107,12 @@ export const AppSettingsSchema = z.object({
       isolate: z.object({ enabled: z.boolean(), command: z.string(), args: z.array(z.string()), timeoutSec: z.number().int().min(10) }).optional(),
     })
     .optional(),
+  /** Kho nhạc theo mood (Mẫu nhanh): thư mục nhạc thêm ngoài kho của app; online = mood thiếu bài thì tìm nhạc cho phép dùng thương mại */
+  musicLibrary: z.object({ folders: z.array(z.string()), online: z.boolean() }).optional(),
+  /** Cổng cho Claude (MCP): cho phép Claude Desktop / Claude Code ra lệnh dựng video */
+  control: z.object({ enabled: z.boolean() }).optional(),
+  /** Mẫu nhanh: thư mục xuất video mặc định (bỏ trống = ~/Movies/NSV Edit) */
+  templates: z.object({ outDir: z.string().optional() }).optional(),
 })
 
 export const SECRET_NAMES = ['anthropic', 'llm', 'asr', 'tts', 'pexels', 'image', 'vision', 'fpt', 'elevenlabs', 'pixabay', 'replicate', 'audd'] as const
@@ -148,6 +154,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   render: { hardware: true },
   brain: { autoLearn: true },
   director: { ...DEFAULT_DIRECTOR },
+  musicLibrary: { folders: [], online: true },
+  control: { enabled: true },
 }
 
 /** Bản cấu hình gửi sang giao diện: chỉ cho biết key đã có hay chưa, không lộ giá trị */

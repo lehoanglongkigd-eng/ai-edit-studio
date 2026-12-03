@@ -9,6 +9,7 @@ import { mkdir, readFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { BeatInfo } from '@shared/ipc'
 import { decodePcmMono, runFfmpegCapture, type FfmpegBins } from './ffmpeg'
+import { sheetChain } from './sheets'
 import { spawn } from 'node:child_process'
 
 export interface VideoAnalysis {
@@ -21,15 +22,23 @@ export interface VideoAnalysis {
   cuts: number[]
 }
 
-function runCaptureStdout(bins: FfmpegBins, args: string[]): Promise<string> {
+function runCaptureStdout(bins: FfmpegBins, args: string[], signal?: AbortSignal): Promise<string> {
   return new Promise((resolve, reject) => {
+    if (signal?.aborted) return reject(new Error('Đã huỷ'))
     const child = spawn(bins.ffmpeg, ['-hide_banner', '-nostdin', '-loglevel', 'error', ...args], { windowsHide: true })
     const out: Buffer[] = []
     let err = ''
+    const onAbort = (): void => void child.kill('SIGKILL')
+    signal?.addEventListener('abort', onAbort, { once: true })
     child.stdout.on('data', (d: Buffer) => out.push(d))
     child.stderr.on('data', (d: Buffer) => (err += d.toString()))
     child.on('error', reject)
-    child.on('close', (code) => (code === 0 ? resolve(Buffer.concat(out).toString()) : reject(new Error(err.slice(-500)))))
+    child.on('close', (code) => {
+      signal?.removeEventListener('abort', onAbort)
+      if (signal?.aborted) reject(new Error('Đã huỷ'))
+      else if (code === 0) resolve(Buffer.concat(out).toString())
+      else reject(new Error(err.slice(-500)))
+    })
   })
 }
 
@@ -85,10 +94,36 @@ export interface MotionAnalysis {
   cuts: number[]
 }
 
-export async function analyzeMotion(bins: FfmpegBins, path: string, step = 0.25): Promise<MotionAnalysis> {
-  const out = await runCaptureStdout(bins, [
-    '-i', path, '-an', '-vf', `fps=${1 / step},scale=160:-2,signalstats,scdet=threshold=8,metadata=print:file=-`, '-f', 'null', '-',
-  ])
+/**
+ * Đường cong chuyển động (mỗi `step` giây). `sheet`: dựng luôn lưới khung hình (contact sheet) trong CÙNG lượt giải mã
+ * → khỏi giải mã cả clip lần nữa (footage 4K: tiết kiệm ~một nửa thời gian đọc source).
+ */
+export async function analyzeMotion(
+  bins: FfmpegBins,
+  path: string,
+  step = 0.25,
+  opts: {
+    sheet?: { out: string; delta: number; cols: number; rows: number }
+    signal?: AbortSignal
+    /** giải mã phần cứng (chỉ nên dùng cho HEVC — xem hwDecodable) */
+    hwaccel?: string
+  } = {},
+): Promise<MotionAnalysis> {
+  const { sheet, signal } = opts
+  const hw = opts.hwaccel ? ['-hwaccel', opts.hwaccel] : []
+  const motionChain = `fps=${1 / step},scale=160:-2,signalstats,scdet=threshold=8,metadata=print:file=-`
+  const out = await runCaptureStdout(
+    bins,
+    sheet
+      ? [
+          ...hw, '-i', path, '-an',
+          '-filter_complex', `[0:v]split=2[m][c];[m]${motionChain}[mo];[c]${sheetChain(sheet)}[cs]`,
+          '-map', '[mo]', '-f', 'null', '-',
+          '-map', '[cs]', '-frames:v', '1', '-q:v', '5', '-y', sheet.out,
+        ]
+      : [...hw, '-i', path, '-an', '-vf', motionChain, '-f', 'null', '-'],
+    signal,
+  )
   const motion: number[] = []
   const luma: number[] = []
   const sat: number[] = []

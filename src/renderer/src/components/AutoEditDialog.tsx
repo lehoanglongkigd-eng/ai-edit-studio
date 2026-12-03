@@ -13,6 +13,7 @@ import { hydrateStickers } from '../lib/stickerInsert'
 import { editor, useEditor, type AutoEditPreset } from '../store/editor'
 import { Modal, Segmented, Toggle } from './ui'
 import { effectiveTts, useVoiceOptions, VoicePicker } from './VoicePicker'
+import { TemplateDialog } from './templates/TemplateDialog'
 
 const STAGE_WEIGHT: Record<string, [number, number]> = {
   ingest: [0, 0.1],
@@ -261,8 +262,36 @@ function UnderstandCard({ scan, scriptPick, onScriptPick, onRescan, claude }: { 
   )
 }
 
+type DialogMode = 'quick' | 'project' | 'script' | 'montage'
+const MODE_KEY = 'nsv.autoedit.mode'
+const savedMode = (): DialogMode => {
+  try {
+    const m = localStorage.getItem(MODE_KEY)
+    return m === 'quick' || m === 'script' || m === 'montage' ? m : 'project'
+  } catch {
+    return 'project'
+  }
+}
+/** mở hộp Dựng ở chế độ Mẫu nhanh */
+export function openQuickTemplate(): void {
+  try {
+    localStorage.setItem(MODE_KEY, 'quick')
+  } catch {
+    // không nhớ được → vẫn mở
+  }
+  editor().set('dialog', 'autoEdit')
+}
+
 export function AutoEditDialog() {
-  const [mode, setMode] = useState<'project' | 'script' | 'montage'>('project')
+  const [mode, setModeState] = useState<DialogMode>(savedMode)
+  const setMode = (m: DialogMode): void => {
+    setModeState(m)
+    try {
+      localStorage.setItem(MODE_KEY, m)
+    } catch {
+      // bỏ qua
+    }
+  }
   const weightRef = useRef<Record<string, [number, number]>>(BRAIN_WEIGHT)
   // chế độ Thư mục dự án (0.5)
   const [projectFolder, setProjectFolder] = useState<string | null>(null)
@@ -665,6 +694,35 @@ export function AutoEditDialog() {
     editor().notify('Đã bật nhận dạng giọng nói (whisper.cpp) — AI sẽ chọn đúng câu, đúng lần quay theo kịch bản', 'success')
   }
 
+  const modeBar = (
+    <>
+      <ClaudeConnect settings={settings} onChange={setSettings} compact={claudeReady(settings)} />
+      <div style={{ display: 'flex', alignItems: 'center', gap: 10, margin: '4px 0 10px' }}>
+        <Segmented<DialogMode>
+          value={mode}
+          onChange={setMode}
+          accent
+          options={[
+            { value: 'quick', label: 'Mẫu nhanh ⚡' },
+            { value: 'project', label: 'Thư mục dự án' },
+            { value: 'script', label: 'Kịch bản + media (nâng cao)' },
+            { value: 'montage', label: 'Chỉ nhạc + video (montage)' },
+          ]}
+        />
+        <span className="hint" style={{ margin: 0 }}>
+          {mode === 'quick'
+            ? 'Chọn kiểu edit, điền vài ô — app tự dựng và xuất hàng loạt.'
+            : mode === 'montage'
+              ? 'AI xem hiểu từng clip, chỉ giữ đúng giây đáng giá, cắt theo nhịp nhạc.'
+              : mode === 'project'
+                ? 'Chọn một thư mục — AI tự đọc kịch bản, nghe từng lần quay, nhìn hình và dựng 100%.'
+                : 'Tự chọn kịch bản, media, voice từng thứ một.'}
+        </span>
+      </div>
+    </>
+  )
+  if (mode === 'quick' && !running) return <TemplateDialog top={modeBar} onClose={close} />
+
   return (
     <Modal
       title="Dựng video bằng AI"
@@ -688,26 +746,7 @@ export function AutoEditDialog() {
         </>
       }
     >
-      <ClaudeConnect settings={settings} onChange={setSettings} compact={claudeReady(settings)} />
-      <div style={{ display: 'flex', alignItems: 'center', gap: 10, margin: '4px 0 10px' }}>
-        <Segmented<'project' | 'script' | 'montage'>
-          value={mode}
-          onChange={setMode}
-          accent
-          options={[
-            { value: 'project', label: 'Thư mục dự án' },
-            { value: 'script', label: 'Kịch bản + media (nâng cao)' },
-            { value: 'montage', label: 'Chỉ nhạc + video (montage)' },
-          ]}
-        />
-        <span className="hint" style={{ margin: 0 }}>
-          {mode === 'montage'
-            ? 'AI xem hiểu từng clip, chỉ giữ đúng giây đáng giá, cắt theo nhịp nhạc.'
-            : mode === 'project'
-              ? 'Chọn một thư mục — AI tự đọc kịch bản, nghe từng lần quay, nhìn hình và dựng 100%.'
-              : 'Tự chọn kịch bản, media, voice từng thứ một.'}
-        </span>
-      </div>
+      {modeBar}
       {mode === 'montage' && (
         <div className="step">
           <div className="step-num">1</div>

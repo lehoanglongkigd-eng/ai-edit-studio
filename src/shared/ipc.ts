@@ -12,6 +12,10 @@ import type { IgnoredFile, MediaRole } from './brain/media-index'
 import type { ScriptLint } from './brain/script-spec'
 import type { ScriptBrief, ScriptDoc } from './brain/script-doc'
 import type { VoiceAiItem } from './brain/voice-ai'
+import type { SourceScan } from './control'
+import type { LibTrack, MusicMood } from './music-mood'
+import type { JobState, TemplateJobInput } from './templates/job'
+import type { ElevenVoice, VoiceEmotion, VoiceRegion } from './tts-voices'
 
 
 /** Giao thức nội bộ để renderer đọc file media cục bộ (hỗ trợ Range cho tua video) */
@@ -421,6 +425,50 @@ export interface TextOverlay {
   sequence?: { images: string[]; frames: { image: number; duration: number }[] }
 }
 
+export interface ElevenListQuery {
+  /** thêm thư viện cộng đồng (lọc tiếng Việt) */
+  shared?: boolean
+  search?: string
+  region?: VoiceRegion
+  refresh?: boolean
+}
+export interface ElevenListResult {
+  voices: ElevenVoice[]
+  /** lỗi (chưa có key, key sai…) — danh sách có thể rỗng */
+  error?: string
+}
+
+export interface MusicLibInfo {
+  tracks: LibTrack[]
+  byMood: Record<MusicMood, number>
+  folders: string[]
+  online: boolean
+  scannedAt: number
+}
+
+export interface ControlInfo {
+  enabled: boolean
+  /** cổng điều khiển đang chạy */
+  running: boolean
+  port?: number
+  /** file cầu MCP đã có trong bản cài (bản dev cần build trước) */
+  bridgeReady: boolean
+  claudeDesktop: { configPath: string; installed: boolean; stale: boolean }
+  /** lệnh thêm vào Claude Code (copy chạy trong Terminal) */
+  claudeCodeCommand: string
+}
+
+/** Cửa sổ ẩn vẽ chữ: main gửi dự án, renderer trả các ảnh chữ (để job tự động xuất video khi không mở giao diện) */
+export interface RasterJob {
+  id: string
+  project: Project
+}
+export interface RasterResult {
+  id: string
+  overlays?: TextOverlay[]
+  error?: string
+}
+
 export type ExportQuality = 'draft' | 'standard' | 'high'
 
 /** Tăng tốc phần cứng dò được trên máy */
@@ -661,9 +709,36 @@ export interface StudioApi {
   voice: {
     options(): Promise<VoiceOptions>
     /** đọc thử một câu → đường dẫn file âm thanh (null = theo Cài đặt AI) */
-    preview(tts: TtsProvider | null, text: string): Promise<string>
+    preview(tts: TtsProvider | null, text: string, emotion?: VoiceEmotion): Promise<string>
     manifest(projectFolder: string): Promise<VoiceManifestInfo>
     generate(req: VoiceGenerateRequest): Promise<VoiceGenerateResult>
+    /** giọng ElevenLabs: của tôi + có sẵn (Adam…) + (tuỳ chọn) thư viện cộng đồng tiếng Việt; cache 1 giờ */
+    elevenList(q: ElevenListQuery): Promise<ElevenListResult>
+    /** thêm giọng cộng đồng vào tài khoản → voice_id dùng được */
+    elevenAdd(v: { ownerId: string; id: string; name: string }): Promise<string>
+  }
+  /** Mẫu nhanh: job dựng + xuất hàng loạt (cả job do Claude ra lệnh qua MCP) */
+  jobs: {
+    submit(job: TemplateJobInput): Promise<JobState>
+    list(limit?: number): Promise<JobState[]>
+    cancel(id: string): Promise<boolean>
+    /** xoá job đã xong/lỗi khỏi danh sách (không xoá video đã xuất) */
+    remove(id: string): Promise<boolean>
+    onEvent(cb: (s: JobState) => void): () => void
+    /** tóm tắt thư mục source (số clip, thời lượng) cho form */
+    scanSource(folder: string): Promise<SourceScan>
+  }
+  /** Kho nhạc theo mood */
+  musicLib: {
+    list(refresh?: boolean): Promise<MusicLibInfo>
+    setMood(path: string, mood: MusicMood | null): Promise<void>
+  }
+  /** Kết nối Claude (MCP) */
+  control: {
+    info(): Promise<ControlInfo>
+    setEnabled(on: boolean): Promise<ControlInfo>
+    installClaudeDesktop(): Promise<{ ok: boolean; message: string }>
+    uninstallClaudeDesktop(): Promise<{ ok: boolean; message: string }>
   }
   /** Nhạc: thư viện nhạc có giấy phép (đăng nhập TikTok/YouTube trong app), kiểm tra bản quyền */
   music: {
@@ -708,6 +783,12 @@ export interface StudioApi {
     cancel(): Promise<void>
     onProgress(cb: (e: ProgressEvent) => void): () => void
     reveal(path: string): Promise<void>
+  }
+  /** chỉ có trong cửa sổ vẽ chữ ẩn (?worker=raster) */
+  raster?: {
+    onJob(cb: (job: RasterJob) => void): () => void
+    done(r: RasterResult): void
+    ready(): void
   }
 }
 
@@ -781,6 +862,9 @@ export const IPC = {
   renderCancel: 'render:cancel',
   hwInfo: 'render:hwInfo',
   renderProgress: 'render:progress',
+  rasterJob: 'raster:job',
+  rasterDone: 'raster:done',
+  rasterReady: 'raster:ready',
   reveal: 'render:reveal',
   libList: 'lib:list',
   libSave: 'lib:save',
@@ -817,4 +901,18 @@ export const IPC = {
   voicePreview: 'voice:preview',
   voiceManifest: 'voice:manifest',
   voiceGenerate: 'voice:generate',
+  voiceElevenList: 'voice:eleven-list',
+  voiceElevenAdd: 'voice:eleven-add',
+  jobsSubmit: 'jobs:submit',
+  jobsList: 'jobs:list',
+  jobsCancel: 'jobs:cancel',
+  jobsRemove: 'jobs:remove',
+  jobsEvent: 'jobs:event',
+  jobsScanSource: 'jobs:scan-source',
+  musicLibList: 'musiclib:list',
+  musicLibSetMood: 'musiclib:set-mood',
+  controlInfo: 'control:info',
+  controlSetEnabled: 'control:set-enabled',
+  controlInstall: 'control:install',
+  controlUninstall: 'control:uninstall',
 } as const

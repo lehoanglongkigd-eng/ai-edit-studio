@@ -570,7 +570,7 @@ export const GenerationInfoSchema = z.object({
   /** v1.3: bộ não dựng — ai quyết định, chi phí, nơi lưu EDL/báo cáo (tương đối so với thư mục dự án) */
   brain: z
     .object({
-      by: z.enum(['claude', 'heuristic']),
+      by: z.enum(['claude', 'heuristic', 'template']),
       costUsd: z.number().min(0).optional(),
       edlFile: z.string().optional(),
       reportFile: z.string().optional(),

@@ -197,6 +197,8 @@ export function graphicLabel(g: Graphic): string {
       return `Từ khoá "${short(g.text)}"`
     case 'endcard':
       return g.text ? `Màn kết "${short(g.text)}"` : 'Màn kết'
+    case 'lowerthird':
+      return `Tít "${short(g.title)}"`
   }
 }
 
@@ -392,6 +394,39 @@ export function buildGraphic(g: Graphic, ctx: GraphicContext): TextClip[] {
         background: { color: '#FFFFFF', padding: 12, radius: 8 },
       })
       parts.push({ text, kind: 'caption', style: st, y: y0, animIn: FADE() })
+      break
+    }
+    case 'lowerthird': {
+      // tít bản tin: khối màu brand chữ trắng đậm + dòng phụ nền trắng chữ đen (chữ dài → nhỏ lại)
+      const title = g.title.trim()
+      const sub = g.sub?.trim()
+      const st = {
+        title: style(ar, 'caption', {
+          fontFamily: L.head,
+          fontWeight: L.headW,
+          fontSize: sizeFor(title, ar === '9:16' ? 64 : 56, ar === '9:16' ? 54 : 48, ar === '9:16' ? 46 : 42),
+          lineHeight: 1.18,
+          uppercase: true,
+          color: L.onPrimary,
+          stroke: NO_STROKE,
+          shadow: { color: 'rgba(0,0,0,0.35)', blur: 10, offsetX: 0, offsetY: 3 },
+          background: { color: L.primary, padding: 18, radius: 6 },
+        }),
+        sub: style(ar, 'caption', {
+          fontFamily: L.body,
+          fontWeight: 800,
+          fontSize: ar === '9:16' ? 38 : 34,
+          lineHeight: 1.2,
+          color: '#111111',
+          stroke: NO_STROKE,
+          shadow: undefined,
+          background: { color: '#FFFFFF', padding: 10, radius: 6 },
+        }),
+      }
+      const lines = (t: string, size: number): number => Math.max(1, Math.ceil((t.length * size * 0.56) / ((ar === '9:16' ? 0.86 : 0.62) * 1080)))
+      const rows = [{ key: 'title' as const, text: title }, ...(sub ? [{ key: 'sub' as const, text: sub }] : [])]
+      const ys = stack(ar, y0, rows.map((r) => blockH(st[r.key], lines(r.text, st[r.key].fontSize))), 8)
+      rows.forEach((r, i) => parts.push({ text: r.text, kind: 'caption', style: st[r.key], y: ys[i], delay: r.key === 'sub' ? sec(0.2) : 0, animIn: r.key === 'title' ? POP() : FADE(0.18) }))
       break
     }
     case 'endcard': {

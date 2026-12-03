@@ -8,6 +8,7 @@ import { join, resolve } from 'node:path'
 import { ipcMain } from 'electron'
 import { IPC, type ProgressEvent, type VoiceGenerateRequest, type VoiceGenerateResult, type VoiceManifestInfo, type VoiceOptions } from '@shared/ipc'
 import type { TtsProvider } from '@shared/schema/settings'
+import type { VoiceEmotion } from '@shared/tts-voices'
 import { buildTts } from '../../ai/providers/registry'
 import { listSystemVoices } from '../../ai/providers/speech'
 import type { TtsClient } from '../../ai/providers/types'
@@ -53,15 +54,15 @@ export function registerVoiceIpc(h: { bins(): Promise<FfmpegBins>; runs: Map<str
     }
   })
 
-  ipcMain.handle(IPC.voicePreview, async (_e, cfg: TtsProvider | null, text: string): Promise<string> => {
+  ipcMain.handle(IPC.voicePreview, async (_e, cfg: TtsProvider | null, text: string, emotion?: VoiceEmotion): Promise<string> => {
     const b = await h.bins()
     const { cfg: use, tts } = await resolveTts(cfg, b)
     const say = text.trim().slice(0, 400) || 'Xin chào, đây là giọng đọc thử của NSV Edit.'
     const dir = join(paths.cache, 'tts-preview')
     await mkdir(dir, { recursive: true })
     allowPath(dir)
-    const base = join(dir, createHash('sha1').update(`${JSON.stringify(use)}|${say}|${Date.now()}`).digest('hex').slice(0, 12))
-    return (await tts.synthesize(say, base)).path
+    const base = join(dir, createHash('sha1').update(`${JSON.stringify(use)}|${emotion ?? ''}|${say}|${Date.now()}`).digest('hex').slice(0, 12))
+    return (await tts.synthesize(say, base, undefined, emotion && emotion !== 'auto' ? { emotion } : undefined)).path
   })
 
   ipcMain.handle(IPC.voiceManifest, async (_e, projectFolder: string): Promise<VoiceManifestInfo> => {

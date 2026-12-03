@@ -202,7 +202,7 @@ export function AutoEditReport({ report, onReport }: { report: BrainReport; onRe
       <div className="callout ai rep-head">
         <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
           <Brain size={14} color="#d8b4fe" />
-          <b>{report.by === 'claude' ? `Claude đạo diễn${report.model ? ` · ${report.model.replace(/^claude-/, '')}` : ''}` : 'Bộ não offline'}</b>
+          <b>{report.by === 'claude' ? `Claude đạo diễn${report.model ? ` · ${report.model.replace(/^claude-/, '')}` : ''}` : report.by === 'template' ? 'Mẫu nhanh' : 'Bộ não offline'}</b>
           <span className="hint" style={{ marginLeft: 'auto' }}>
             {mmss(total)} · {report.durationSec.toFixed(0)}s dựng{report.costUsd > 0 ? ` · ~$${report.costUsd.toFixed(2)}` : ''}
           </span>

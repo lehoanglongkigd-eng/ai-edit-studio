@@ -60,7 +60,7 @@ export type ReportScene = z.infer<typeof ReportSceneSchema>
 
 export const BrainReportSchema = z.object({
   v: z.literal(1),
-  by: z.enum(['claude', 'heuristic']),
+  by: z.enum(['claude', 'heuristic', 'template']),
   model: z.string().optional(),
   startedAt: z.string(),
   finishedAt: z.string(),

@@ -5,6 +5,7 @@
  */
 import { z } from 'zod'
 import { TtsProviderSchema } from '../schema/settings'
+import { VoiceEmotionSchema } from '../tts-voices'
 
 /** thư mục con chứa voice AI (trong thư mục voice của dự án, vd 03_Voice/AI) */
 export const VOICE_AI_SUBDIR = 'AI'
@@ -26,6 +27,10 @@ export const VoiceAiItemSchema = z.object({
   words: z.array(VoiceAiWordSchema).optional(),
   engine: z.string(),
   voice: z.string(),
+  /** cảm xúc đã đọc (không có = đọc bình thường, file tạo trước 0.6) */
+  emotion: VoiceEmotionSchema.optional(),
+  /** cách đọc (model + cảm xúc + thông số giọng, xem TtsClient.style) — vào khoá cache; không có = không chỉ định cảm xúc */
+  style: z.string().optional(),
   lineId: z.string().optional(),
   scene: z.string().optional(),
   createdAt: z.string(),
@@ -50,6 +55,14 @@ export function voiceKey(text: string): string {
     .toLowerCase()
     .replace(/[^\p{L}\p{N}]+/gu, ' ')
     .trim()
+}
+
+/**
+ * Khoá cache của một bản voice: chữ + cách đọc. Không có style (không chỉ định cảm xúc) → đúng khoá cũ `key`
+ * (dự án cũ dùng lại được, không tạo lại); có style → khoá mới, đổi cảm xúc / model / thông số giọng là tạo lại.
+ */
+export function voiceCacheKey(it: { key: string; style?: string }): string {
+  return it.style ? `${it.key}#${it.style}` : it.key
 }
 
 /** Chia mốc từng chữ đều theo độ dài chữ trong đoạn [s0, s1] (khi TTS không trả mốc) */

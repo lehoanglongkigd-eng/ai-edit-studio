@@ -1,0 +1,41 @@
+/** Danh sách job Mẫu nhanh (cả job Claude ra lệnh qua MCP) — cập nhật trực tiếp từ main */
+import { create } from 'zustand'
+import type { JobState } from '@shared/templates/job'
+import { api } from '../api'
+
+interface JobsState {
+  jobs: JobState[]
+  open: boolean
+  upsert(s: JobState): void
+  remove(id: string): void
+  setOpen(v: boolean): void
+}
+
+export const useJobs = create<JobsState>((set) => ({
+  jobs: [],
+  open: false,
+  upsert: (s) =>
+    set((st) => {
+      const i = st.jobs.findIndex((j) => j.id === s.id)
+      const jobs = i < 0 ? [s, ...st.jobs] : st.jobs.map((j) => (j.id === s.id ? s : j))
+      // job mới do Claude ra lệnh → mở bảng job cho người dùng thấy
+      return { jobs, open: st.open || (i < 0 && s.job.origin === 'mcp') }
+    }),
+  remove: (id) => set((st) => ({ jobs: st.jobs.filter((j) => j.id !== id) })),
+  setOpen: (open) => set({ open }),
+}))
+
+let started = false
+/** nạp danh sách + lắng nghe sự kiện (gọi một lần khi app mở) */
+export function watchJobs(): () => void {
+  if (started) return () => undefined
+  started = true
+  void api.jobs.list(30).then((list) => useJobs.setState({ jobs: list }), () => undefined)
+  const off = api.jobs.onEvent((s) => useJobs.getState().upsert(s))
+  return () => {
+    started = false
+    off()
+  }
+}
+
+export const isActive = (s: JobState): boolean => s.status === 'running' || s.status === 'queued'

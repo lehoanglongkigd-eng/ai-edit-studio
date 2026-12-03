@@ -7,9 +7,10 @@ import { editor } from '../store/editor'
 import { Field, Modal, Section, Segmented, Select, Slider, Toggle } from './ui'
 import { UpdateSettings } from './Updates'
 import { REPLICATE_VIDEO_MODELS } from '@shared/replicate-models'
-import { FPT_VOICES } from '@shared/tts-voices'
+import { ELEVEN_DEFAULT_MODEL, ELEVEN_MODELS, FPT_VOICES } from '@shared/tts-voices'
 import { playFile } from './VoicePicker'
 import { saveProject } from '../App'
+import { ClaudeMcpSection, MusicLibrarySection } from './templates/TemplateSettings'
 
 function SecretInput({ name, has, value, onChange }: { name: SecretName; has: boolean; value: string | null | undefined; onChange: (n: SecretName, v: string | null) => void }) {
   return (
@@ -219,7 +220,7 @@ export function SettingsDialog() {
                     : v === 'fpt'
                       ? { type: 'fpt', voice: 'banmai', speed: 0 }
                       : v === 'elevenlabs'
-                        ? { type: 'elevenlabs', voiceId: '', model: 'eleven_multilingual_v2' }
+                        ? { type: 'elevenlabs', voiceId: '', model: ELEVEN_DEFAULT_MODEL }
                         : { type: 'none' }
             })
           }
@@ -254,7 +255,14 @@ export function SettingsDialog() {
               <input className="input" placeholder="Lấy trong thư viện giọng ElevenLabs" value={P.tts.voiceId} onChange={(e) => edit((x) => x.providers.tts.type === 'elevenlabs' && void (x.providers.tts.voiceId = e.target.value))} />
             </Field>
             <Field label="Model">
-              <input className="input" value={P.tts.model} onChange={(e) => edit((x) => x.providers.tts.type === 'elevenlabs' && void (x.providers.tts.model = e.target.value))} />
+              <select className="select" value={P.tts.model} onChange={(e) => edit((x) => x.providers.tts.type === 'elevenlabs' && void (x.providers.tts.model = e.target.value))}>
+                {P.tts.type === 'elevenlabs' && !ELEVEN_MODELS.some((m) => P.tts.type === 'elevenlabs' && m.id === P.tts.model) && <option value={P.tts.model}>{P.tts.model}</option>}
+                {ELEVEN_MODELS.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.label}
+                  </option>
+                ))}
+              </select>
             </Field>
             <Field label="API key">
               <SecretInput name="elevenlabs" has={s.secrets.elevenlabs} value={secrets.elevenlabs} onChange={setSecret} />
@@ -508,6 +516,8 @@ export function SettingsDialog() {
           <Toggle checked={s.brain?.autoLearn !== false} onChange={(v) => edit((x) => void (x.brain = { autoLearn: v }))} label="Tự học kiểu edit mỗi lần xuất video (lưu phiên bản, quay lại được)" />
         </Field>
       </Section>
+      <ClaudeMcpSection s={s} edit={edit} />
+      <MusicLibrarySection s={s} edit={edit} />
       <Section title="Cập nhật ứng dụng">
         <UpdateSettings autoCheck={s.updates?.autoCheck !== false} onAutoCheck={(v) => edit((x) => void (x.updates = { autoCheck: v }))} onSave={() => saveProject()} />
       </Section>

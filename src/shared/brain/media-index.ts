@@ -62,6 +62,8 @@ export const MediaEntrySchema = z.object({
   width: z.number().optional(),
   height: z.number().optional(),
   hasAudio: z.boolean(),
+  /** codec hình (từ ffprobe) — để lúc xuất chọn giải mã phần cứng hay phần mềm */
+  codec: z.string().optional(),
   eyeRole: z.string().optional(),
   eyeText: z.array(z.string()).optional(),
   faceBox: z.array(z.number()).length(4).optional(),

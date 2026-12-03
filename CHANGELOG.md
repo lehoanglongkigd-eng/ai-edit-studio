@@ -3,6 +3,49 @@
 Mỗi lần phát hành, thêm một mục `## [x.y.z] — ngày` ở trên cùng. Nội dung mục đó được đăng làm
 ghi chú phát hành trên GitHub và hiện trong app của người dùng ("Có gì mới").
 
+## [0.6.0] — 2026-12-03
+**Mẫu nhanh ⚡: từ một thư mục clip ra hàng loạt video thời sự MP4, tự động hoàn toàn. Ra lệnh được từ Claude.**
+
+- **Mẫu nhanh ⚡** (thẻ ở trang chủ, hoặc Dựng bằng AI → *Mẫu nhanh ⚡*):
+  - Chọn thư mục source và kiểu edit **Thời sự**. Beauty và Hàng loạt sắp có.
+  - Chọn số video (1–20), khung hình, thời lượng (15 / 20 / 30 / 45 / 60 giây hoặc tuỳ).
+  - **Hook**: gõ lời, giọng AI đọc. Chọn giọng và cảm xúc; *Tự động* thì cảm xúc theo mood nhạc. Tít chạy theo từng chữ, có tiếng *hit* mở màn.
+  - **Thân**, hai dạng:
+    - *Chỉ nhạc*: app canh nhạc vừa đúng tổng thời lượng.
+    - *Nhạc + voice đọc tiếp*: có phụ đề lời đọc, nhạc tự nhỏ khi có lời.
+  - **Mood nhạc**: Kịch tích, Tin tức, Vui vẻ, Review, Daily, Nhẹ nhàng, Hùng tráng. App tự chọn bài. Đầu thân vào đúng beat; nhạc kết ở đoạn kết tự nhiên của bài hoặc đúng phách mạnh.
+  - **Chữ** (tuỳ chọn): mỗi dòng một câu, app rải đều trong thân, **mỗi dòng hiện đúng một lần**. Dòng nào không đủ chỗ thì báo ngay.
+  - **CTA** (tuỳ chọn): chữ chốt mạnh + SFX chốt hạ (Cinematic hit, Boom, Bass drop, Hit, Cú đấm). Nhạc dâng lên rồi tắt đúng phách.
+  - **Thanh ước lượng** cuối form hiện Hook | Thân | CTA và vị trí từng dòng chữ trước khi dựng.
+  - Mỗi bản chọn clip và cảnh mở đầu khác nhau. Kho đủ bài thì mỗi bản một bài nhạc. Footage 16:9 được phủ kín khung dọc.
+- **Dựng nền và tự xuất MP4**:
+  - Nút **Job** trên thanh trên hiện tiến độ từng bản. Đóng hộp làm việc khác cũng được.
+  - Video xuất vào `~/Movies/NSV Edit/<tên>-<thời điểm>/` (đổi được trong Cài đặt): `<tên>_v1.mp4`, ảnh xem trước, `report.json` (nhạc, clip đã dùng, thời gian từng bước), và `attribution.txt` khi có bài nhạc cần ghi nguồn.
+  - Mỗi bản có dự án riêng, mở từ bảng Job để chỉnh tay hoặc *Sửa bằng lời*.
+  - Tắt app mở lại vẫn thấy danh sách job.
+- **Kho nhạc theo mood** (Cài đặt → *Kho nhạc theo mood*):
+  - App quét kho nhạc của app và các thư mục nhạc bạn thêm, tự chấm mood từng bài theo nhịp, năng lượng và tên bài.
+  - Chấm sai thì sửa tay từng bài, app nhớ.
+  - Mood thiếu bài thì app tìm nhạc online trên Openverse, **chỉ lấy bài cho phép dùng thương mại** (CC0 / CC-BY), tải 2 bài vào kho. Tắt được.
+- **Giọng ElevenLabs có cảm xúc**:
+  - Ô chọn giọng có tìm kiếm (Adam, nam, trầm…), lọc giọng Việt **Bắc / Trung / Nam** từ thư viện cộng đồng, nghe thử.
+  - Cảm xúc: Bản tin, Kịch tích, Gấp gáp, Hào hứng, Ấm áp, Nghiêm túc, Trung tính.
+  - Model mặc định *Flash v2.5* (đọc tiếng Việt). *Eleven v3* biểu cảm mạnh nhất.
+- **Ra lệnh từ Claude (MCP)** (Cài đặt → *Kết nối Claude (MCP)*):
+  - Bấm **Cài vào Claude Desktop**, hoặc copy lệnh để thêm vào Claude Code.
+  - Rồi nói với Claude, ví dụ *«Tôi vừa chép clip vào ~/Footage/Bao-lu, dựng 3 video thời sự 30 giây, nhạc kịch tính, có CTA»*. Claude tự xem source, viết hook / chữ / CTA, gọi app dựng và trả về file MP4.
+  - App không cần mở cửa sổ: chạy nền khi Claude gọi, rảnh 10 phút thì tự tắt.
+  - Cổng điều khiển chỉ nhận lệnh trong máy này, có mã bảo vệ, tắt được bất cứ lúc nào. Cài vào Claude Desktop chỉ thêm mục `nsv-edit`, giữ nguyên các mục khác và có bản sao lưu.
+- **Nhanh hơn**:
+  - Xuất video 1080p 20 giây: 16,4 → 6,6 giây.
+  - Footage 4K đặt vào khung dọc: phần nằm ngoài khung được cắt bỏ trước khi chỉnh màu (4K: 14,7 → 12,6 giây).
+  - Hiệu ứng zoom (Ken Burns) nhanh gấp 2,6 lần.
+  - Đọc source: đo chuyển động và lưới khung hình trong một lượt giải mã (nhanh gấp 2). Footage 4K HEVC giải mã bằng phần cứng.
+  - Source đã phân tích được nhớ lại, lần dựng sau không phân tích lại.
+  - Mẻ 3 video × 20 giây: bước dựng + xuất từ ~51 giây còn ~32 giây.
+  - Hình xuất ra như trước, khác biệt không nhìn thấy được.
+- **Sửa lỗi**: xuất video từ footage H.264 khi bật tăng tốc phần cứng có thể **mất khung hình** (clip Sony XAVC 4K mất 16/228 khung). Giờ giải mã phần cứng chỉ dùng cho HEVC / ProRes, nơi nó nhanh hơn và đủ khung.
+
 ## [0.5.2] — 2026-12-03
 **Ô Ghi nhanh và Dặn AI cách edit hiện ngay khi mở hộp Dựng.**
 

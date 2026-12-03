@@ -1,0 +1,119 @@
+/** Bản xem thử trên trình duyệt (?demo): giả lập job Mẫu nhanh, kho nhạc, kết nối Claude — để thử giao diện */
+import type { ControlInfo, MusicLibInfo, StudioApi } from '@shared/ipc'
+import { MOODS, type LibTrack, type MusicMood } from '@shared/music-mood'
+import { TemplateJobSchema, type JobState } from '@shared/templates/job'
+
+export function mockTemplateApis(): Pick<StudioApi, 'jobs' | 'musicLib' | 'control'> {
+  const jobs = new Map<string, JobState>()
+  const subs = new Set<(s: JobState) => void>()
+  const emit = (s: JobState): void => subs.forEach((cb) => cb(structuredClone(s)))
+  const tracks: LibTrack[] = MOODS.flatMap((m, i) =>
+    Array.from({ length: i % 3 === 2 ? 0 : 2 + (i % 2) }, (_, k) => ({
+      path: `/demo/music/${m.id}-${k + 1}.mp3`,
+      title: `${m.label} ${k + 1}`,
+      durationSec: 95 + 20 * k,
+      bpm: 90 + 10 * i,
+      mood: m.id,
+      scores: Object.fromEntries(MOODS.map((x) => [x.id, x.id === m.id ? 0.8 : 0.1])) as Record<MusicMood, number>,
+      source: 'library' as const,
+      naturalEnd: k % 2 === 0,
+      energy: 0.5,
+    })),
+  )
+  const control: ControlInfo = {
+    enabled: true,
+    running: false,
+    bridgeReady: false,
+    claudeDesktop: { configPath: '~/Library/Application Support/Claude/claude_desktop_config.json', installed: false, stale: false },
+    claudeCodeCommand: 'claude mcp add nsv-edit -- "/Applications/NSV Edit.app/…" …',
+  }
+  const lib = (): MusicLibInfo => ({
+    tracks,
+    byMood: Object.fromEntries(MOODS.map((m) => [m.id, tracks.filter((t) => t.mood === m.id).length])) as Record<MusicMood, number>,
+    folders: ['~/Library/Application Support/NSV Edit/library/music'],
+    online: true,
+    scannedAt: Date.now(),
+  })
+  return {
+    jobs: {
+      submit: async (input) => {
+        const job = TemplateJobSchema.parse(input)
+        const id = `job_demo${jobs.size + 1}`
+        const s: JobState = {
+          id,
+          job,
+          status: 'running',
+          progress: 0,
+          stage: 'source',
+          message: 'Đang hiểu source…',
+          variants: Array.from({ length: job.count }, (_, i) => ({ index: i + 1, status: 'queued', warnings: [] })),
+          createdAt: Date.now(),
+          startedAt: Date.now(),
+          outDir: `~/Movies/NSV Edit/${job.name}`,
+        }
+        jobs.set(id, s)
+        emit(s)
+        const t = setInterval(() => {
+          const cur = jobs.get(id)
+          if (!cur || cur.status !== 'running') return clearInterval(t)
+          cur.progress = Math.min(1, cur.progress + 0.07)
+          const k = Math.min(cur.variants.length - 1, Math.floor(cur.progress * cur.variants.length))
+          cur.variants.forEach((v, i) => (v.status = i < k ? 'done' : i === k ? 'running' : 'queued'))
+          cur.stage = cur.progress < 0.2 ? 'source' : 'export'
+          cur.message = cur.progress < 0.2 ? 'Đang hiểu source…' : `Xuất bản ${k + 1}/${cur.variants.length}: ${Math.round(((cur.progress * cur.variants.length) % 1) * 100)}%`
+          if (cur.progress >= 1) {
+            cur.status = 'done'
+            cur.stage = 'done'
+            cur.message = `Xong ${cur.variants.length} video`
+            cur.finishedAt = Date.now()
+            cur.variants.forEach((v) => {
+              v.status = 'done'
+              v.videoFile = `${cur.outDir}/${job.name}_v${v.index}.mp4`
+              v.durationSec = job.template.params.durationSec ?? 30
+            })
+            clearInterval(t)
+          }
+          emit(cur)
+        }, 700)
+        return s
+      },
+      list: async () => [...jobs.values()].reverse(),
+      cancel: async (id) => {
+        const s = jobs.get(id)
+        if (!s || s.status !== 'running') return false
+        s.status = 'cancelled'
+        s.message = 'Đã huỷ'
+        emit(s)
+        return true
+      },
+      remove: async (id) => jobs.delete(id),
+      onEvent: (cb) => {
+        subs.add(cb)
+        return () => subs.delete(cb)
+      },
+      scanSource: async (folder) => ({
+        folder,
+        files: [
+          { name: 'canh-1.mp4', kind: 'video', durationSec: 12.4, width: 1080, height: 1920 },
+          { name: 'canh-2.mp4', kind: 'video', durationSec: 8.1, width: 1920, height: 1080 },
+          { name: 'anh-san-pham.jpg', kind: 'image', width: 1200, height: 1200 },
+        ],
+        totals: { video: 2, image: 1, audio: 0, durationSec: 20.5 },
+        warnings: [],
+      }),
+    },
+    musicLib: {
+      list: async () => lib(),
+      setMood: async (path, mood) => {
+        const t = tracks.find((x) => x.path === path)
+        if (t && mood) Object.assign(t, { mood, manual: true })
+      },
+    },
+    control: {
+      info: async () => control,
+      setEnabled: async (on) => Object.assign(control, { enabled: on }),
+      installClaudeDesktop: async () => ({ ok: false, message: 'Chỉ có trong ứng dụng desktop.' }),
+      uninstallClaudeDesktop: async () => ({ ok: false, message: 'Chỉ có trong ứng dụng desktop.' }),
+    },
+  }
+}
