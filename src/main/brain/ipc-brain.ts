@@ -21,6 +21,7 @@ import {
   type ProgressEvent,
   type ProjectScanResult,
   type ProjectSpeechPlan,
+  type QuickScriptInfo,
   type VoiceSourceInfo,
 } from '@shared/ipc'
 import { allLines, deliveryOf, type ScriptSpec } from '@shared/brain/script-spec'
@@ -29,6 +30,7 @@ import type { BrandKit } from '@shared/library'
 import type { AssetEye, ColorAdjust, Project } from '@shared/schema/project'
 import { DEFAULT_DIRECTOR } from '@shared/schema/settings'
 import type { EditingStyle } from '@shared/schema/style'
+import { estimateSpeechSec } from '../ai/align'
 import { buildProviders, buildTts } from '../ai/providers/registry'
 import { listLibrary } from '../library'
 import { analyzeVideo, type VideoAnalysis } from '../media/analyze'
@@ -288,8 +290,22 @@ export function registerBrainIpc(h: BrainIpcHelpers): void {
     }
   })
 
+  // ── ô «Ghi nhanh» của hộp Dựng: đếm ngay khi gõ (cùng bộ đọc với lúc dựng) ──
+  ipcMain.handle(IPC.quickScript, async (_e, text: string, root: string | null, voiceFiles: number, speakingRate: number): Promise<QuickScriptInfo> => {
+    const c = (await loadScriptCandidates([], text, () => undefined, { quick: true }))[0]
+    if (!c) return { script: null, speech: null, estSec: 0 }
+    const spec = c.spec
+    const lines = allLines(spec)
+    const speech = root ? await speechPlan(spec, voiceFiles, voiceAiDir(resolve(root))) : null
+    return {
+      script: { path: '', scenes: spec.scenes.length, lines: lines.length, screenTexts: spec.scenes.reduce((n, s) => n + s.screenTexts.length, 0), lint: spec.lint, variants: 1, quick: true },
+      speech,
+      estSec: Math.round(lines.reduce((n, l) => n + estimateSpeechSec(l.text, speakingRate > 0 ? speakingRate : 4), 0) * 10) / 10,
+    }
+  })
+
   // ── quy trình chuẩn ──
-  ipcMain.handle(IPC.createStandardProject, async (_e, parentDir: string, name: string): Promise<string> => {
+  ipcMain.handle(IPC.createStandardProject,async (_e, parentDir: string, name: string): Promise<string> => {
     const root = await createStandardProject(resolve(parentDir), name)
     allowPath(root)
     return root

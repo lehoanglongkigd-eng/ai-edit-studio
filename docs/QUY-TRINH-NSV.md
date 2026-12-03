@@ -103,6 +103,30 @@ Mở bằng nút **Kịch bản & Voice** ở thanh trên (hoặc thẻ *Viết 
 
 Phải chọn (hoặc **Tạo dự án chuẩn…**) thư mục dự án ở đầu trang thì mới tạo voice và dựng được.
 
+### Ghi nhanh trong hộp Dựng (không cần file kịch bản)
+
+Video ngắn, cần làm nhanh: mở **Dựng bằng AI** → chọn thư mục dự án → ở mục **Kịch bản** bấm **Ghi nhanh**, rồi gõ thẳng:
+
+```
+Chấn động! Vừa mở hộp quà, cả nhà đứng hình vì thứ bốc khói bên trong.
+Chữ: TIÊU ĐỀ: CHẤN ĐỘNG
+
+Host: Trời ơi, hàu nướng phô mai!
+Nồi chiên Magic nướng chín đều chỉ mười phút.
+Hình: cận khay hàu, khói bốc lên
+
+Giá chỉ một triệu hai trăm chín mươi nghìn, chốt đơn ngay!
+Chữ: GIÁ: 2.490K → 1.290K
+```
+
+- Mỗi dòng là một câu **voice**. App dùng file thu sẵn trong `03_Voice` nếu khớp lời, không thì AI đọc.
+- Dòng trống = cảnh mới.
+- `Host:` = câu host nói trước máy.
+- `Chữ:` = chữ trên màn hình, cú pháp như cột *Chữ trên màn hình* ở trên.
+- `Hình:` = gợi ý hình cho cảnh.
+
+Ô **Dặn AI cách edit** để ghi ý đồ dựng (nhịp, hiệu ứng, chỗ cần nhấn). Chỉ Claude đạo diễn làm theo; bộ não offline bỏ qua và sẽ báo.
+
 ---
 
 ## 4. Luật quay

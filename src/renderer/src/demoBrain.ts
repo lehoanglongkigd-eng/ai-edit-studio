@@ -3,7 +3,7 @@
  * bản dựng của bộ não 0.5 — để duyệt giao diện mà không cần Electron, ffmpeg hay Claude.
  */
 import type { BrainReport } from '@shared/brain/report'
-import type { ProjectScanResult } from '@shared/ipc'
+import type { ProjectScanResult, QuickScriptInfo } from '@shared/ipc'
 
 export const DEMO_ROOT = '/Demo/Teaser Black Friday'
 
@@ -83,5 +83,25 @@ export function demoReport(): BrainReport {
     qa: [],
     warnings: ['Lời host đã quay khớp «Kịch bản 2» (60%) hơn «Kịch bản 1» (38%) → app dựng theo «Kịch bản 2».'],
     timings: { scan: 0.4, index: 96, think: 104, assemble: 9 },
+  }
+}
+
+/** Bản xem thử trên trình duyệt: đếm ô «Ghi nhanh» gần đúng (bản desktop dùng bộ đọc thật của bộ não) */
+export function demoQuickScript(text: string, speakingRate: number): QuickScriptInfo {
+  const scenes = text
+    .replace(/\r\n?/g, '\n')
+    .split(/\n\s*\n/)
+    .map((b) => b.split('\n').map((l) => l.trim()).filter(Boolean))
+    .filter((b) => b.length)
+  const label = /^(chữ|chu|tiêu đề|tieu de|text|hình|hinh|hình ảnh|nhạc|nhac)\s*[:：]/i
+  const spoken = scenes.map((b) => b.filter((l) => !label.test(l)))
+  const all = spoken.flat()
+  const host = all.filter((l) => /^host\s*[:：]/i.test(l)).length
+  const words = all.reduce((n, l) => n + l.replace(/^(host|vo|voice)\s*[:：]/i, '').split(/\s+/).filter(Boolean).length, 0)
+  if (!all.length) return { script: null, speech: null, estSec: 0 }
+  return {
+    script: { path: '', scenes: spoken.filter((b) => b.length).length, lines: all.length, screenTexts: scenes.flat().length - all.length, lint: [], variants: 1, quick: true },
+    speech: { host, vo: all.length - host, auto: 0, voiceFiles: 0, aiReady: 0, aiTts: null, aiDir: `${DEMO_ROOT}/03_Voice/AI` },
+    estSec: Math.round((words / (speakingRate > 0 ? speakingRate : 4)) * 10) / 10,
   }
 }

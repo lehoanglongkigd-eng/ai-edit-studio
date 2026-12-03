@@ -95,6 +95,7 @@ const api: StudioApi = {
     detectWhisper: inv(IPC.asrDetect),
     onProgress: sub<ProgressEvent>(IPC.aiProgress),
     projectScan: inv(IPC.projectScan),
+    quickScript: inv(IPC.quickScript),
     createStandardProject: inv(IPC.createStandardProject),
     saveScriptTemplate: inv(IPC.saveScriptTemplate),
     brainReport: inv(IPC.brainReport),

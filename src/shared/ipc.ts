@@ -194,6 +194,13 @@ export interface AutoEditRequest {
   missingVoice?: 'tts' | 'silent'
   /** giọng AI cho lần dựng này (bỏ trống = theo Cài đặt AI) */
   tts?: TtsProvider
+  /**
+   * 0.5.1 — "Ghi nhanh" thay file kịch bản (chế độ thư mục dự án): mỗi dòng một câu voice (AI đọc / file voice khớp),
+   * "Host:" = câu host nói trước máy, dòng trống = cảnh mới, "Chữ:" / "Hình:" = chữ trên màn hình / gợi ý hình
+   */
+  quickScript?: string
+  /** 0.5.1 — lời dặn cách edit cho lần dựng này (Claude đạo diễn làm theo) */
+  editNotes?: string
 }
 
 export interface MontageOptions {
@@ -238,7 +245,8 @@ export interface ProjectScanResult {
   root: string
   /** đúng cây thư mục chuẩn NSV */
   standard: boolean
-  script: { path: string; scenes: number; lines: number; screenTexts: number; lint: ScriptLint[]; variants: number } | null
+  /** `quick` = kịch bản gõ ở ô «Ghi nhanh» của hộp Dựng (path rỗng) */
+  script: { path: string; scenes: number; lines: number; screenTexts: number; lint: ScriptLint[]; variants: number; quick?: boolean } | null
   /** các file kịch bản khác tìm thấy (để chọn) */
   scriptCandidates: string[]
   files: { path: string; name: string; kind: 'video' | 'image' | 'audio'; role: MediaRole; why: string; durationSec?: number }[]
@@ -248,6 +256,14 @@ export interface ProjectScanResult {
   /** nguồn tiếng dự kiến theo cột Host / Voice của kịch bản (null = chưa có kịch bản) */
   speech: ProjectSpeechPlan | null
   warnings: string[]
+}
+
+/** 0.5.1 — ô «Ghi nhanh» của hộp Dựng: hiểu được gì (đếm ngay khi gõ, không quét lại thư mục) */
+export interface QuickScriptInfo {
+  script: ProjectScanResult['script']
+  speech: ProjectSpeechPlan | null
+  /** ước thời lượng đọc (giây) theo tốc độ đọc của kiểu edit */
+  estSec: number
 }
 
 /** Mỗi câu thoại lấy tiếng từ đâu (trước khi dựng) */
@@ -613,6 +629,8 @@ export interface StudioApi {
     onProgress(cb: (e: ProgressEvent) => void): () => void
     /** 0.5 — quét thư mục dự án: AI hiểu được gì (kịch bản, lần quay, B-roll, clip mẫu, file bị bỏ qua) */
     projectScan(folder: string, scriptPath?: string, scriptVariant?: number): Promise<ProjectScanResult>
+    /** 0.5.1 — đọc ô «Ghi nhanh» (dòng thường = câu voice, "Host:" = câu host): số cảnh / câu / nguồn tiếng / thời lượng */
+    quickScript(text: string, root: string | null, voiceFiles: number, speakingRate: number): Promise<QuickScriptInfo>
     /** tạo cây thư mục dự án chuẩn NSV (+ kịch bản mẫu) trong thư mục cha; trả về đường dẫn */
     createStandardProject(parentDir: string, name: string): Promise<string>
     /** lưu file kịch bản mẫu .xlsx (hỏi nơi lưu nếu không truyền) */
@@ -782,6 +800,7 @@ export const IPC = {
   testClaude: 'ai:testClaude',
   copyStyle: 'ai:copyStyle',
   projectScan: 'brain:projectScan',
+  quickScript: 'brain:quickScript',
   createStandardProject: 'brain:createStandardProject',
   saveScriptTemplate: 'brain:saveScriptTemplate',
   brainReport: 'brain:report',

@@ -3,6 +3,22 @@
 Mỗi lần phát hành, thêm một mục `## [x.y.z] — ngày` ở trên cùng. Nội dung mục đó được đăng làm
 ghi chú phát hành trên GitHub và hiện trong app của người dùng ("Có gì mới").
 
+## [0.5.1] — 2026-12-03
+**Ghi nhanh lời voice và cách edit ngay trong hộp Dựng — không cần file kịch bản.**
+
+- Hộp **Dựng video bằng AI** (chế độ *Thư mục dự án*) có thêm mục **Kịch bản** với hai lựa chọn: *File trong thư mục* hoặc **Ghi nhanh (không cần file)**. Thư mục chưa có file kịch bản thì app tự chọn *Ghi nhanh*.
+- Cách gõ trong ô **Ghi nhanh**:
+  - Mỗi dòng là một câu **voice**. Có file thu sẵn ở `03_Voice` khớp lời thì app dùng file đó, không thì AI đọc bằng giọng chọn bên dưới.
+  - Dòng trống = sang **cảnh mới**.
+  - `Host:` ở đầu dòng = câu host nói trước máy, lấy từ file quay host. Chưa quay thì AI đọc thay.
+  - `Chữ:` = chữ trên màn hình, ví dụ `Chữ: TIÊU ĐỀ: CHẤN ĐỘNG`, `Chữ: NHẤN MẠNH: …`, `Chữ: GIÁ: 2.490K → 1.290K`.
+  - `Hình:` = gợi ý hình để AI chọn B-roll.
+  - Ngay dưới ô, app đếm số cảnh, câu voice, câu host, chữ trên màn hình và thời lượng đọc ước tính. Nội dung đang gõ được lưu nháp theo từng thư mục.
+- Ô **Dặn AI cách edit** (không bắt buộc), ví dụ *"kiểu tin nóng giật tít, zoom vào sản phẩm khi nói giá"*:
+  - Claude đạo diễn làm theo lời dặn, ưu tiên hơn quy tắc của kiểu edit.
+  - *Sửa bằng lời* sau khi dựng vẫn nhớ lời dặn này.
+  - Bộ não offline chưa làm theo được và sẽ báo rõ.
+
 ## [0.5.0] — 2026-12-03
 **Bộ não dựng mới: app tự dựng 100%; chỉnh tay chỉ còn để dự phòng.**
 

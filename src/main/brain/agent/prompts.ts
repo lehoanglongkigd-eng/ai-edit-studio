@@ -35,6 +35,10 @@ const fmt = (v: number): string => v.toFixed(2)
 
 export function specText(spec: ScriptSpec): string {
   const out: string[] = [`Script «${spec.title ?? ''}» — ${spec.scenes.length} scenes`]
+  if (spec.editNotes?.trim())
+    out.push(
+      `USER EDIT NOTES for THIS video (typed by the user in the build dialog — follow them; when they conflict with the style profile, these win; never invent spoken lines or break the hard rules):\n"""\n${spec.editNotes.trim().slice(0, 2000)}\n"""`,
+    )
   for (const s of spec.scenes) {
     out.push(`${s.id} «${s.label}»${s.timeHint ? ` (${s.timeHint})` : ''}${s.targetSec ? ` target ~${s.targetSec}s` : ''}${s.productCodes.length ? ` codes: ${s.productCodes.join(', ')}` : ''}`)
     for (const l of s.lines) out.push(`  ${l.id}${l.delivery && l.delivery !== 'auto' ? ` (${l.delivery})` : ''}: "${l.text}"${l.codes.length ? ` [${l.codes.join(', ')}]` : ''}`)

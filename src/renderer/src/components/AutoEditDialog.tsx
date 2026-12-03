@@ -1,8 +1,8 @@
-import { AlertTriangle, Brain, Clapperboard, Eye, FileSpreadsheet, FileText, FolderOpen, FolderPlus, Loader2, Mic, Music, Plus, RefreshCw, Sparkles, X } from 'lucide-react'
+import { AlertTriangle, Brain, Clapperboard, Eye, FileSpreadsheet, FileText, FolderOpen, FolderPlus, Loader2, Mic, Music, PenLine, Plus, RefreshCw, Sparkles, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { ASPECT_PRESETS } from '@shared/aspect'
 import { newId } from '@shared/ids'
-import type { AutoEditRequest, EyeProgress, ProgressEvent, ProjectScanResult, ScriptVariantInfo, TalkingScan, VoiceMode, VoiceSourceInfo } from '@shared/ipc'
+import type { AutoEditRequest, EyeProgress, ProgressEvent, ProjectScanResult, QuickScriptInfo, ScriptVariantInfo, TalkingScan, VoiceMode, VoiceSourceInfo } from '@shared/ipc'
 import type { PublicSettings, TtsProvider } from '@shared/schema/settings'
 import { ttsLabel, ttsProblem } from '@shared/tts-voices'
 import type { AspectRatio } from '@shared/schema/project'
@@ -34,6 +34,22 @@ const BRAIN_WEIGHT: Record<string, [number, number]> = {
   qa: [0.96, 1],
   done: [1, 1],
 }
+/** ví dụ trong ô «Ghi nhanh» (chế độ thư mục dự án) */
+const QUICK_PLACEHOLDER = [
+  'Chấn động! Vừa mở hộp quà, cả nhà đứng hình vì thứ bốc khói bên trong.',
+  'Chữ: TIÊU ĐỀ: CHẤN ĐỘNG',
+  '',
+  'Host: Trời ơi, hàu nướng phô mai!',
+  'Nồi chiên Magic nướng chín đều chỉ mười phút.',
+  'Chữ: NHẤN MẠNH: TRỜI ƠI',
+  '',
+  'Giá chỉ một triệu hai trăm chín mươi nghìn, chốt đơn ngay!',
+  'Chữ: GIÁ: 2.490K → 1.290K',
+].join('\n')
+
+/** cảnh báo của lần quét thư mục chỉ đúng với FILE kịch bản — bỏ khi dùng ô «Ghi nhanh» */
+const FILE_SCRIPT_WARN = /^(Chưa thấy file kịch bản|Chưa nhận ra file quay host)/
+
 const MONTAGE_WEIGHT: Record<string, [number, number]> = {
   ingest: [0, 0.3],
   plan: [0.3, 0.85],
@@ -184,7 +200,8 @@ function UnderstandCard({ scan, scriptPick, onScriptPick, onRescan, claude }: { 
           </span>
         </div>
       )}
-      {scan.script && (
+      {scan.script?.quick && <div className="hint">Kịch bản: <b>ghi nhanh</b> ở ô bên dưới · {scan.script.screenTexts} chữ trên màn hình</div>}
+      {scan.script && !scan.script.quick && (
         <div className="hint">
           Kịch bản <b>{baseName(scan.script.path)}</b>
           {scan.script.variants > 1 ? ` · ${scan.script.variants} phương án — app tự chọn phương án khớp lời đã quay` : ''} · {scan.script.screenTexts} chữ trên màn hình
@@ -254,6 +271,12 @@ export function AutoEditDialog() {
   const [projScanMsg, setProjScanMsg] = useState('')
   const [projErr, setProjErr] = useState('')
   const [scriptPick, setScriptPick] = useState('')
+  // 0.5.1 — kịch bản: file trong thư mục, hoặc ghi nhanh lời voice ngay trong hộp này; kèm lời dặn cách edit
+  const [scriptSrc, setScriptSrc] = useState<'file' | 'quick'>('file')
+  const [quickText, setQuickText] = useState('')
+  const [editNotes, setEditNotes] = useState('')
+  const [quickInfo, setQuickInfo] = useState<QuickScriptInfo | null>(null)
+  const quickSeq = useRef(0)
   const [brainClaude, setBrainClaude] = useState(true)
   // câu chưa có tiếng (không lần quay host, không file voice) → AI đọc bằng giọng chọn tại chỗ
   const [aiVoice, setAiVoice] = useState(true)
@@ -308,6 +331,54 @@ export function AutoEditDialog() {
   const [styleId, setStyleId] = useState(activeStyleId)
   const style = styles.find((s) => s.id === styleId) ?? styles[0]
   const [ar, setAr] = useState<AspectRatio>(style?.format.preferredAspect ?? '16:9')
+  // ô «Ghi nhanh»: đếm cảnh / câu / nguồn tiếng / thời lượng ngay khi gõ (cùng bộ đọc với lúc dựng)
+  const speakingRate = style?.audio.speakingRate ?? 4
+  useEffect(() => {
+    if (mode !== 'project' || scriptSrc !== 'quick' || !quickText.trim()) {
+      setQuickInfo(null)
+      return
+    }
+    const seq = ++quickSeq.current
+    const t = setTimeout(() => {
+      const voiceFiles = projScan?.files.filter((f) => f.role === 'voice').length ?? 0
+      void api.ai.quickScript(quickText, projScan?.root ?? projectFolder, voiceFiles, speakingRate).then(
+        (r) => seq === quickSeq.current && setQuickInfo(r),
+        () => seq === quickSeq.current && setQuickInfo(null),
+      )
+    }, 300)
+    return () => clearTimeout(t)
+  }, [mode, scriptSrc, quickText, projScan, projectFolder, speakingRate])
+  // nháp ô ghi nhanh + lời dặn nhớ theo từng thư mục dự án (chỉ trên máy này)
+  const draftKey = projectFolder ? `nsv.quickDraft:${projectFolder}` : null
+  const draftLoaded = useRef<string | null>(null)
+  useEffect(() => {
+    if (!draftKey) return
+    try {
+      const d = JSON.parse(localStorage.getItem(draftKey) ?? 'null') as { src?: 'file' | 'quick'; text?: string; notes?: string } | null
+      if (d) {
+        if (d.text) setQuickText(d.text)
+        if (d.notes) setEditNotes(d.notes)
+        // mở từ trang Kịch bản & Voice (đã chọn sẵn file kịch bản) → giữ file, không tự chuyển sang ghi nhanh
+        if (d.src === 'quick' && !presetRef.current) setScriptSrc('quick')
+      }
+    } catch {
+      /* bộ nhớ trình duyệt không dùng được — bỏ qua */
+    }
+  }, [draftKey])
+  useEffect(() => {
+    if (!draftKey) return
+    // lần đầu đổi thư mục: chờ nạp nháp của thư mục đó, không ghi đè bằng nội dung cũ
+    if (draftLoaded.current !== draftKey) {
+      draftLoaded.current = draftKey
+      return
+    }
+    try {
+      if (quickText.trim() || editNotes.trim()) localStorage.setItem(draftKey, JSON.stringify({ src: scriptSrc, text: quickText, notes: editNotes }))
+      else localStorage.removeItem(draftKey)
+    } catch {
+      /* bỏ qua */
+    }
+  }, [draftKey, scriptSrc, quickText, editNotes])
   const [genFootage, setGenFootage] = useState(true)
   const [useLlm, setUseLlm] = useState(true)
   const [useVision, setUseVision] = useState(true)
@@ -412,6 +483,7 @@ export function AutoEditDialog() {
       const pv = presetRef.current
       const r = await api.ai.projectScan(folder, scriptPath, pv && scriptPath === pv.scriptPath ? pv.scriptVariant : undefined)
       setProjScan(r)
+      if (!r.script) setScriptSrc('quick')
       // giọng AI lần trước của dự án (trang Kịch bản & Voice) → chọn sẵn để voice mới cùng giọng
       if (!aiTtsTouched.current) setAiTts(r.speech?.aiTts ?? null)
     } catch (e) {
@@ -464,8 +536,13 @@ export function AutoEditDialog() {
           runId,
           projectName: name.trim() || 'Video mới',
           projectFolder: projectFolder!,
-          ...(scriptPick ? { scriptPath: scriptPick } : {}),
-          ...(scriptPick && presetRef.current?.scriptPath === scriptPick && presetRef.current.scriptVariant != null ? { scriptVariant: presetRef.current.scriptVariant } : {}),
+          ...(scriptSrc === 'quick'
+            ? { quickScript: quickText }
+            : {
+                ...(scriptPick ? { scriptPath: scriptPick } : {}),
+                ...(scriptPick && presetRef.current?.scriptPath === scriptPick && presetRef.current.scriptVariant != null ? { scriptVariant: presetRef.current.scriptVariant } : {}),
+              }),
+          ...(editNotes.trim() ? { editNotes: editNotes.trim() } : {}),
           mediaFolders: [],
           mediaFiles: [],
           voicePaths: [],
@@ -549,7 +626,28 @@ export function AutoEditDialog() {
     }
   }
   const hasScript = pasteMode ? scriptText.trim().length > 0 : Boolean(scriptPath)
-  const canRun = mode === 'project' ? Boolean(projectFolder && projScan?.script && !projScanning) : mode === 'montage' ? folders.length + files.length > 0 : hasScript
+  const quickLines = quickInfo?.script?.lines ?? 0
+  const canRun =
+    mode === 'project'
+      ? Boolean(projectFolder && projScan && !projScanning && (scriptSrc === 'quick' ? quickLines > 0 : projScan.script))
+      : mode === 'montage'
+        ? folders.length + files.length > 0
+        : hasScript
+  // thẻ «AI hiểu được» theo nguồn kịch bản đang chọn (ô ghi nhanh: số câu / nguồn tiếng lấy từ ô đó)
+  const hostFiles = projScan?.files.filter((f) => f.role === 'host').length ?? 0
+  const shownScan: ProjectScanResult | null =
+    projScan && scriptSrc === 'quick'
+      ? {
+          ...projScan,
+          script: quickInfo?.script ?? null,
+          speech: quickInfo?.speech ?? null,
+          scriptCandidates: [],
+          warnings: [
+            ...projScan.warnings.filter((w) => !FILE_SCRIPT_WARN.test(w)),
+            ...((quickInfo?.speech?.host ?? 0) > 0 && !hostFiles ? ['Có câu «Host:» nhưng chưa nhận ra file quay host nào — những câu đó AI sẽ đọc thay và đánh dấu «nên quay bổ sung».'] : []),
+          ],
+        }
+      : projScan
   const stageLabel = mode === 'montage' ? MONTAGE_LABEL : STAGE_LABEL
   // nhiều clip quay có lời mà chưa bật nhận dạng giọng nói → AI không biết câu nào ở clip nào
   const talkingClips = voices.filter((v) => voiceInfo[v]?.isVideo && voiceInfo[v]?.hasAudio && (voiceInfo[v]?.speechRatio ?? 0) >= 0.05).length
@@ -674,19 +772,82 @@ export function AutoEditDialog() {
               </div>
             )}
             {projErr && <div className="aroll-box warn">{projErr}</div>}
-            {projScan && !projScanning && (
+            {shownScan && !projScanning && (
               <UnderstandCard
-                scan={projScan}
+                scan={shownScan}
                 scriptPick={scriptPick}
                 claude={brainClaude && claudeReady(settings)}
                 onScriptPick={(p) => {
                   setScriptPick(p)
-                  void scanProject(projScan.root, p || undefined)
+                  void scanProject(shownScan.root, p || undefined)
                 }}
-                onRescan={() => void scanProject(projScan.root, scriptPick || undefined)}
+                onRescan={() => void scanProject(shownScan.root, scriptPick || undefined)}
               />
             )}
-            {projScan?.speech && !projScanning && (
+            {projScan && !projScanning && (
+              <div className="quick-box">
+                <div className="quick-head">
+                  <PenLine size={14} color="var(--accent)" />
+                  <b>Kịch bản</b>
+                  <Segmented<'file' | 'quick'>
+                    value={scriptSrc}
+                    onChange={setScriptSrc}
+                    options={[
+                      { value: 'file', label: projScan.script ? `File: ${baseName(projScan.script.path)}` : 'File trong thư mục' },
+                      { value: 'quick', label: 'Ghi nhanh (không cần file)' },
+                    ]}
+                  />
+                </div>
+                {scriptSrc === 'quick' ? (
+                  <>
+                    <textarea className="input quick-text" rows={8} spellCheck={false} value={quickText} onChange={(e) => setQuickText(e.target.value)} placeholder={QUICK_PLACEHOLDER} />
+                    <div className="hint">
+                      {quickInfo?.script
+                        ? [
+                            `${quickInfo.script.scenes} cảnh`,
+                            quickInfo.speech ? `${quickInfo.speech.vo} câu voice (AI đọc${quickInfo.speech.voiceFiles ? ' / file voice khớp' : ''})` : `${quickInfo.script.lines} câu`,
+                            quickInfo.speech?.host ? `${quickInfo.speech.host} câu host` : '',
+                            quickInfo.script.screenTexts ? `${quickInfo.script.screenTexts} chữ trên màn hình` : '',
+                            quickInfo.estSec ? `~${Math.round(quickInfo.estSec)}s đọc` : '',
+                          ]
+                            .filter(Boolean)
+                            .join(' · ')
+                        : quickText.trim()
+                          ? 'Chưa có câu nào để đọc — dòng «Chữ:» / «Hình:» chỉ là ghi chú, cần ít nhất một dòng lời.'
+                          : 'Gõ lời voice: mỗi dòng một câu, AI đọc bằng giọng chọn bên dưới, hình lấy từ B-roll / ảnh sản phẩm trong thư mục.'}
+                    </div>
+                    <details className="quick-help">
+                      <summary>Cách ghi</summary>
+                      <div className="hint">
+                        • Mỗi dòng = một câu <b>voice</b> (AI đọc; có file thu sẵn ở 03_Voice khớp lời thì dùng file đó).
+                        <br />• Dòng trống = sang <b>cảnh mới</b>.
+                        <br />• <b>Host:</b> ở đầu dòng = câu host nói trước máy (lấy từ file quay host; chưa quay thì AI đọc thay).
+                        <br />• <b>Chữ:</b> = chữ trên màn hình của cảnh — <i>TIÊU ĐỀ: …</i>, <i>NHẤN MẠNH: …</i>, <i>GIÁ: 2.490K → 1.290K</i>, <i>MÃ: A-105</i>, <i>CTA: …</i>
+                        <br />• <b>Hình:</b> = gợi ý hình cho cảnh (VD «cận sản phẩm, khói bốc lên») để AI chọn B-roll.
+                      </div>
+                    </details>
+                  </>
+                ) : (
+                  !projScan.script && <div className="hint">Thư mục chưa có file kịch bản — chọn «Ghi nhanh» để gõ lời voice ngay tại đây.</div>
+                )}
+                <div className="quick-label">
+                  Dặn AI cách edit <span className="hint">(không bắt buộc)</span>
+                </div>
+                <textarea
+                  className="input"
+                  rows={3}
+                  value={editNotes}
+                  onChange={(e) => setEditNotes(e.target.value)}
+                  placeholder="VD: kiểu tin nóng giật tít — mở bằng tít CHẤN ĐỘNG, nhạc sôi động, zoom vào sản phẩm khi nói giá, kết bằng logo."
+                />
+                <div className="hint">
+                  {brainClaude && claudeReady(settings)
+                    ? 'Claude đạo diễn đọc và làm theo lời dặn (ưu tiên hơn quy tắc của kiểu edit); «Sửa bằng lời» sau khi dựng vẫn nhớ lời dặn này.'
+                    : 'Lời dặn chỉ Claude đạo diễn làm theo — kết nối Claude để dùng (bộ não offline bỏ qua).'}
+                </div>
+              </div>
+            )}
+            {shownScan?.speech && !projScanning && (
               <div className="voice-ai-box">
                 <Toggle checked={aiVoice} onChange={setAiVoice} label="Câu chưa có tiếng → AI đọc" />
                 <div className="hint">
@@ -705,8 +866,8 @@ export function AutoEditDialog() {
                       options={voiceOpts}
                       compact
                     />
-                    {projScan.speech.aiTts && aiTts === projScan.speech.aiTts && <div className="hint">Đã chọn sẵn giọng dùng lần trước của dự án: {ttsLabel(projScan.speech.aiTts)}.</div>}
-                    {voiceOpts && ttsProblem(effectiveTts(aiTts, voiceOpts), voiceOpts.keys, voiceOpts.system.length) && projScan.speech.aiReady === 0 && (
+                    {shownScan.speech.aiTts && aiTts === shownScan.speech.aiTts && <div className="hint">Đã chọn sẵn giọng dùng lần trước của dự án: {ttsLabel(shownScan.speech.aiTts)}.</div>}
+                    {voiceOpts && ttsProblem(effectiveTts(aiTts, voiceOpts), voiceOpts.keys, voiceOpts.system.length) && shownScan.speech.aiReady === 0 && (
                       <div className="hint">Chưa có giọng AI dùng được: câu thiếu tiếng sẽ chỉ có B-roll + chữ. Chọn «Giọng của máy» để dùng giọng miễn phí trên máy.</div>
                     )}
                   </>

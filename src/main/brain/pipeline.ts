@@ -181,11 +181,13 @@ export interface ScriptChoice {
 }
 
 /** Đọc mọi phương án kịch bản ứng viên */
-export async function loadScriptCandidates(paths: string[], text: string | undefined, onWarn: (m: string) => void): Promise<ScriptChoice[]> {
+export async function loadScriptCandidates(paths: string[], text: string | undefined, onWarn: (m: string) => void, opts: { quick?: boolean } = {}): Promise<ScriptChoice[]> {
   const out: ScriptChoice[] = []
   if (text?.trim()) {
-    const spec = await buildScriptSpec({ text })
-    if (spec.scenes.length) out.push({ variant: 0, spec, fit: 0, covered: 0, label: 'Kịch bản dán vào' })
+    // ô "Ghi nhanh" của hộp Dựng: dòng thường = câu voice (AI đọc / file voice khớp), "Host:" = câu host
+    const spec = await buildScriptSpec({ text, ...(opts.quick ? { defaultDelivery: 'vo' as const, perLine: true } : {}) })
+    if (opts.quick && !spec.title) spec.title = 'Ghi nhanh'
+    if (spec.scenes.some((s) => s.lines.length)) out.push({ variant: 0, spec, fit: 0, covered: 0, label: opts.quick ? 'Ghi nhanh' : 'Kịch bản dán vào' })
   }
   for (const p of paths) {
     try {
@@ -283,9 +285,11 @@ export async function runBrainEdit(input: BrainInput, deps: BrainDeps): Promise<
     // ───────── 2. KỊCH BẢN ỨNG VIÊN ─────────
     stage = 'script'
     check()
-    const scriptPaths = [...new Set([...(req.scriptPath ? [resolve(req.scriptPath)] : []), ...(root && req.scriptVariant === undefined ? await findScriptFiles(root) : [])])]
-    const cands = await loadScriptCandidates(scriptPaths, req.scriptText, warn)
-    if (!cands.length) throw new Error('Không tìm thấy kịch bản có lời thoại. Chọn file kịch bản (.xlsx/.docx) hoặc dán kịch bản.')
+    // ghi nhanh trong hộp Dựng → chỉ dùng đúng nội dung đó (bỏ qua file kịch bản trong thư mục)
+    const quick = req.quickScript?.trim() ?? ''
+    const scriptPaths = quick ? [] : [...new Set([...(req.scriptPath ? [resolve(req.scriptPath)] : []), ...(root && req.scriptVariant === undefined ? await findScriptFiles(root) : [])])]
+    const cands = await loadScriptCandidates(scriptPaths, quick || req.scriptText, warn, { quick: Boolean(quick) })
+    if (!cands.length) throw new Error(quick ? 'Ô ghi nhanh chưa có câu nào để đọc — gõ lời voice (mỗi dòng một câu) rồi dựng lại.' : 'Không tìm thấy kịch bản có lời thoại. Chọn file kịch bản (.xlsx/.docx) hoặc dán kịch bản.')
     const knownCodes = [...new Set(cands.flatMap((c) => c.spec.scenes.flatMap((s) => [...s.productCodes, ...s.lines.flatMap((l) => l.codes)])))]
     say(1, `Đọc ${cands.length} phương án kịch bản`)
     lap('script')
@@ -331,8 +335,11 @@ export async function runBrainEdit(input: BrainInput, deps: BrainDeps): Promise<
       if (!forced && given && chosen !== given && chosen.fit - given.fit >= 0.1)
         warn(`Lời host đã quay khớp «${chosen.label}» (${pct(chosen.fit)}) hơn kịch bản bạn chọn «${given.label}» (${pct(given.fit)}) → app dựng theo «${chosen.label}». Muốn giữ kịch bản của bạn: chọn lại phương án trong hộp Dựng tự động.`)
     }
-    if (hosts.length && chosen.fit < 0.35) warn(`Lời đã quay chỉ khớp ${pct(chosen.fit)} kịch bản «${chosen.label}» — nhiều cảnh sẽ dựng bằng B-roll + chữ. Kiểm tra lại file kịch bản.`)
-    const spec = chosen.spec
+    if (hosts.length && chosen.fit < 0.35 && !quick) warn(`Lời đã quay chỉ khớp ${pct(chosen.fit)} kịch bản «${chosen.label}» — nhiều cảnh sẽ dựng bằng B-roll + chữ. Kiểm tra lại file kịch bản.`)
+    // lời dặn cách edit đi kèm kịch bản (lưu trong spec.json → «Sửa bằng lời» sau này vẫn thấy)
+    const editNotes = req.editNotes?.trim() ?? ''
+    const spec = editNotes ? { ...chosen.spec, editNotes } : chosen.spec
+    if (editNotes && !(useClaude && deps.agent)) warn('Lời dặn cách edit chỉ Claude đạo diễn làm theo — lần này dựng bằng bộ não offline nên chưa áp dụng (kết nối Claude rồi dựng lại).')
     const lines = allLines(spec)
     const ti = buildTakeIndex(lines, hosts)
     markOffscript(hosts, ti.offscript)

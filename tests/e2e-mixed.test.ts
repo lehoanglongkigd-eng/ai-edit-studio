@@ -267,4 +267,31 @@ describe.skipIf(!run)('nguồn tiếng hỗn hợp: host + file voice + giọng 
     expect(man2.items.map((i) => `${i.file}@${i.createdAt}`).sort()).toEqual(before)
     expect(r2.report.scenes.flatMap((s) => s.lines).find((l) => l.text === L.voucher)?.via).toBe('ai')
   }, 900_000)
+
+  it('ô «Ghi nhanh»: bỏ qua file kịch bản; "Host:" lấy lần quay, dòng thường lấy voice thu / AI đọc; giữ lời dặn edit', async () => {
+    const bins = await resolveFfmpeg()
+    if (!existsSync(join(ROOT, '02_Quay-Host', 'C0001.mp4'))) await makeProject(bins)
+    const d = await deps(bins)
+    const ship = 'Giao hàng miễn phí toàn quốc trong hai mươi bốn giờ.'
+    const quickScript = [`Host: ${L.hook}`, 'Chữ: TIÊU ĐỀ: BLACK FRIDAY', '', L.blade, 'Chữ: GIÁ: 1.590.000 → 900.000', 'Hình: cận sản phẩm A-100', '', ship].join('\n')
+    const editNotes = 'Kiểu tin nóng giật tít, zoom vào máy khi nói giá.'
+    const r = await runBrainEdit({ req: { ...req(), projectName: 'Ghi nhanh (E2E)', quickScript, editNotes }, style: BUILTIN_STYLES[0], brand: null, projectDir: join(OUT, 'build-quick'), runId: 'e2e-quick' }, d)
+    await writeFile(join(OUT, 'quick.txt'), dump(r))
+
+    // dùng đúng ô ghi nhanh, không phải file .xlsx trong 01_Kich-ban
+    expect(r.spec.title).toBe('Ghi nhanh')
+    expect(r.spec.scenes).toHaveLength(3)
+    expect(r.spec.editNotes).toBe(editNotes)
+    const lines = r.report.scenes.flatMap((s) => s.lines)
+    expect(lines.map((l) => l.text)).toEqual([L.hook, L.blade, ship])
+    expect(lines.find((l) => l.text === L.hook)).toMatchObject({ delivery: 'host', via: 'host', covered: true })
+    expect(lines.find((l) => l.text === L.blade)).toMatchObject({ delivery: 'vo', via: 'voice', covered: true })
+    expect(lines.find((l) => l.text === ship)).toMatchObject({ delivery: 'vo', via: 'ai', covered: true })
+    // offline không làm theo lời dặn → báo rõ; không báo "kịch bản khớp thấp" vì câu voice vốn không có lần quay
+    expect(r.warnings.some((w) => w.startsWith('Lời dặn cách edit chỉ Claude'))).toBe(true)
+    expect(r.warnings.some((w) => w.startsWith('Lời đã quay chỉ khớp'))).toBe(false)
+    const qa = [...r.report.qa, ...r.report.scenes.flatMap((s) => s.problems)]
+    expect(qa.filter((q) => q.severity === 'block').map((q) => q.code)).toEqual([])
+    expect(r.edl.scenes.every((s) => s.aroll.length + s.vo.length > 0)).toBe(true)
+  }, 900_000)
 })

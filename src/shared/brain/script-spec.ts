@@ -111,6 +111,8 @@ export const ScriptSpecSchema = z.object({
   /** đã được Claude đọc hiểu bổ sung */
   interpreted: z.boolean(),
   hash: z.string(),
+  /** lời dặn cách edit người dùng gõ trong hộp Dựng — Claude đạo diễn làm theo (cả khi «Sửa bằng lời» sau đó) */
+  editNotes: z.string().optional(),
 })
 export type ScriptSpec = z.infer<typeof ScriptSpecSchema>
 

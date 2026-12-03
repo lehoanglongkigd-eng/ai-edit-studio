@@ -541,8 +541,8 @@ export interface ScriptRowsResult {
 const TIME_IN_TITLE = /\s*[([]\s*(\d+(?:[.,]\d+)?\s*(?:s|giây|giay|sec)?\s*(?:[-–—~]|đến|tới)\s*\d+(?:[.,]\d+)?\s*(?:s|giây|giay|sec)|\d+(?:[.,]\d+)?\s*(?:s|giây|giay|sec))\s*[)\]]\s*$/iu
 
 /** Kịch bản văn bản (cú pháp của app) → hàng, qua `parseScript` */
-export function scriptTextToRows(text: string): ScriptRow[] {
-  return parseScript(text).map((s, i) => {
+export function scriptTextToRows(text: string, opts: ParseScriptOptions = {}): ScriptRow[] {
+  return parseScript(text, opts).map((s, i) => {
     let label = s.title?.trim() ?? ''
     let timeHint: string | undefined
     const tm = TIME_IN_TITLE.exec(label)
@@ -683,7 +683,15 @@ export const VISUAL_HINT = 'Gợi ý hình: '
 
 const MAX_SCENE_SYLLABLES = 120
 
-export function parseScript(input: string): ParsedScene[] {
+export interface ParseScriptOptions {
+  /** cách nói của dòng không có "Host:" / "VO:" — 'auto' (mặc định); ô "Ghi nhanh" của hộp Dựng dùng 'vo' (AI đọc) */
+  defaultDelivery?: Delivery
+  /** mỗi dòng tự quyết cách nói ("Host:" chỉ áp cho đúng dòng đó, không giữ cho các dòng sau) — ô "Ghi nhanh" */
+  perLine?: boolean
+}
+
+export function parseScript(input: string, opts: ParseScriptOptions = {}): ParsedScene[] {
+  const def: Delivery = opts.defaultDelivery ?? 'auto'
   const lines = input.normalize('NFC').replace(/\r\n?/g, '\n').split('\n')
   const hasMarkers = lines.some((l) => /^\s*#{1,6}\s+\S/.test(l) || SCENE_RE.test(l))
   const scenes: ParsedScene[] = []
@@ -760,8 +768,8 @@ export function parseScript(input: string): ParsedScene[] {
     c.directives.push(...directives)
     if (fixedSec) c.fixedSec = fixedSec
     c.narration += ` ${narration}`
-    if (said) delivery.set(c, said)
-    const d = delivery.get(c) ?? 'auto'
+    if (said && !opts.perLine) delivery.set(c, said)
+    const d = opts.perLine ? (said ?? def) : (delivery.get(c) ?? def)
     const sp = (c.speech ??= [])
     const last = sp[sp.length - 1]
     if (last && last.delivery === d) last.text = `${last.text}\n${narration}`

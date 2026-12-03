@@ -12,7 +12,7 @@ import { MUSIC_SOURCES } from '@shared/music'
 import { SFX_SOURCES } from '@shared/sfx'
 import { BUILTIN_STYLES } from '@shared/styles/builtins'
 import { buildDemoProject } from './demo'
-import { DEMO_ROOT, demoReport, demoScan } from './demoBrain'
+import { DEMO_ROOT, demoQuickScript, demoReport, demoScan } from './demoBrain'
 
 export const isDesktop = typeof window !== 'undefined' && Boolean(window.studio)
 
@@ -169,6 +169,7 @@ function mockApi(): StudioApi {
         return () => progressSubs.delete(cb)
       },
       projectScan: async (folder) => (demoBrain ? (await new Promise((r) => setTimeout(r, 600)), demoScan(folder)) : desktopOnly()),
+      quickScript: async (text, _root, _voiceFiles, rate) => demoQuickScript(text, rate),
       createStandardProject: async () => desktopOnly(),
       saveScriptTemplate: async () => desktopOnly(),
       brainReport: async () => (demoBrain ? demoReport() : null),

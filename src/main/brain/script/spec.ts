@@ -8,7 +8,7 @@
 import { basename, extname } from 'node:path'
 import type { EffectIntent, ScreenText, ScreenTextKind, ScriptSpec, SpecLine, SpecScene } from '@shared/brain/script-spec'
 import { hashString } from '@shared/ids'
-import { readScriptRows, scriptTextToRows, splitScreenTextCell, tablesToRows, type ScriptColumns, type ScriptRow } from '../../ai/script'
+import { readScriptRows, scriptTextToRows, splitScreenTextCell, tablesToRows, type Delivery, type ScriptColumns, type ScriptRow } from '../../ai/script'
 import { lintSpec } from './lint'
 import {
   codeKey,
@@ -31,6 +31,10 @@ export interface BuildSpecInput {
   text?: string
   /** phương án (bảng) thứ mấy trong file */
   variant?: number
+  /** văn bản: cách nói của dòng không có "Host:" / "VO:" (ô "Ghi nhanh" = 'vo') */
+  defaultDelivery?: Delivery
+  /** văn bản: mỗi dòng tự quyết cách nói (ô "Ghi nhanh") */
+  perLine?: boolean
 }
 
 export async function buildScriptSpec(input: BuildSpecInput): Promise<ScriptSpec> {
@@ -47,7 +51,7 @@ export async function buildScriptSpec(input: BuildSpecInput): Promise<ScriptSpec
       return specFromRows(t.rows, { source: 'table', title: t.title, columns: t.columns })
     }
   }
-  return specFromRows(scriptTextToRows(text), { source: 'text' })
+  return specFromRows(scriptTextToRows(text, { defaultDelivery: input.defaultDelivery, perLine: input.perLine }), { source: 'text' })
 }
 
 // ───────────────────────── tag & ý đồ hiệu ứng ─────────────────────────
