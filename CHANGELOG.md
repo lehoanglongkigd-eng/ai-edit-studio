@@ -3,6 +3,13 @@
 Mỗi lần phát hành, thêm một mục `## [x.y.z] — ngày` ở trên cùng. Nội dung mục đó được đăng làm
 ghi chú phát hành trên GitHub và hiện trong app của người dùng ("Có gì mới").
 
+## [0.5.2] — 2026-12-03
+**Ô Ghi nhanh và Dặn AI cách edit hiện ngay khi mở hộp Dựng.**
+
+- Mở **Dựng video bằng AI** là thấy ngay mục **Kịch bản** (*File trong thư mục* / **Ghi nhanh**) và ô **Dặn AI cách edit**, không phải chọn thư mục dự án trước.
+- Gõ lời voice trước cũng được: app đếm ngay số cảnh, câu voice, câu host và thời lượng đọc. Chọn thư mục sau để AI lấy hình (B-roll, ảnh sản phẩm, file quay host).
+- Nội dung đã gõ được giữ nguyên khi chọn thư mục, kể cả khi thư mục đó có bản nháp cũ hoặc có sẵn file kịch bản.
+
 ## [0.5.1] — 2026-12-03
 **Ghi nhanh lời voice và cách edit ngay trong hộp Dựng — không cần file kịch bản.**
 

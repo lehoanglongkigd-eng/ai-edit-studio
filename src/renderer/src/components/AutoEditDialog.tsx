@@ -356,8 +356,9 @@ export function AutoEditDialog() {
     try {
       const d = JSON.parse(localStorage.getItem(draftKey) ?? 'null') as { src?: 'file' | 'quick'; text?: string; notes?: string } | null
       if (d) {
-        if (d.text) setQuickText(d.text)
-        if (d.notes) setEditNotes(d.notes)
+        // đã gõ trước khi chọn thư mục → giữ nội dung đang gõ
+        if (d.text) setQuickText((cur) => (cur.trim() ? cur : d.text!))
+        if (d.notes) setEditNotes((cur) => (cur.trim() ? cur : d.notes!))
         // mở từ trang Kịch bản & Voice (đã chọn sẵn file kịch bản) → giữ file, không tự chuyển sang ghi nhanh
         if (d.src === 'quick' && !presetRef.current) setScriptSrc('quick')
       }
@@ -784,69 +785,70 @@ export function AutoEditDialog() {
                 onRescan={() => void scanProject(shownScan.root, scriptPick || undefined)}
               />
             )}
-            {projScan && !projScanning && (
-              <div className="quick-box">
-                <div className="quick-head">
-                  <PenLine size={14} color="var(--accent)" />
-                  <b>Kịch bản</b>
-                  <Segmented<'file' | 'quick'>
-                    value={scriptSrc}
-                    onChange={setScriptSrc}
-                    options={[
-                      { value: 'file', label: projScan.script ? `File: ${baseName(projScan.script.path)}` : 'File trong thư mục' },
-                      { value: 'quick', label: 'Ghi nhanh (không cần file)' },
-                    ]}
-                  />
-                </div>
-                {scriptSrc === 'quick' ? (
-                  <>
-                    <textarea className="input quick-text" rows={8} spellCheck={false} value={quickText} onChange={(e) => setQuickText(e.target.value)} placeholder={QUICK_PLACEHOLDER} />
-                    <div className="hint">
-                      {quickInfo?.script
-                        ? [
-                            `${quickInfo.script.scenes} cảnh`,
-                            quickInfo.speech ? `${quickInfo.speech.vo} câu voice (AI đọc${quickInfo.speech.voiceFiles ? ' / file voice khớp' : ''})` : `${quickInfo.script.lines} câu`,
-                            quickInfo.speech?.host ? `${quickInfo.speech.host} câu host` : '',
-                            quickInfo.script.screenTexts ? `${quickInfo.script.screenTexts} chữ trên màn hình` : '',
-                            quickInfo.estSec ? `~${Math.round(quickInfo.estSec)}s đọc` : '',
-                          ]
-                            .filter(Boolean)
-                            .join(' · ')
-                        : quickText.trim()
-                          ? 'Chưa có câu nào để đọc — dòng «Chữ:» / «Hình:» chỉ là ghi chú, cần ít nhất một dòng lời.'
-                          : 'Gõ lời voice: mỗi dòng một câu, AI đọc bằng giọng chọn bên dưới, hình lấy từ B-roll / ảnh sản phẩm trong thư mục.'}
-                    </div>
-                    <details className="quick-help">
-                      <summary>Cách ghi</summary>
-                      <div className="hint">
-                        • Mỗi dòng = một câu <b>voice</b> (AI đọc; có file thu sẵn ở 03_Voice khớp lời thì dùng file đó).
-                        <br />• Dòng trống = sang <b>cảnh mới</b>.
-                        <br />• <b>Host:</b> ở đầu dòng = câu host nói trước máy (lấy từ file quay host; chưa quay thì AI đọc thay).
-                        <br />• <b>Chữ:</b> = chữ trên màn hình của cảnh — <i>TIÊU ĐỀ: …</i>, <i>NHẤN MẠNH: …</i>, <i>GIÁ: 2.490K → 1.290K</i>, <i>MÃ: A-105</i>, <i>CTA: …</i>
-                        <br />• <b>Hình:</b> = gợi ý hình cho cảnh (VD «cận sản phẩm, khói bốc lên») để AI chọn B-roll.
-                      </div>
-                    </details>
-                  </>
-                ) : (
-                  !projScan.script && <div className="hint">Thư mục chưa có file kịch bản — chọn «Ghi nhanh» để gõ lời voice ngay tại đây.</div>
-                )}
-                <div className="quick-label">
-                  Dặn AI cách edit <span className="hint">(không bắt buộc)</span>
-                </div>
-                <textarea
-                  className="input"
-                  rows={3}
-                  value={editNotes}
-                  onChange={(e) => setEditNotes(e.target.value)}
-                  placeholder="VD: kiểu tin nóng giật tít — mở bằng tít CHẤN ĐỘNG, nhạc sôi động, zoom vào sản phẩm khi nói giá, kết bằng logo."
+            <div className="quick-box">
+              <div className="quick-head">
+                <PenLine size={14} color="var(--accent)" />
+                <b>Kịch bản</b>
+                <Segmented<'file' | 'quick'>
+                  value={scriptSrc}
+                  onChange={setScriptSrc}
+                  options={[
+                    { value: 'file', label: projScan?.script ? `File: ${baseName(projScan.script.path)}` : 'File trong thư mục' },
+                    { value: 'quick', label: 'Ghi nhanh (không cần file)' },
+                  ]}
                 />
-                <div className="hint">
-                  {brainClaude && claudeReady(settings)
-                    ? 'Claude đạo diễn đọc và làm theo lời dặn (ưu tiên hơn quy tắc của kiểu edit); «Sửa bằng lời» sau khi dựng vẫn nhớ lời dặn này.'
-                    : 'Lời dặn chỉ Claude đạo diễn làm theo — kết nối Claude để dùng (bộ não offline bỏ qua).'}
-                </div>
               </div>
-            )}
+              {scriptSrc === 'quick' ? (
+                <>
+                  <textarea className="input quick-text" rows={8} spellCheck={false} value={quickText} onChange={(e) => setQuickText(e.target.value)} placeholder={QUICK_PLACEHOLDER} />
+                  <div className="hint">
+                    {quickInfo?.script
+                      ? [
+                          `${quickInfo.script.scenes} cảnh`,
+                          quickInfo.speech ? `${quickInfo.speech.vo} câu voice (AI đọc${quickInfo.speech.voiceFiles ? ' / file voice khớp' : ''})` : `${quickInfo.script.lines} câu`,
+                          quickInfo.speech?.host ? `${quickInfo.speech.host} câu host` : '',
+                          quickInfo.script.screenTexts ? `${quickInfo.script.screenTexts} chữ trên màn hình` : '',
+                          quickInfo.estSec ? `~${Math.round(quickInfo.estSec)}s đọc` : '',
+                        ]
+                          .filter(Boolean)
+                          .join(' · ')
+                      : quickText.trim()
+                        ? 'Chưa có câu nào để đọc — dòng «Chữ:» / «Hình:» chỉ là ghi chú, cần ít nhất một dòng lời.'
+                        : 'Gõ lời voice: mỗi dòng một câu, AI đọc bằng giọng chọn bên dưới, hình lấy từ B-roll / ảnh sản phẩm trong thư mục.'}
+                  </div>
+                  <details className="quick-help">
+                    <summary>Cách ghi</summary>
+                    <div className="hint">
+                      • Mỗi dòng = một câu <b>voice</b> (AI đọc; có file thu sẵn ở 03_Voice khớp lời thì dùng file đó).
+                      <br />• Dòng trống = sang <b>cảnh mới</b>.
+                      <br />• <b>Host:</b> ở đầu dòng = câu host nói trước máy (lấy từ file quay host; chưa quay thì AI đọc thay).
+                      <br />• <b>Chữ:</b> = chữ trên màn hình của cảnh — <i>TIÊU ĐỀ: …</i>, <i>NHẤN MẠNH: …</i>, <i>GIÁ: 2.490K → 1.290K</i>, <i>MÃ: A-105</i>, <i>CTA: …</i>
+                      <br />• <b>Hình:</b> = gợi ý hình cho cảnh (VD «cận sản phẩm, khói bốc lên») để AI chọn B-roll.
+                    </div>
+                  </details>
+                  {!projectFolder && <div className="hint">Chọn thư mục dự án ở trên để AI lấy hình (B-roll, ảnh sản phẩm, file quay host) — nội dung đang gõ vẫn giữ nguyên.</div>}
+                </>
+              ) : !projectFolder ? (
+                <div className="hint">App tự tìm file kịch bản (.xlsx/.docx) trong thư mục dự án. Chưa có file thì bấm «Ghi nhanh» để gõ lời voice ngay tại đây.</div>
+              ) : (
+                projScan && !projScan.script && !projScanning && <div className="hint">Thư mục chưa có file kịch bản — chọn «Ghi nhanh» để gõ lời voice ngay tại đây.</div>
+              )}
+              <div className="quick-label">
+                Dặn AI cách edit <span className="hint">(không bắt buộc)</span>
+              </div>
+              <textarea
+                className="input"
+                rows={3}
+                value={editNotes}
+                onChange={(e) => setEditNotes(e.target.value)}
+                placeholder="VD: kiểu tin nóng giật tít — mở bằng tít CHẤN ĐỘNG, nhạc sôi động, zoom vào sản phẩm khi nói giá, kết bằng logo."
+              />
+              <div className="hint">
+                {brainClaude && claudeReady(settings)
+                  ? 'Claude đạo diễn đọc và làm theo lời dặn (ưu tiên hơn quy tắc của kiểu edit); «Sửa bằng lời» sau khi dựng vẫn nhớ lời dặn này.'
+                  : 'Lời dặn chỉ Claude đạo diễn làm theo — kết nối Claude để dùng (bộ não offline bỏ qua).'}
+              </div>
+            </div>
             {shownScan?.speech && !projScanning && (
               <div className="voice-ai-box">
                 <Toggle checked={aiVoice} onChange={setAiVoice} label="Câu chưa có tiếng → AI đọc" />
