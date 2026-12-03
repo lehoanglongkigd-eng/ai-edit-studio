@@ -87,6 +87,20 @@ export const AppSettingsSchema = z.object({
   render: z.object({ hardware: z.boolean() }).optional(),
   /** Bộ não Kiểu Edit: tự học kiểu edit sau mỗi lần xuất video */
   brain: z.object({ autoLearn: z.boolean() }).optional(),
+  /** Bộ não dựng (0.5): Claude đạo diễn + model "mắt" xem từng shot, giới hạn chi phí mỗi lần dựng */
+  director: z
+    .object({
+      /** model xem lưới khung hình từng shot (rẻ, nhanh) */
+      shotModel: z.string(),
+      /** độ sâu suy nghĩ của đạo diễn */
+      effort: z.enum(['low', 'medium', 'high']),
+      /** trần chi phí mỗi lần dựng (USD) — vượt thì dừng và dùng bản tốt nhất đã có */
+      maxUsd: z.number().min(0.1).max(50),
+      maxIterations: z.number().int().min(4).max(60),
+      /** xem từng shot bằng Claude (tắt = chỉ dùng Mắt Thần + lời nói) */
+      shotLog: z.boolean(),
+    })
+    .optional(),
   /** Xử lý voice: tách giọng khỏi nhạc nền bằng công cụ ngoài (Demucs / audio-separator…) — biến {in} {out} {outDir} */
   voice: z
     .object({
@@ -105,6 +119,8 @@ export type VisionProvider = z.infer<typeof VisionProviderSchema>
 export type FootageSettings = z.infer<typeof FootageSettingsSchema>
 export type ProviderSettings = z.infer<typeof ProviderSettingsSchema>
 export type AppSettings = z.infer<typeof AppSettingsSchema>
+
+export const DEFAULT_DIRECTOR = { shotModel: 'claude-haiku-5-5', effort: 'high', maxUsd: 3, maxIterations: 24, shotLog: true } as const satisfies NonNullable<AppSettings['director']>
 
 export const DEFAULT_SETTINGS: AppSettings = {
   providers: {
@@ -131,6 +147,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   preview: { proxy: 'auto' },
   render: { hardware: true },
   brain: { autoLearn: true },
+  director: { ...DEFAULT_DIRECTOR },
 }
 
 /** Bản cấu hình gửi sang giao diện: chỉ cho biết key đã có hay chưa, không lộ giá trị */

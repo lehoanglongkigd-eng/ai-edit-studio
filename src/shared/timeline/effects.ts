@@ -14,6 +14,7 @@ export interface EffectInfo {
   thumbCss: string
 }
 
+/** Danh sách hiệu ứng người dùng chọn được (thư viện Hiệu ứng, kiểu edit) */
 export const EFFECT_CATALOG: EffectInfo[] = [
   { type: 'warm', label: 'Ấm áp', group: 'color', thumbCss: 'sepia(0.35) saturate(1.4) hue-rotate(-12deg)' },
   { type: 'cool', label: 'Lạnh xanh', group: 'color', thumbCss: 'saturate(1.2) hue-rotate(18deg)' },
@@ -31,7 +32,17 @@ export const EFFECT_CATALOG: EffectInfo[] = [
   { type: 'shake', label: 'Rung máy', group: 'motion', thumbCss: 'blur(0.5px)' },
 ]
 
-export const EFFECT_LABEL: Record<string, string> = Object.fromEntries(EFFECT_CATALOG.map((e) => [e.type, e.label]))
+/**
+ * Lớp "Màu toàn bài" (v1.3): chỉnh màu toàn dự án — tham số nằm ở `EffectClip.color`, áp cho mọi lớp hình
+ * nằm dưới (trên video, dưới chữ/sticker). KHÔNG nằm trong danh sách chọn hiệu ứng (`EFFECT_CATALOG`) —
+ * tạo/sửa qua thanh chỉnh màu toàn bài (`setProjectGrade`).
+ */
+export const GRADE_EFFECT: EffectInfo = { type: 'grade', label: 'Màu toàn bài', group: 'color', thumbCss: 'saturate(1.15) contrast(1.05)' }
+
+/** Mọi hiệu ứng (kể cả lớp màu toàn bài) — để tra nhãn/thông tin */
+export const EFFECT_CATALOG_ALL: EffectInfo[] = [...EFFECT_CATALOG, GRADE_EFFECT]
+
+export const EFFECT_LABEL: Record<string, string> = Object.fromEntries(EFFECT_CATALOG_ALL.map((e) => [e.type, e.label]))
 
 /** Ma trận màu 3×3 (theo hàng: R←[r,g,b], G←…, B←…) — null nếu hiệu ứng không thuần màu */
 export function colorMatrix(effect: EffectType, i: number): number[] | null {

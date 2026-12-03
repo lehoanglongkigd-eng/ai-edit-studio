@@ -5,15 +5,15 @@
  *  - Dịch vụ tương thích OpenAI Chat Completions — dùng cho AI LOCAL (Ollama, LM Studio, vLLM…)
  *    hoặc nhà cung cấp khác. (Không dùng để gọi Claude.)
  */
-import Anthropic from '@anthropic-ai/sdk'
 import { zodOutputFormat } from '@anthropic-ai/sdk/helpers/zod'
 import { z } from 'zod'
+import { activeMeter, claudeClient } from '../../brain/claude/client'
 import { fetchJson, trimSlash, type LlmClient } from './types'
 
 export const DEFAULT_CLAUDE_MODEL = 'claude-opus-5-5'
 
 export function anthropicLlm(cfg: { model: string; effort: 'low' | 'medium' | 'high' }, apiKey: string | null): LlmClient {
-  const client = new Anthropic(apiKey ? { apiKey } : {})
+  const client = claudeClient(apiKey)
   return {
     id: `anthropic:${cfg.model}`,
     async json({ system, prompt, schema, maxTokens = 32000, signal }) {
@@ -33,6 +33,7 @@ export function anthropicLlm(cfg: { model: string; effort: 'low' | 'medium' | 'h
         { signal },
       )
       const msg = await stream.finalMessage()
+      activeMeter()?.add(msg.model, msg.usage)
       if (msg.stop_reason === 'refusal') {
         throw new Error(`Claude từ chối yêu cầu${msg.stop_details?.category ? ` (${msg.stop_details.category})` : ''}`)
       }

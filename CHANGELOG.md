@@ -3,6 +3,105 @@
 Mỗi lần phát hành, thêm một mục `## [x.y.z] — ngày` ở trên cùng. Nội dung mục đó được đăng làm
 ghi chú phát hành trên GitHub và hiện trong app của người dùng ("Có gì mới").
 
+## [0.5.0] — 2026-12-03
+**Bộ não dựng mới: app tự dựng 100%; chỉnh tay chỉ còn để dự phòng.**
+
+- **Trang Kịch bản & Voice** (nút *Kịch bản & Voice* ở thanh trên, hoặc thẻ ở trang chủ):
+  - **Claude viết kịch bản** từ thông tin sản phẩm, giá, ưu đãi, ngày live, sale kit dán vào hoặc file .pdf / .docx / .xlsx. Viết 1–3 phương án, đúng mẫu NSV, tách câu *Host nói trước máy* và câu *Voice đọc thuyết minh*.
+  - **Bảng kịch bản sửa trực tiếp**: thêm, xoá, nhân đôi, đổi thứ tự cảnh. App ước thời lượng đọc từng cảnh so với mục tiêu và bắt lỗi ngay khi sửa. Ô **Sửa bằng lời** để Claude sửa cả bảng. Lưu .xlsx vào `01_Kich-ban`.
+  - **Tạo voice ngay dưới bảng**:
+    - Chọn giọng: giọng máy miễn phí, FPT.AI, ElevenLabs hoặc API kiểu OpenAI. Có nút nghe thử.
+    - Tạo / nghe / tạo lại từng câu, hoặc nghe cả bài.
+    - File lưu vào `03_Voice/AI`. Lúc dựng app dùng lại, không tạo lại.
+  - Nút **Dựng video** mở hộp Dựng, chọn sẵn thư mục dự án và đúng phương án đang mở.
+- **Mỗi câu tự tìm nguồn tiếng**, thứ tự ưu tiên:
+  1. Lần quay host khớp câu.
+  2. Đoạn khớp trong file voice thu riêng (`03_Voice`, một file đọc nhiều câu cũng được).
+  3. Giọng AI đọc.
+
+  Nhờ vậy trong một video có thể vừa có câu host nói trước máy, vừa có câu voice đọc phủ B-roll.
+  - Câu host chưa quay được thì AI đọc thay và đánh dấu *nên quay bổ sung*.
+  - Đoạn voice luôn được phủ kín B-roll, nhạc tự nhỏ lại khi có lời.
+  - Báo cáo ghi rõ từng câu lấy tiếng từ đâu: Host / Voice / AI đọc. Đổi được sang đoạn voice hoặc bản AI khác bằng một chạm.
+- **Source thô lẫn lộn vẫn dùng được**:
+  - Clip có người nói nhưng không khớp kịch bản → dùng làm B-roll, tắt tiếng.
+  - File âm thanh không khớp câu nào (ví dụ bài hát) → coi là nhạc, không đọc nhầm thành voice.
+  - Thẻ *AI hiểu được* cho biết trước bao nhiêu câu lấy host / voice / AI. Hộp Dựng có ô *Câu chưa có tiếng → AI đọc* và chọn giọng cho lần dựng đó.
+- **Mục Màu riêng** (tab *Màu* ở cột trái):
+  - Trên: màu toàn bài. Dưới: màu clip đang chọn.
+  - Bảng Thuộc tính chỉ còn tóm tắt màu và nút mở mục Màu.
+- **Chế độ Thư mục dự án** (Dựng bằng AI → *Thư mục dự án*). Chỉ cần chọn một thư mục: app tự tìm kịch bản, các lần quay host, B-roll, ảnh sản phẩm, nhạc và clip mẫu.
+  - Thẻ **AI hiểu được** hiện trước khi dựng: số cảnh, câu thoại, file quay, file voice, B-roll, nguồn tiếng dự kiến, lỗi kịch bản và chi phí Claude ước tính.
+  - Thư mục lộn xộn vẫn dùng được, kể cả dự án Premiere. App tự bỏ qua Auto-Save, Media Cache, ảnh chụp khung hình review và các file trùng.
+- **Hiểu kịch bản đúng vai trò từng cột**:
+  - *Lời thoại Host* là xương sống của bản dựng.
+  - *Voice* là câu đọc thuyết minh, phủ B-roll.
+  - Kịch bản cũ chỉ có một cột *Lời thoại* chung vẫn dùng được: app tự chọn lấy host hay voice. Muốn chỉ định thì ghi `Host:` / `VO:` ở đầu câu.
+  - *Hình ảnh/Diễn xuất* là mẫu cho diễn xuất, hiệu ứng chữ và cách sản phẩm xuất hiện.
+  - *Text trên màn hình* thành chữ đồ hoạ: giá cũ gạch → giá mới nảy lên, mã SP, ngày giờ, voucher, lời kêu gọi, đếm ngược.
+  - File có nhiều kịch bản: app tự chọn kịch bản khớp với lời đã quay.
+  - App bắt lỗi kịch bản trước khi dựng: chỗ trống kiểu "4.XXX", giá ở lời thoại lệch với cột chữ.
+- **Nghe thật**:
+  - Nhận lời nói kiểu mới, chống "bịa" (whisper không còn chèn câu lạ vào các lần quay).
+  - Nhận ra câu đọc số cảnh "Cảnh 2 lần 3".
+  - Khớp số đọc bằng chữ với số viết ("1 triệu rưỡi" = 1.500K).
+  - Câu nói lệch chữ kịch bản vẫn khớp được.
+  - Đầu và cuối câu được cắt đúng mép chữ, giữ cả "nha, nhé, đó".
+- **Nhìn thật**: Claude xem lưới khung hình từng shot (loại shot, sản phẩm, mã SP thấy trên hình, mờ/rung, vị trí mặt) và tự xem lại khung hình khi cần trước khi quyết định.
+- **Claude đạo diễn (Opus 5.5)**:
+  - Tự chọn lần quay tốt nhất cho từng câu, B-roll, chữ đồ hoạ, hiệu ứng.
+  - Tự dựng thử và kiểm tra lỗi rồi mới nộp bản dựng.
+  - Có trần chi phí mỗi lần dựng; chi phí hiện trong báo cáo.
+  - Chưa kết nối Claude thì app dùng **bộ não offline** (vẫn tự chọn lần quay, B-roll, chữ, nhạc, màu).
+- **Luật dựng mới**:
+  - Cả cảnh lấy từ một file quay, nối liền mạch.
+  - 2 giây đầu luôn thấy mặt host.
+  - Không bao giờ chèn ảnh tĩnh có người.
+  - Cảnh chưa quay được dựng bằng **video** B-roll cùng chữ của kịch bản, thay cho ảnh tĩnh.
+  - Ảnh nhỏ, mờ bị loại.
+  - Chữ đồ hoạ không đè mặt, không đè phụ đề; giá mới thay giá cũ đúng lúc host nói.
+- **Báo cáo bản dựng** (tab AI dựng), mỗi cảnh một thẻ:
+  - Lần quay đang dùng và các lần quay khác: bấm một chạm là **đổi lần quay** (không gọi AI).
+  - Cảnh thiếu gì, lỗi cần xem lại; bấm để tới đúng chỗ trên timeline.
+- **Sửa bằng lời**: gõ ví dụ "cảnh 2 lấy lần quay khác, giá to hơn", Claude sửa đúng chỗ đó rồi dựng lại.
+  - Mọi lần dựng lại đều giữ màu toàn bài, các clip bạn tự thêm và chữ bạn đã sửa.
+  - Ctrl+Z để quay lại bản trước.
+- **Chỉnh màu toàn bài** (tab *Màu*):
+  - Chọn look, chỉnh cường độ, sáng / tương phản / bão hoà / ấm–lạnh.
+  - Nút **Tự cân màu** chỉnh từng clip về trung tính.
+  - Nút **Khớp màu clip mẫu**.
+  - Màu xem trước giống màu khi xuất, và không làm đổi màu chữ.
+- **Học theo clip mẫu**: đặt video mẫu vào thư mục *07_Clip-mau*. App học nhịp cắt (độ dài B-roll), khớp màu theo mẫu, và Claude dựng theo cảm giác của mẫu.
+- **Học từ chỗ bạn sửa**: sau khi xuất video, bộ não Kiểu Edit ghi lại các chỗ bạn đổi lần quay, cắt ngắn B-roll, xoá ảnh, đổi cỡ hoặc vị trí chữ. Claude dùng các bài học này ở lần dựng sau.
+- **Quy trình chuẩn NSV**:
+  - Nút **Tạo dự án chuẩn** tạo sẵn các thư mục 01_Kich-ban, 02_Quay-Host, 03_Voice, 04_B-roll, 05_San-pham, 06_Nhac, 07_Clip-mau kèm kịch bản mẫu.
+  - Nút **Tải kịch bản mẫu** (.xlsx): cột Lời thoại Host và cột Voice tách riêng, kèm sheet Luật quay (có luật thu voice).
+  - Hướng dẫn chi tiết trong `docs/QUY-TRINH-NSV.md`.
+- Chữ đồ hoạ mới: hiện theo lời đọc (từng chữ / dòng / mục), bộ đếm số và đếm ngược, gạch giá có chuyển động, tô màu từ khoá.
+- Sửa: clip bộ đếm để chữ trống bị bỏ mất khi xuất video.
+- **Kho tài nguyên lớn hơn nhiều**:
+  - **71 kiểu chuyển cảnh** (trước 29), chia 6 nhóm: cơ bản, trượt & đẩy, quét, hình khối, chuyển động, hiệu ứng. Mới có:
+    - trượt chéo 4 hướng; đẩy (clip cũ bị đẩy ra);
+    - quét chéo, gợn sóng, răng cưa, ngược kim đồng hồ, quạt, chong chóng, sọc chéo; rèm và thanh trượt so le;
+    - mở/khép lục giác, tam giác, chữ thập, chữ X; khép vòng tròn, khép hình thoi; tan ô ngẫu nhiên;
+    - nảy vào, xoáy vào, xoay ngược, phóng nhoè, lia nhanh lên/xuống, rung lắc;
+    - chớp đen, loé cam (cháy phim).
+
+    Xem trước giống hệt khi xuất.
+  - **159 sticker**:
+    - Nhóm mới **Lễ Tết**: Tết, lì xì, 8/3, 20/10, Trung thu, Noel, Halloween, sinh nhật, khai trương, Quốc khánh.
+    - Hình mới: tem răng cưa, con dấu, băng rôn, hộp chữ, tia sét, vương miện, khung ngắm, mũi tên cong, con trỏ, chuông, pháo giấy, bong bóng suy nghĩ.
+    - Bán hàng: −10% … −70%, 11.11, 12.12, Black Friday, xả kho, chốt đơn, mua 1 tặng 1, COD, trả góp 0%, sắp hết hàng…
+    - Mạng xã hội: chia sẻ, lưu lại, bấm chuông, inbox, gõ "1", xem bình luận ghim, phần 2, đang live…
+  - **77 template dựng sẵn** (trước 8), lọc theo nhóm: Bán hàng, Kêu gọi, Review & SP, Mở đầu & kết, Thông tin, Mạng xã hội, Lễ Tết. Ô xem trước hiện cả chữ mẫu.
+  - **43 kiểu chữ** (trước 16): hộp đỏ / đen / trắng, vàng kim, chữ viền, số lớn, giá cũ gạch, tin tức, karaoke, neon, retro, cảnh báo, hotline, tô từ khoá…
+  - **72 SFX** (trước 30). Thêm hai nhóm mới:
+    - **Game 8-bit**: power-up, laser, nổ, game over, chiến thắng, chọn mục.
+    - **Đời thường**: gõ cửa, bước chân, chuông điện thoại, giọt nước, gió, báo thức, bút viết, lật giấy.
+
+    Thêm cả whoosh kép, dừng băng, bass drop, cú đấm, cồng, phép thuật, trống dồn, rimshot, lên cấp…
+- Lưu ý: dự án lưu bằng 0.5.0 (định dạng 1.3.0) không mở được bằng bản app cũ hơn.
+
 ## [0.4.5] — 2026-12-02
 - **Mac tự cập nhật**: từ bản này, máy Mac tự tải bản mới chạy ngầm. Bấm **Khởi động lại để cập nhật**, hoặc cứ tắt app, là bản mới tự thay vào thư mục Applications; không còn phải tải file .dmg và kéo thả. Bản mới được kiểm tra toàn vẹn (sha512) và chữ ký trước khi cài; lỗi giữa chừng thì giữ nguyên bản cũ. Sau mỗi lần cập nhật, Mac có thể hỏi mật khẩu máy một lần để mở API key đã lưu — chọn **Luôn cho phép**. (Lần này vẫn cần cài tay một lần từ bản 0.4.2.)
 - **Đổi tên thành NSV Edit**, logo Magic làm biểu tượng app. Dự án, cài đặt, bộ não Kiểu Edit, API key giữ nguyên. Trên Mac, app mới có tên "NSV Edit"; bản "AI Edit Studio" cũ có thể xoá sau khi mở bản mới.

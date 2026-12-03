@@ -3,39 +3,23 @@
  * và template của tôi (lưu từ các clip đang chọn, chèn lại ở đầu phát).
  */
 import { newId } from '@shared/ids'
-import type { BrandKit, ClipTemplate, TemplateItem, TextPreset } from '@shared/library'
+import type { BrandKit, ClipTemplate, TemplateItem } from '@shared/library'
 import type { Clip, Project, TrackRole } from '@shared/schema/project'
-import { brandSticker, stickerById, type StickerRecipe } from '@shared/stickers'
+import { stickerById, type StickerRecipe } from '@shared/stickers'
 import { sec } from '@shared/time'
 import { addAsset, clipEnd, cloneDeep, ensureTrack, findClip, placeClip } from '@shared/timeline/ops'
 import { editor } from '../store/editor'
-import { imageSize, renderStickerFile, stickerClip, type PlaceOpts, type StickerImage } from './stickerInsert'
-import { brandTextPresets, BUILTIN_TEXT_PRESETS, textClipFromPreset, textTrackRole } from './textPresets'
+import { imageSize, renderStickerFile, stickerClip, type StickerImage } from './stickerInsert'
+import { textClipFromPreset, textTrackRole } from './textPresets'
+import { MORE_TEMPLATES } from './templatesMore'
+import { bp, st, tp, type BuiltinTemplate, type TplPart } from './tplKit'
 
-export type TplPart =
-  | { kind: 'text'; preset: TextPreset; text?: string; start: number; duration: number; transform?: { x?: number; y?: number } }
-  | { kind: 'sticker'; recipe: StickerRecipe; start: number; duration: number; place: PlaceOpts }
-  | { kind: 'logo'; start: number; duration: number; place: PlaceOpts }
+export { TEMPLATE_GROUPS, type BuiltinTemplate, type TemplateGroup, type TplPart } from './tplKit'
 
-export interface BuiltinTemplate {
-  id: string
-  name: string
-  description: string
-  build(b: BrandKit | null): TplPart[]
-}
-
-const tp = (id: string): TextPreset => BUILTIN_TEXT_PRESETS.find((p) => p.id === id)!
-const bp = (b: BrandKit | null, kind: string, fallback: string): TextPreset =>
-  (b && brandTextPresets(b).find((p) => p.id.startsWith(`brand-${kind}-`))) || tp(fallback)
-
-function st(id: string, b: BrandKit | null): StickerRecipe {
-  const r = stickerById(id)!
-  return b && r.shape !== 'emoji' ? brandSticker(r, { primary: b.primary, accent: b.accent ?? b.secondary, text: b.textOnPrimary }) : r
-}
-
-export const BUILTIN_TEMPLATES: BuiltinTemplate[] = [
+const CORE_TEMPLATES: BuiltinTemplate[] = [
   {
     id: 'sale-combo',
+    group: 'sale',
     name: 'Giá sốc + Mua ngay',
     description: 'Băng rôn GIÁ SỐC, giá nổi bật, nút MUA NGAY có mũi tên',
     build: (b) => [
@@ -47,6 +31,7 @@ export const BUILTIN_TEMPLATES: BuiltinTemplate[] = [
   },
   {
     id: 'flash-sale',
+    group: 'sale',
     name: 'Flash sale',
     description: 'FLASH SALE rung, nhãn -50%, chữ CHỈ HÔM NAY',
     build: (b) => [
@@ -57,6 +42,7 @@ export const BUILTIN_TEMPLATES: BuiltinTemplate[] = [
   },
   {
     id: 'freeship',
+    group: 'sale',
     name: 'Freeship + Quà tặng',
     description: 'Nhãn FREESHIP, băng rôn QUÀ TẶNG, hộp quà nhún nhảy',
     build: (b) => [
@@ -67,6 +53,7 @@ export const BUILTIN_TEMPLATES: BuiltinTemplate[] = [
   },
   {
     id: 'hotline',
+    group: 'info',
     name: 'Hotline cuối video',
     description: 'Thanh hotline màu thương hiệu + logo góc trên',
     build: (b) => [
@@ -77,6 +64,7 @@ export const BUILTIN_TEMPLATES: BuiltinTemplate[] = [
   },
   {
     id: 'intro-logo',
+    group: 'intro',
     name: 'Intro logo',
     description: 'Logo nảy vào giữa khung, slogan hiện bên dưới',
     build: (b) => [
@@ -88,6 +76,7 @@ export const BUILTIN_TEMPLATES: BuiltinTemplate[] = [
   },
   {
     id: 'follow',
+    group: 'cta',
     name: 'Kêu gọi theo dõi',
     description: 'Nút + THEO DÕI, trái tim phập phồng, lời nhắc',
     build: (b) => [
@@ -98,6 +87,7 @@ export const BUILTIN_TEMPLATES: BuiltinTemplate[] = [
   },
   {
     id: 'unbox',
+    group: 'review',
     name: 'Mở hộp / Review',
     description: 'Chữ MỞ HỘP, bong bóng WOW!, lấp lánh',
     build: (b) => [
@@ -108,6 +98,7 @@ export const BUILTIN_TEMPLATES: BuiltinTemplate[] = [
   },
   {
     id: 'feature',
+    group: 'review',
     name: 'Điểm nổi bật',
     description: 'Khoanh đỏ vào chi tiết + dấu tích + chú thích',
     build: (b) => [
@@ -117,6 +108,9 @@ export const BUILTIN_TEMPLATES: BuiltinTemplate[] = [
     ],
   },
 ]
+
+/** Toàn bộ template dựng sẵn (8 gốc + kho mở rộng) */
+export const BUILTIN_TEMPLATES: BuiltinTemplate[] = [...CORE_TEMPLATES, ...MORE_TEMPLATES]
 
 /** Chèn template dựng sẵn tại đầu phát (vẽ sticker trước, rồi thêm tất cả trong 1 bước hoàn tác) */
 export async function applyBuiltinTemplate(t: BuiltinTemplate, brand: BrandKit | null): Promise<void> {

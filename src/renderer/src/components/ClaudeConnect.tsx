@@ -4,7 +4,7 @@
  */
 import { CheckCircle2, KeyRound, Loader2, Unplug } from 'lucide-react'
 import { useEffect, useState } from 'react'
-import type { PublicSettings } from '@shared/schema/settings'
+import { DEFAULT_DIRECTOR, type PublicSettings } from '@shared/schema/settings'
 import { api, cleanError, isDesktop } from '../api'
 import { editor } from '../store/editor'
 import { Select } from './ui'
@@ -14,6 +14,8 @@ const MODELS = [
   { value: 'claude-sonnet-5-5', label: 'Claude Sonnet 5.5 — nhanh, rẻ hơn' },
   { value: 'claude-haiku-5-5', label: 'Claude Haiku 5.5 — nhanh nhất' },
 ]
+
+const VISION_MODEL = 'claude-haiku-5-5'
 
 export const claudeReady = (s: PublicSettings | null): boolean => Boolean(s && s.providers.llm.type === 'anthropic' && s.secrets.anthropic)
 
@@ -51,9 +53,10 @@ export function ClaudeConnect({ settings, onChange, compact }: { settings: Publi
           providers: {
             ...cur.providers,
             llm: { type: 'anthropic', model, effort },
-            // AI thị giác dùng luôn Claude nếu chưa chọn dịch vụ khác
-            vision: !cur.providers.vision || cur.providers.vision.type === 'none' || cur.providers.vision.type === 'anthropic' ? { type: 'anthropic', model } : cur.providers.vision,
+            // AI thị giác dùng Claude Haiku (rẻ, nhanh — xem hàng trăm khung hình) nếu chưa chọn dịch vụ khác
+            vision: !cur.providers.vision || cur.providers.vision.type === 'none' || cur.providers.vision.type === 'anthropic' ? { type: 'anthropic', model: VISION_MODEL } : cur.providers.vision,
           },
+          director: cur.director ?? { ...DEFAULT_DIRECTOR },
         },
         ...(k ? { secrets: { anthropic: k } } : {}),
       })

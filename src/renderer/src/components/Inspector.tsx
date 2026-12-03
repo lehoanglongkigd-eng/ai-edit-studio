@@ -11,7 +11,7 @@ import { library } from '../store/library'
 import { evalKeyframes, keyframeAt, keyframeTimes, removeKeyframe, setKeyframe } from '@shared/timeline/keyframes'
 import { formatClock, sec } from '@shared/time'
 import { assetFromProbe, defaultTransform } from '@shared/timeline/factory'
-import { addAsset, deleteClips, findClip, projectDuration, replaceClipMedia, setAspectRatio, updateClip } from '@shared/timeline/ops'
+import { addAsset, deleteClips, findClip, projectDuration, projectGrade, replaceClipMedia, setAspectRatio, updateClip } from '@shared/timeline/ops'
 import { retimeVoiceClip } from '@shared/timeline/reflow'
 import { rebuildSceneSubtitles } from '@shared/timeline/subtitle-ops'
 import { api, cleanError, isDesktop } from '../api'
@@ -23,8 +23,9 @@ import { FontPicker } from './FontPicker'
 import { findFont, nearestWeight } from '@shared/fonts'
 
 const WEIGHT_LABEL: Record<number, string> = { 400: 'Thường', 500: 'Vừa', 600: 'Hơi đậm', 700: 'Đậm', 800: 'Rất đậm', 900: 'Đậm nhất' }
-import { ColorPanel } from './ColorPanel'
+import { ColorJump, colorSummary } from './ColorTab'
 import { ColorField, Field, Section, Segmented, Select, Slider, Toggle, pct, secs } from './ui'
+import type { CounterFormat } from '@shared/timeline/render-model'
 
 
 export const TRANSITIONS: { value: TransitionType; label: string }[] = TRANSITION_CATALOG.map((t) => ({ value: t.type, label: t.label }))
@@ -353,7 +354,7 @@ function VisualInspector({ clip, track, project }: { clip: VisualClip; track: Tr
           </>
         )}
       </Section>
-      <ColorPanel clip={clip} />
+      {(clip.type === 'video' || clip.type === 'image') && <ColorJump title="Màu" summary={`Màu clip: ${colorSummary(clip.color)}`} />}
       <AiBox clip={clip} />
     </>
   )
@@ -458,6 +459,121 @@ function SaveTextPreset({ clip }: { clip: TextClip }) {
         Lưu
       </button>
     </div>
+  )
+}
+
+type RevealUnit = 'none' | NonNullable<TextClip['reveal']>['unit']
+const REVEAL_UNITS: { value: RevealUnit; label: string }[] = [
+  { value: 'none', label: 'Không' },
+  { value: 'word', label: 'Từng từ' },
+  { value: 'line', label: 'Từng dòng' },
+  { value: 'item', label: 'Từng mục (mỗi dòng gõ)' },
+]
+const COUNTER_FORMATS: { value: CounterFormat; label: string }[] = [
+  { value: 'int', label: 'Số (1.234)' },
+  { value: 'vnd', label: 'Tiền (1.590.000đ)' },
+  { value: 'k', label: 'Tiền gọn (1.590K)' },
+  { value: 'mm:ss', label: 'Phút:giây' },
+  { value: 'hh:mm:ss', label: 'Giờ:phút:giây' },
+  { value: 'days', label: 'Số ngày' },
+]
+
+/** Ô nhập số (sửa xong mới ghi — gõ được dấu trừ, số dở dang) */
+function NumInput({ value, onChange }: { value: number; onChange: (v: number) => void }) {
+  // kiểu Việt: dấu chấm ngăn nghìn, dấu phẩy thập phân
+  const fmt = (v: number): string => String(v).replace('.', ',')
+  const [text, setText] = useState(fmt(value))
+  useEffect(() => setText(fmt(value)), [value])
+  const commit = (): void => {
+    const v = Number(text.trim().replace(/\./g, '').replace(',', '.'))
+    if (Number.isFinite(v) && text.trim() !== '') {
+      if (v !== value) onChange(v)
+    } else setText(fmt(value))
+  }
+  return <input className="input" inputMode="decimal" value={text} onChange={(e) => setText(e.target.value)} onBlur={commit} onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()} style={{ width: '100%', minWidth: 0 }} />
+}
+
+/** Chữ đồ hoạ: hiện dần, bộ đếm số, gạch ngang (giá cũ), tô màu từ khoá */
+function GraphicTextSection({ clip }: { clip: TextClip }) {
+  const upd = useUpd(clip)
+  const st = clip.style
+  const words = clip.text.split(/\s+/).filter(Boolean)
+  const emph = new Set(st.emphasis?.words ?? [])
+  const toggleWord = (i: number): void => {
+    const next = new Set(emph)
+    if (next.has(i)) next.delete(i)
+    else next.add(i)
+    upd('Từ nhấn mạnh', { style: { emphasis: { words: [...next].sort((a, b) => a - b), color: st.emphasis?.color ?? '#FFE14D' } } })
+  }
+  const guessTo = (): number => {
+    const d = clip.text.replace(/[^\d]/g, '')
+    return d ? Math.min(1e12, Number(d)) : 100
+  }
+  const c = clip.counter
+  return (
+    <Section title="Chữ đồ hoạ">
+      <Field label="Hiện dần">
+        <Select<RevealUnit> value={clip.reveal?.unit ?? 'none'} options={REVEAL_UNITS} onChange={(v) => upd('Hiện dần', { reveal: v === 'none' ? null : { unit: v } })} />
+      </Field>
+      {clip.reveal?.unit === 'word' && <div className="hint">{clip.words?.length ? `Theo mốc ${clip.words.length} từ của voice.` : 'Chưa có mốc từ — các từ hiện đều trong 70% đầu clip.'}</div>}
+      <Field label="Bộ đếm số">
+        <Toggle checked={Boolean(c)} onChange={(v) => upd('Bộ đếm số', { counter: v ? { from: 0, to: guessTo(), format: 'int' } : null })} label="Số chạy" />
+      </Field>
+      {c && (
+        <>
+          <Field label="Từ → đến">
+            <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+              <NumInput value={c.from} onChange={(v) => upd('Bộ đếm: số đầu', { counter: { from: v } })} />
+              <span>→</span>
+              <NumInput value={c.to} onChange={(v) => upd('Bộ đếm: số cuối', { counter: { to: v } })} />
+            </div>
+          </Field>
+          <Field label="Định dạng">
+            <Select<CounterFormat> value={c.format} options={COUNTER_FORMATS} onChange={(v) => upd('Bộ đếm: định dạng', { counter: { format: v } })} />
+          </Field>
+          <div className="hint">Gõ {'{n}'} trong chữ để chèn số (VD: Còn {'{n}'} ngày); không có {'{n}'} thì số là toàn bộ chữ. Đếm lùi chạy đều theo thời gian thật.</div>
+        </>
+      )}
+      <Field label="Gạch ngang">
+        <Toggle checked={Boolean(st.strike)} onChange={(v) => upd('Gạch ngang', { style: { strike: v ? { color: '#FF2D2D', width: 6, animUs: sec(0.4) } : null } })} label="Giá cũ" />
+      </Field>
+      {st.strike && (
+        <>
+          <Field label="Màu gạch">
+            <ColorField value={st.strike.color} onChange={(v) => upd('Màu gạch ngang', { style: { strike: { color: v } } }, 'strike-c')} />
+          </Field>
+          <Field label="Độ dày">
+            <Slider value={st.strike.width} min={1} max={20} step={0.5} onChange={(v) => upd('Độ dày gạch', { style: { strike: { width: v } } }, 'strike-w')} format={(v) => String(v)} />
+          </Field>
+          <Field label="Gạch chạy">
+            <Toggle checked={Boolean(st.strike.animUs)} onChange={(v) => upd('Gạch chạy dần', { style: { strike: { animUs: v ? sec(0.4) : null } } })} />
+          </Field>
+          {Boolean(st.strike.animUs) && (
+            <Field label="Thời gian gạch">
+              <Slider value={(st.strike.animUs ?? 0) / 1e6} min={0.1} max={2} step={0.05} onChange={(v) => upd('Thời gian gạch', { style: { strike: { animUs: sec(v) } } }, 'strike-t')} format={secs} />
+            </Field>
+          )}
+        </>
+      )}
+      <Field label="Nhấn mạnh">
+        <Toggle checked={Boolean(st.emphasis)} onChange={(v) => upd('Nhấn mạnh từ', { style: { emphasis: v ? { words: words.map((w, i) => (/\d/.test(w) ? i : -1)).filter((i) => i >= 0), color: '#FFE14D' } : null } })} label="Tô màu từ khoá" />
+      </Field>
+      {st.emphasis && (
+        <>
+          <Field label="Màu nhấn">
+            <ColorField value={st.emphasis.color} onChange={(v) => upd('Màu nhấn mạnh', { style: { emphasis: { color: v } } }, 'emph-c')} />
+          </Field>
+          <div className="chip-set" style={{ marginBottom: 4 }}>
+            {words.slice(0, 40).map((w, i) => (
+              <button key={i} className={`chip-toggle${emph.has(i) ? ' on' : ''}`} onClick={() => toggleWord(i)}>
+                {w}
+              </button>
+            ))}
+          </div>
+          <div className="hint">Bấm vào từ để bật/tắt tô màu.</div>
+        </>
+      )}
+    </Section>
   )
 }
 
@@ -577,6 +693,7 @@ function TextInspector({ clip, project }: { clip: TextClip; project: Project }) 
           </Field>
         )}
       </Section>
+      <GraphicTextSection clip={clip} />
       <AiBox clip={clip} />
     </>
   )
@@ -685,6 +802,9 @@ function AudioInspector({ clip, track, project }: { clip: AudioClip; track: Trac
 
 function EffectInspector({ clip }: { clip: EffectClip }) {
   const upd = useUpd(clip)
+  const project = useEditor((s) => s.project)!
+  // lớp "Màu toàn bài": sửa bằng thanh chỉnh màu toàn bài
+  if (clip.effect === 'grade') return <ColorJump title="Lớp Màu toàn bài" summary={`Màu toàn bài: ${colorSummary(projectGrade(project))}`} />
   return (
     <Section title="Hiệu ứng">
       <Field label="Loại">
@@ -749,6 +869,7 @@ function ProjectInspector({ project }: { project: Project }) {
           <ColorField value={project.settings.background} onChange={(v) => apply('Màu nền', (d) => void (d.settings.background = v), { key: 'bg' })} />
         </Field>
       </Section>
+      <ColorJump title="Màu toàn bài" summary={colorSummary(projectGrade(project))} />
       <Section title={<span><GraduationCap size={12} /> Học kiểu edit</span>}>
         <div className="hint" style={{ marginBottom: 8 }}>
           Sau khi bạn sửa xong bản AI dựng, bấm để kiểu edit <b>{project.style?.name ?? styles.find((s) => s.id === activeStyleId)?.name}</b> học nhịp cắt, chuyển cảnh, phụ đề, nhạc… và rút <b>bài học</b> từ những chỗ bạn đổi hình, sửa chữ (so với bản AI gốc).

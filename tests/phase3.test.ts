@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { FONT_CATALOG, findFont, fontCss, fontLabel, nearestWeight } from '@shared/fonts'
-import type { EffectType, TransitionType } from '@shared/schema/project'
+import { TransitionTypeSchema, type EffectType, type TransitionType } from '@shared/schema/project'
 import { analyzeProject, learnStyle } from '@shared/styles/learn'
 import { BUILTIN_STYLES } from '@shared/styles/builtins'
 import { sec } from '@shared/time'
@@ -71,8 +71,9 @@ class Recorder implements PathSink {
       const d = Math.hypot(x - s.cx, y - s.cy)
       if (d > s.r) return false
       if (!s.sector) return true
-      let a = Math.atan2(y - s.cy, x - s.cx)
-      while (a < s.a0) a += Math.PI * 2
+      // góc quy về [a0, a0 + 2π) — cung có thể bắt đầu dưới -π (quét ngược, quạt)
+      const T = Math.PI * 2
+      const a = s.a0 + ((((Math.atan2(y - s.cy, x - s.cx) - s.a0) % T) + T) % T)
       return a <= s.a1
     })
   }
@@ -88,15 +89,17 @@ function geqFn(expr: string): (X: number, Y: number, W: number, H: number) => bo
     'W',
     'H',
     `const gte=(a,b)=>a>=b?1:0,lte=(a,b)=>a<=b?1:0,abs=Math.abs,hypot=Math.hypot,atan2=Math.atan2,floor=Math.floor,` +
-      `mod=(a,b)=>a-Math.floor(a/b)*b,clip=(v,a,b)=>Math.min(b,Math.max(a,v));return (${body})`,
+      `mod=(a,b)=>a-Math.floor(a/b)*b,clip=(v,a,b)=>Math.min(b,Math.max(a,v)),sin=Math.sin,cos=Math.cos,min=Math.min,max=Math.max,` +
+      `lt=(a,b)=>a<b?1:0,gt=(a,b)=>a>b?1:0;return (${body})`,
   ) as (X: number, Y: number, W: number, H: number) => number
   return (X, Y, W, H) => f(X, Y, W, H) > 0
 }
 
 describe('Chuyển cảnh mới — Preview ≡ Export', () => {
-  it('danh mục có ≥ 30 kiểu, không trùng, đủ nhãn', () => {
+  it('danh mục có ≥ 60 kiểu, không trùng, đủ nhãn, phủ hết schema', () => {
     const types = TRANSITION_CATALOG.map((t) => t.type)
-    expect(types.length).toBeGreaterThanOrEqual(30)
+    expect(types.filter((t) => t !== 'none').length).toBeGreaterThanOrEqual(60)
+    expect([...types].sort()).toEqual([...TransitionTypeSchema.options].sort())
     expect(new Set(types).size).toBe(types.length)
     expect(TRANSITION_CATALOG.every((t) => t.label.length > 1)).toBe(true)
   })

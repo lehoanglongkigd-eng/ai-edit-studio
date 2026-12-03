@@ -1,7 +1,7 @@
-import { readdir, stat } from 'node:fs/promises'
-import { basename, extname, join } from 'node:path'
+import { basename, extname } from 'node:path'
 import type { ProbeResult } from '@shared/ipc'
 import type { AssetKind } from '@shared/schema/project'
+import { scanWithRules, type ScanResult } from '../brain/index/scan-rules'
 import { decodePcmMono, runFfmpegCapture, runFfprobeJson, type FfmpegBins } from './ffmpeg'
 
 export const VIDEO_EXTS = new Set(['.mp4', '.mov', '.m4v', '.mkv', '.webm', '.avi', '.mts', '.m2ts'])
@@ -87,29 +87,17 @@ export async function mapLimit<T, R>(items: T[], limit: number, fn: (x: T, i: nu
   return out
 }
 
-/** Quét đệ quy thư mục media (bỏ file ẩn), sắp xếp tự nhiên 1,2,…,10 */
+/**
+ * Quét đệ quy thư mục media, sắp xếp tự nhiên 1,2,…,10. Bỏ rác: thư mục cache/auto-save của phần mềm dựng,
+ * ảnh trong thư mục dự án Premiere/AE, ảnh chụp khung hình, bản dựng cũ của app, file trùng (xem scan-rules).
+ */
 export async function scanMediaFolder(folder: string, maxDepth = 5): Promise<string[]> {
-  const out: string[] = []
-  async function walk(dir: string, depth: number): Promise<void> {
-    let entries
-    try {
-      entries = await readdir(dir, { withFileTypes: true })
-    } catch {
-      return
-    }
-    for (const e of entries) {
-      if (e.name.startsWith('.') || e.name === 'node_modules') continue
-      const full = join(dir, e.name)
-      if (e.isDirectory()) {
-        if (depth < maxDepth) await walk(full, depth + 1)
-      } else if (kindFromExt(e.name)) {
-        out.push(full)
-      }
-    }
-  }
-  const st = await stat(folder)
-  if (st.isDirectory()) await walk(folder, 0)
-  return out.sort((x, y) => x.localeCompare(y, undefined, { numeric: true, sensitivity: 'base' }))
+  return (await scanWithRules(folder, kindFromExt, { maxDepth })).files
+}
+
+/** Như scanMediaFolder nhưng trả cả danh sách file/thư mục bị bỏ qua và lý do */
+export async function scanMediaFolderDetailed(folder: string, maxDepth = 5): Promise<ScanResult> {
+  return scanWithRules(folder, kindFromExt, { maxDepth })
 }
 
 export async function makeThumbnail(bins: FfmpegBins, src: string, out: string, kind: AssetKind, atSec = 0.5, width = 320): Promise<void> {

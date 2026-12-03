@@ -7,7 +7,7 @@ import { spawn } from 'node:child_process'
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
-import Anthropic from '@anthropic-ai/sdk'
+import type Anthropic from '@anthropic-ai/sdk'
 import { zodOutputFormat } from '@anthropic-ai/sdk/helpers/zod'
 import { z } from 'zod'
 import { COLOR_LOOKS } from '@shared/color'
@@ -20,6 +20,7 @@ import { TRANSITION_LABEL } from '@shared/timeline/transitions'
 import type { FfmpegBins } from '../media/ffmpeg'
 import { runFfmpegCapture } from '../media/ffmpeg'
 import { detectSceneCuts, probeMedia } from '../media/probe'
+import { claudeClient } from '../brain/claude/client'
 import { DEFAULT_CLAUDE_MODEL } from './providers/llm'
 
 /** Thống kê màu trung bình của các khung hình mẫu (0..1) */
@@ -331,7 +332,7 @@ export async function copyStyleFromVideo(o: CopyStyleOptions): Promise<{ style: 
             .filter(Boolean)
             .join('\n'),
         })
-        const client = new Anthropic({ apiKey: key })
+        const client = claudeClient(key)
         const fmt = zodOutputFormat(CopyStyleSchema)
         const stream = client.beta.messages.stream(
           {

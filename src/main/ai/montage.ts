@@ -11,7 +11,7 @@
 import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, join, relative, resolve } from 'node:path'
-import Anthropic from '@anthropic-ai/sdk'
+import type Anthropic from '@anthropic-ai/sdk'
 import { zodOutputFormat } from '@anthropic-ai/sdk/helpers/zod'
 import { z } from 'zod'
 import { ASPECT_PRESETS } from '@shared/aspect'
@@ -27,13 +27,15 @@ import { assetFromProbe, createAudioClip, createEffectClip, createImageClip, cre
 import { cloneDeep } from '@shared/timeline/ops'
 import type { MotionAnalysis } from '../media/analyze'
 import { runFfmpegCapture, type FfmpegBins } from '../media/ffmpeg'
+import { contactSheet } from '../media/sheets'
 import { mapLimit, probeMedia, scanMediaFolder } from '../media/probe'
 import { applyDirection } from './direction'
 import { closeSmallGaps, musicLoop } from './director'
 import { looksLikeMusic } from './matcher'
-import { desiredLen, fitPicks, framesToRange, gridFor, heuristicHighlights, layoutOnBeats, phraseEnd, windowIn, type MontageClip, type Pick } from './montage-plan'
+import { desiredLen, fitPicks, framesToRange, heuristicHighlights, layoutOnBeats, phraseEnd, windowIn, type MontageClip, type Pick } from './montage-plan'
 import type { ScenePlan } from './planner'
 import { DEFAULT_CLAUDE_MODEL } from './providers/llm'
+import { claudeClient } from '../brain/claude/client'
 import { VisualPlanner } from './visuals'
 
 export interface MontageDeps {
@@ -101,7 +103,7 @@ async function claudeJson<T>(
   maxTokens: number,
   signal?: AbortSignal,
 ): Promise<T> {
-  const client = new Anthropic({ apiKey: key })
+  const client = claudeClient(key)
   const fmt = zodOutputFormat(schema)
   const stream = client.beta.messages.stream(
     {
@@ -122,16 +124,7 @@ async function claudeJson<T>(
   return fmt.parse(text) as T
 }
 
-/** Lưới khung hình của một video (JPEG) — Claude đọc theo hàng, trái → phải */
-export async function contactSheet(bins: FfmpegBins, path: string, durSec: number, out: string, signal?: AbortSignal): Promise<ReturnType<typeof gridFor>> {
-  const g = gridFor(durSec)
-  await runFfmpegCapture(
-    bins,
-    ['-loglevel', 'error', '-i', path, '-an', '-vf', `fps=${(1 / g.delta).toFixed(5)},scale='if(gt(iw,ih),320,180)':-2,tile=${g.cols}x${g.rows}:padding=4:color=black`, '-frames:v', '1', '-q:v', '5', out],
-    signal,
-  )
-  return g
-}
+export { contactSheet }
 
 const natural = (a: string, b: string): number => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' })
 

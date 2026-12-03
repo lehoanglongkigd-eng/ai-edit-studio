@@ -12,6 +12,7 @@ import { MUSIC_SOURCES } from '@shared/music'
 import { SFX_SOURCES } from '@shared/sfx'
 import { BUILTIN_STYLES } from '@shared/styles/builtins'
 import { buildDemoProject } from './demo'
+import { DEMO_ROOT, demoReport, demoScan } from './demoBrain'
 
 export const isDesktop = typeof window !== 'undefined' && Boolean(window.studio)
 
@@ -23,6 +24,7 @@ function mockApi(): StudioApi {
     ...structuredClone(DEFAULT_SETTINGS),
     secrets: { anthropic: false, llm: false, asr: false, tts: false, pexels: false, image: false, vision: false, fpt: false, elevenlabs: false, pixabay: false, replicate: false, audd: false },
   }
+  const demoBrain = new URLSearchParams(location.search).has('brain')
   const desktopOnly = (): never => {
     throw new Error('Chức năng này chỉ có trong ứng dụng desktop (npm run dev).')
   }
@@ -49,7 +51,8 @@ function mockApi(): StudioApi {
       onSaveAndClose: () => () => undefined,
       closeNow: () => undefined,
     },
-    dialog: { openFiles: async () => [], openFolder: async () => null, saveFile: async () => null },
+    // ?demo&brain: chọn thư mục → dự án mẫu (xem thử thẻ "AI hiểu được")
+    dialog: { openFiles: async () => [], openFolder: async () => (demoBrain ? DEMO_ROOT : null), saveFile: async () => null },
     media: {
       probe: async () => [],
       scan: async () => [],
@@ -165,6 +168,33 @@ function mockApi(): StudioApi {
         progressSubs.add(cb)
         return () => progressSubs.delete(cb)
       },
+      projectScan: async (folder) => (demoBrain ? (await new Promise((r) => setTimeout(r, 600)), demoScan(folder)) : desktopOnly()),
+      createStandardProject: async () => desktopOnly(),
+      saveScriptTemplate: async () => desktopOnly(),
+      brainReport: async () => (demoBrain ? demoReport() : null),
+      brainRevise: async () => desktopOnly(),
+      brainSwapTake: async () => desktopOnly(),
+      gradeAuto: async () => ({ clips: {} }),
+      gradeMatch: async () => desktopOnly(),
+    },
+    script: {
+      write: async () => desktopOnly(),
+      revise: async () => desktopOnly(),
+      open: async () => desktopOnly(),
+      saveXlsx: async () => desktopOnly(),
+      check: async (doc) => {
+        // ước lượng thô cho bản xem thử: ~4,2 âm tiết/giây
+        const sec = (t?: string): number => Math.round(((t ?? '').split(/\s+/).filter(Boolean).length / 4.2) * 10) / 10
+        const scenes = doc.scenes.map((s) => ({ sec: sec(s.host) + sec(s.vo), hostSec: sec(s.host), voSec: sec(s.vo) }))
+        const n = (t?: string): number => (t ?? '').split('\n').filter((x) => x.trim()).length
+        return { lint: [], scenes, totalSec: Math.round(scenes.reduce((a, b) => a + b.sec, 0) * 10) / 10, lines: { host: doc.scenes.reduce((a, s) => a + n(s.host), 0), vo: doc.scenes.reduce((a, s) => a + n(s.vo), 0) } }
+      },
+    },
+    voice: {
+      options: async () => ({ system: [{ name: 'Linh', lang: 'vi_VN' }], keys: { fpt: false, elevenlabs: false, tts: false }, settings: settings.providers.tts }),
+      preview: async () => desktopOnly(),
+      manifest: async (folder) => ({ dir: `${folder}/03_Voice/AI`, tts: null, items: [] }),
+      generate: async () => desktopOnly(),
     },
     music: {
       openLibrary: async () => desktopOnly(),

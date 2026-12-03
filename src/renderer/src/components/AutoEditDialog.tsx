@@ -1,16 +1,18 @@
-import { AlertTriangle, Clapperboard, Eye, FileText, FolderPlus, Loader2, Mic, Music, Plus, Sparkles, X } from 'lucide-react'
+import { AlertTriangle, Brain, Clapperboard, Eye, FileSpreadsheet, FileText, FolderOpen, FolderPlus, Loader2, Mic, Music, Plus, RefreshCw, Sparkles, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { ASPECT_PRESETS } from '@shared/aspect'
 import { newId } from '@shared/ids'
-import type { AutoEditRequest, EyeProgress, ProgressEvent, ScriptVariantInfo, TalkingScan, VoiceMode, VoiceSourceInfo } from '@shared/ipc'
-import type { PublicSettings } from '@shared/schema/settings'
+import type { AutoEditRequest, EyeProgress, ProgressEvent, ProjectScanResult, ScriptVariantInfo, TalkingScan, VoiceMode, VoiceSourceInfo } from '@shared/ipc'
+import type { PublicSettings, TtsProvider } from '@shared/schema/settings'
+import { ttsLabel, ttsProblem } from '@shared/tts-voices'
 import type { AspectRatio } from '@shared/schema/project'
 import { api, cleanError, isDesktop } from '../api'
 import { ClaudeConnect, claudeReady } from './ClaudeConnect'
 import { useLibrary } from '../store/library'
 import { hydrateStickers } from '../lib/stickerInsert'
-import { editor, useEditor } from '../store/editor'
+import { editor, useEditor, type AutoEditPreset } from '../store/editor'
 import { Modal, Segmented, Toggle } from './ui'
+import { effectiveTts, useVoiceOptions, VoicePicker } from './VoicePicker'
 
 const STAGE_WEIGHT: Record<string, [number, number]> = {
   ingest: [0, 0.1],
@@ -19,6 +21,17 @@ const STAGE_WEIGHT: Record<string, [number, number]> = {
   plan: [0.4, 0.45],
   footage: [0.45, 0.85],
   assemble: [0.85, 1],
+  done: [1, 1],
+}
+/** bộ não 0.5 (thư mục dự án / A-roll): quét → kịch bản → hiểu source → bộ não → dựng → kiểm tra */
+const BRAIN_WEIGHT: Record<string, [number, number]> = {
+  ingest: [0, 0.05],
+  script: [0.05, 0.1],
+  index: [0.1, 0.5],
+  voice: [0.5, 0.58],
+  think: [0.58, 0.85],
+  assemble: [0.85, 0.96],
+  qa: [0.96, 1],
   done: [1, 1],
 }
 const MONTAGE_WEIGHT: Record<string, [number, number]> = {
@@ -43,6 +56,9 @@ const STAGE_LABEL: Record<string, string> = {
   plan: 'Lên kế hoạch shot',
   footage: 'Tạo/chèn footage',
   assemble: 'Dựng timeline',
+  index: 'Hiểu source (nghe lời, xem hình)',
+  think: 'Bộ não đang dựng',
+  qa: 'Kiểm tra bản dựng',
   done: 'Xong',
 }
 
@@ -108,10 +124,155 @@ function VoiceChip({ path, info, onRemove }: { path: string; info?: VoiceSourceI
   )
 }
 
+const ROLE_LABEL: Record<string, string> = {
+  host: 'Host',
+  voice: 'Voice',
+  broll: 'B-roll',
+  product: 'Ảnh SP',
+  music: 'Nhạc',
+  sfx: 'SFX',
+  reference: 'Clip mẫu',
+  logo: 'Logo',
+  unknown: 'Chưa rõ',
+}
+const baseName = (p: string): string => p.split(/[\\/]/).pop() ?? p
+
+function Stat({ n, label, sub }: { n: number; label: string; sub?: string }) {
+  return (
+    <div className={`understand-stat ${n ? '' : 'zero'}`}>
+      <b>{n}</b>
+      <span>{label}</span>
+      {sub && <span className="hint">{sub}</span>}
+    </div>
+  )
+}
+
+/** Thẻ "AI hiểu được": trước khi dựng, cho thấy app đã đọc ra gì từ thư mục dự án */
+function UnderstandCard({ scan, scriptPick, onScriptPick, onRescan, claude }: { scan: ProjectScanResult; scriptPick: string; onScriptPick(p: string): void; onRescan(): void; claude: boolean }) {
+  const [showFiles, setShowFiles] = useState(false)
+  const count = (r: string): number => scan.files.filter((f) => f.role === r).length
+  const hostSec = scan.files.filter((f) => f.role === 'host').reduce((n, f) => n + (f.durationSec ?? 0), 0)
+  const voiceSec = scan.files.filter((f) => f.role === 'voice').reduce((n, f) => n + (f.durationSec ?? 0), 0)
+  const sp = scan.speech
+  const lint = scan.script?.lint.filter((l) => l.severity !== 'info') ?? []
+  return (
+    <div className="understand">
+      <div className="understand-head">
+        <Brain size={15} color="var(--accent)" />
+        <b>AI hiểu được</b>
+        {scan.standard && <span className="badge ok">Cây thư mục chuẩn NSV</span>}
+        <button className="btn ghost sm" style={{ marginLeft: 'auto' }} onClick={onRescan}>
+          <RefreshCw size={12} /> Quét lại
+        </button>
+      </div>
+      <div className="understand-grid">
+        <Stat n={scan.script?.scenes ?? 0} label="cảnh" />
+        <Stat n={scan.script?.lines ?? 0} label="câu thoại" />
+        <Stat n={count('host')} label="file quay host" sub={hostSec ? mmss(hostSec) : undefined} />
+        <Stat n={count('voice')} label="file voice" sub={voiceSec ? mmss(voiceSec) : undefined} />
+        <Stat n={count('broll')} label="B-roll" />
+        <Stat n={count('product') + count('logo')} label="ảnh SP / logo" />
+        <Stat n={count('music')} label="nhạc" />
+        <Stat n={count('reference')} label="clip mẫu" />
+      </div>
+      {sp && sp.host + sp.vo + sp.auto > 0 && (
+        <div className="understand-speech">
+          <Mic size={12} />
+          <span>
+            <b>Nguồn tiếng:</b> {[sp.host && `${sp.host} câu host (lấy từ lần quay)`, sp.vo && `${sp.vo} câu voice (file thu sẵn${sp.aiReady ? ', voice AI đã tạo' : ''} hoặc AI đọc)`, sp.auto && `${sp.auto} câu chung (tự chọn host / voice)`].filter(Boolean).join(' · ')}
+            {sp.aiReady > 0 && <span className="hint"> · {sp.aiReady} câu đã có voice AI ở 03_Voice/AI</span>}
+          </span>
+        </div>
+      )}
+      {scan.script && (
+        <div className="hint">
+          Kịch bản <b>{baseName(scan.script.path)}</b>
+          {scan.script.variants > 1 ? ` · ${scan.script.variants} phương án — app tự chọn phương án khớp lời đã quay` : ''} · {scan.script.screenTexts} chữ trên màn hình
+        </div>
+      )}
+      {scan.scriptCandidates.length > 1 && (
+        <select className="select" style={{ marginTop: 6 }} value={scriptPick} onChange={(e) => onScriptPick(e.target.value)}>
+          <option value="">Kịch bản: tự chọn theo lời đã quay</option>
+          {scan.scriptCandidates.map((p) => (
+            <option key={p} value={p}>
+              {baseName(p)}
+            </option>
+          ))}
+        </select>
+      )}
+      {lint.length > 0 && (
+        <div className="understand-lint">
+          <b>Kịch bản cần xem lại ({lint.length})</b>
+          {lint.slice(0, 5).map((l, i) => (
+            <div key={i} className="hint">
+              • {l.message}
+            </div>
+          ))}
+        </div>
+      )}
+      {scan.warnings.map((w, i) => (
+        <div key={i} className="understand-warn">
+          <AlertTriangle size={12} /> {w}
+        </div>
+      ))}
+      {count('unknown') > 0 && <div className="hint">{count('unknown')} file chưa rõ vai trò — đặt vào đúng thư mục (02_Quay-Host, 03_Voice, 04_B-roll…) để AI dùng đúng chỗ.</div>}
+      <div className="hint" style={{ marginTop: 6 }}>
+        {claude && scan.estimateUsd != null
+          ? `Claude đạo diễn: đọc kịch bản, nghe từng lần quay, nhìn hình thật rồi tự dựng · ước tính ~$${scan.estimateUsd.toFixed(2)} (trần trong Cài đặt AI)`
+          : 'Dựng bằng bộ não offline: vẫn tự chọn lần quay tốt nhất, B-roll, chữ đồ hoạ, nhạc, màu. Kết nối Claude để AI nhìn hình & tư duy như đạo diễn.'}
+      </div>
+      <button className="btn ghost sm" onClick={() => setShowFiles(!showFiles)}>
+        {showFiles ? 'Ẩn' : 'Xem'} danh sách file ({scan.files.length} dùng · {scan.ignored.length} bỏ qua)
+      </button>
+      {showFiles && (
+        <div className="understand-files">
+          {scan.files.map((f) => (
+            <div key={f.path} title={`${f.path}\n${f.why}`}>
+              <span className={`badge ${f.role === 'unknown' ? 'warn' : f.role === 'host' || f.role === 'voice' ? 'accent' : ''}`}>{ROLE_LABEL[f.role] ?? f.role}</span> {f.name}
+              {f.durationSec ? <span className="hint"> · {mmss(f.durationSec)}</span> : null}
+              {f.why && <span className="hint"> — {f.why}</span>}
+            </div>
+          ))}
+          {scan.ignored.map((f) => (
+            <div key={f.path} className="ignored" title={f.path}>
+              ⊘ {baseName(f.path)} <span className="hint">— {f.reason}</span>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
 export function AutoEditDialog() {
-  const [mode, setMode] = useState<'script' | 'montage'>('script')
-  const modeRef = useRef(mode)
-  modeRef.current = mode
+  const [mode, setMode] = useState<'project' | 'script' | 'montage'>('project')
+  const weightRef = useRef<Record<string, [number, number]>>(BRAIN_WEIGHT)
+  // chế độ Thư mục dự án (0.5)
+  const [projectFolder, setProjectFolder] = useState<string | null>(null)
+  const [projScan, setProjScan] = useState<ProjectScanResult | null>(null)
+  const [projScanning, setProjScanning] = useState(false)
+  const [projScanMsg, setProjScanMsg] = useState('')
+  const [projErr, setProjErr] = useState('')
+  const [scriptPick, setScriptPick] = useState('')
+  const [brainClaude, setBrainClaude] = useState(true)
+  // câu chưa có tiếng (không lần quay host, không file voice) → AI đọc bằng giọng chọn tại chỗ
+  const [aiVoice, setAiVoice] = useState(true)
+  const [aiTts, setAiTts] = useState<TtsProvider | null>(null)
+  const aiTtsTouched = useRef(false)
+  const voiceOpts = useVoiceOptions()
+  // mở từ trang Kịch bản & Voice: thư mục dự án + kịch bản (đúng phương án) chọn sẵn
+  const presetRef = useRef<AutoEditPreset | null>(null)
+  useEffect(() => {
+    const p = editor().autoEditPreset
+    if (!p) return
+    editor().set('autoEditPreset', null)
+    presetRef.current = p
+    setMode('project')
+    setProjectFolder(p.projectFolder)
+    if (p.scriptPath) setScriptPick(p.scriptPath)
+    if (p.name) setName(p.name)
+    void scanProject(p.projectFolder, p.scriptPath)
+  }, []) // eslint-disable-line react-hooks/exhaustive-deps
   const [musicPath, setMusicPath] = useState<string | null>(null)
   const [montageSec, setMontageSec] = useState(0)
   const [topic, setTopic] = useState('')
@@ -171,10 +332,14 @@ export function AutoEditDialog() {
   }, [voices]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     return api.ai.onProgress((e) => {
+      if (e.runId === 'scan') {
+        if (e.message) setProjScanMsg(e.message)
+        return
+      }
       setLog((l) => (e.progress >= 0 && l.length && l[l.length - 1].stage === e.stage && l[l.length - 1].level === 'info' && e.level === 'info' ? [...l.slice(0, -1), e] : [...l, e]).slice(-300))
       if (e.progress >= 0) {
-        const [a, b] = (modeRef.current === 'montage' ? MONTAGE_WEIGHT : STAGE_WEIGHT)[e.stage] ?? [0, 1]
-        setProgress(a + (b - a) * e.progress)
+        const [a, b] = weightRef.current[e.stage] ?? [0, 1]
+        setProgress((cur) => Math.max(cur, a + (b - a) * e.progress))
       }
     })
   }, [])
@@ -190,7 +355,7 @@ export function AutoEditDialog() {
     void api.settings.get().then(setSettings, () => undefined)
   }, [])
   useEffect(() => {
-    if (!isDesktop || mode === 'montage' || (!folders.length && !files.length)) {
+    if (!isDesktop || mode !== 'script' || (!folders.length && !files.length)) {
       setScan(null)
       setScanProg(null)
       return
@@ -239,13 +404,82 @@ export function AutoEditDialog() {
       if (name === 'Video mới') setName(f[0].split(/[\\/]/).pop()!.replace(/\.[^.]+$/, ''))
     }
   }
+  const scanProject = async (folder: string, scriptPath?: string): Promise<void> => {
+    setProjScanning(true)
+    setProjScanMsg('')
+    setProjErr('')
+    try {
+      const pv = presetRef.current
+      const r = await api.ai.projectScan(folder, scriptPath, pv && scriptPath === pv.scriptPath ? pv.scriptVariant : undefined)
+      setProjScan(r)
+      // giọng AI lần trước của dự án (trang Kịch bản & Voice) → chọn sẵn để voice mới cùng giọng
+      if (!aiTtsTouched.current) setAiTts(r.speech?.aiTts ?? null)
+    } catch (e) {
+      setProjScan(null)
+      setProjErr(cleanError(e))
+    } finally {
+      setProjScanning(false)
+    }
+  }
+  const pickProject = async (): Promise<void> => {
+    const d = await api.dialog.openFolder({ title: 'Chọn thư mục dự án' })
+    if (!d) return
+    setProjectFolder(d)
+    setScriptPick('')
+    if (name === 'Video mới') setName(d.split(/[\\/]/).filter(Boolean).pop() ?? name)
+    await scanProject(d)
+  }
+  const newStandard = async (): Promise<void> => {
+    const parent = await api.dialog.openFolder({ title: 'Chọn nơi tạo dự án chuẩn NSV' })
+    if (!parent) return
+    const nm = name.trim() && name !== 'Video mới' ? name.trim() : `Du-an-${new Date().toLocaleDateString('vi-VN').replace(/\//g, '-')}`
+    try {
+      const root = await api.ai.createStandardProject(parent, nm)
+      setProjectFolder(root)
+      setScriptPick('')
+      void api.render.reveal(root).catch(() => undefined)
+      editor().notify(`Đã tạo dự án chuẩn «${nm}» — chép file quay vào 02_Quay-Host, voice thu sẵn vào 03_Voice, B-roll vào 04_B-roll…, điền kịch bản mẫu trong 01_Kich-ban rồi bấm Quét lại.`, 'success')
+      await scanProject(root)
+    } catch (e) {
+      setProjErr(cleanError(e))
+    }
+  }
+  const saveTemplate = async (): Promise<void> => {
+    try {
+      const out = await api.ai.saveScriptTemplate()
+      if (out) editor().notify(`Đã lưu kịch bản mẫu: ${out}`, 'success')
+    } catch (e) {
+      setProjErr(cleanError(e))
+    }
+  }
   const run = async (): Promise<void> => {
     const runId = newId('run')
     setRunning(runId)
     setLog([])
     setProgress(0)
     const montage = mode === 'montage'
-    const req: AutoEditRequest = montage
+    const brainOn = brainClaude && claudeReady(settings)
+    const req: AutoEditRequest = mode === 'project'
+      ? {
+          runId,
+          projectName: name.trim() || 'Video mới',
+          projectFolder: projectFolder!,
+          ...(scriptPick ? { scriptPath: scriptPick } : {}),
+          ...(scriptPick && presetRef.current?.scriptPath === scriptPick && presetRef.current.scriptVariant != null ? { scriptVariant: presetRef.current.scriptVariant } : {}),
+          mediaFolders: [],
+          mediaFiles: [],
+          voicePaths: [],
+          voiceMode: 'files',
+          styleId: style.id,
+          aspectRatio: ar,
+          generateFootage: false,
+          useLlm: brainOn,
+          offlineBrain: !brainOn,
+          missingVoice: aiVoice ? 'tts' : 'silent',
+          ...(aiVoice && aiTts ? { tts: aiTts } : {}),
+          ...(brandId ? { brandId } : {}),
+        }
+      : montage
       ? {
           runId,
           mode: 'montage',
@@ -290,6 +524,7 @@ export function AutoEditDialog() {
       ...(brandId ? { brandId } : {}),
       direct: direct && claudeReady(settings),
     }
+    weightRef.current = montage ? MONTAGE_WEIGHT : req.projectFolder || req.aroll ? BRAIN_WEIGHT : STAGE_WEIGHT
     try {
       const r = await api.ai.autoEdit(req)
       // sticker do Claude chọn: vẽ file PNG trước khi mở dự án
@@ -298,8 +533,11 @@ export function AutoEditDialog() {
       editor().set('activeStyleId', style.id)
       editor().set('dialog', null)
       const note = r.warnings.length ? ` · ${r.warnings.length} lưu ý (xem Chi tiết dự án)` : ''
+      if (r.report) editor().set('panel', 'ai')
       editor().notify(
-        montage
+        r.report
+          ? `AI đã dựng xong ${r.report.scenes.length} cảnh · ${r.report.summary}${note}. Báo cáo & sửa nhanh ở tab AI dựng.`
+          : montage
           ? `Đã dựng montage ${r.project.generation?.stats.shots ?? 0} cảnh theo nhịp nhạc${r.project.generation?.topic ? ` · chủ đề "${r.project.generation.topic}"` : ''}${note}. Sửa tiếp trên timeline nhé!`
           : `AI đã dựng xong ${r.project.scenes.length} phân cảnh${note}. Sửa tiếp trên timeline nhé!`,
         'success',
@@ -311,7 +549,7 @@ export function AutoEditDialog() {
     }
   }
   const hasScript = pasteMode ? scriptText.trim().length > 0 : Boolean(scriptPath)
-  const canRun = mode === 'montage' ? folders.length + files.length > 0 : hasScript
+  const canRun = mode === 'project' ? Boolean(projectFolder && projScan?.script && !projScanning) : mode === 'montage' ? folders.length + files.length > 0 : hasScript
   const stageLabel = mode === 'montage' ? MONTAGE_LABEL : STAGE_LABEL
   // nhiều clip quay có lời mà chưa bật nhận dạng giọng nói → AI không biết câu nào ở clip nào
   const talkingClips = voices.filter((v) => voiceInfo[v]?.isVideo && voiceInfo[v]?.hasAudio && (voiceInfo[v]?.speechRatio ?? 0) >= 0.05).length
@@ -346,24 +584,29 @@ export function AutoEditDialog() {
             </button>
           )}
           <button className="btn primary" disabled={!canRun || Boolean(running) || Boolean(scanProg)} onClick={() => void run()}>
-            <Sparkles size={14} /> {running ? 'Đang dựng…' : scanProg ? 'Mắt Thần đang xem…' : 'Bắt đầu dựng'}
+            <Sparkles size={14} /> {running ? 'Đang dựng…' : projScanning ? 'AI đang xem thư mục…' : scanProg ? 'Mắt Thần đang xem…' : mode === 'project' ? 'Dựng tự động' : 'Bắt đầu dựng'}
           </button>
         </>
       }
     >
       <ClaudeConnect settings={settings} onChange={setSettings} compact={claudeReady(settings)} />
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, margin: '4px 0 10px' }}>
-        <Segmented<'script' | 'montage'>
+        <Segmented<'project' | 'script' | 'montage'>
           value={mode}
           onChange={setMode}
           accent
           options={[
-            { value: 'script', label: 'Theo kịch bản + voice' },
+            { value: 'project', label: 'Thư mục dự án' },
+            { value: 'script', label: 'Kịch bản + media (nâng cao)' },
             { value: 'montage', label: 'Chỉ nhạc + video (montage)' },
           ]}
         />
         <span className="hint" style={{ margin: 0 }}>
-          {mode === 'montage' ? 'AI xem hiểu từng clip, chỉ giữ đúng giây đáng giá, cắt theo nhịp nhạc.' : 'Dựng theo lời thoại: phụ đề, voice, chèn cảnh minh hoạ.'}
+          {mode === 'montage'
+            ? 'AI xem hiểu từng clip, chỉ giữ đúng giây đáng giá, cắt theo nhịp nhạc.'
+            : mode === 'project'
+              ? 'Chọn một thư mục — AI tự đọc kịch bản, nghe từng lần quay, nhìn hình và dựng 100%.'
+              : 'Tự chọn kịch bản, media, voice từng thứ một.'}
         </span>
       </div>
       {mode === 'montage' && (
@@ -391,6 +634,85 @@ export function AutoEditDialog() {
             </div>
             <input className="input" style={{ marginTop: 8 }} value={topic} onChange={(e) => setTopic(e.target.value)} placeholder="Chủ đề (tuỳ chọn) — vd: nấu bò kho, review nồi chiên, du lịch Đà Lạt" />
             <div className="hint">Không cần ghi: AI tự xem clip để hiểu chủ đề. Ghi thêm giúp AI chọn đúng khoảnh khắc hơn.</div>
+          </div>
+        </div>
+      )}
+      {mode === 'project' && (
+        <div className="step">
+          <div className="step-num">1</div>
+          <div>
+            <h4>Thư mục dự án</h4>
+            <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+              <button className="btn sm primary" disabled={projScanning} onClick={() => void pickProject()}>
+                <FolderOpen size={13} /> Chọn thư mục dự án
+              </button>
+              <button className="btn sm" disabled={!isDesktop} onClick={() => void newStandard()} title="Tạo sẵn cây thư mục chuẩn NSV + kịch bản mẫu">
+                <FolderPlus size={13} /> Tạo dự án chuẩn…
+              </button>
+              <button className="btn sm" disabled={!isDesktop} onClick={() => void saveTemplate()}>
+                <FileSpreadsheet size={13} /> Tải kịch bản mẫu
+              </button>
+              <input className="input" style={{ width: 200, marginLeft: 'auto' }} value={name} onChange={(e) => setName(e.target.value)} placeholder="Tên video" />
+            </div>
+            {projectFolder ? (
+              <Chip
+                path={projectFolder}
+                onRemove={() => {
+                  setProjectFolder(null)
+                  setProjScan(null)
+                  setScriptPick('')
+                }}
+              />
+            ) : (
+              <div className="hint">
+                Một thư mục chứa: kịch bản (.xlsx/.docx), các file quay host, B-roll, ảnh sản phẩm, nhạc, clip mẫu. Thư mục lộn xộn (cả dự án Premiere) vẫn được — app tự bỏ qua file không phải source. Theo cây chuẩn NSV thì chắc chắn hơn: bấm «Tạo dự án chuẩn».
+              </div>
+            )}
+            {projScanning && (
+              <div className="aroll-box eye">
+                <Loader2 size={13} className="spin" /> AI đang xem thư mục… <span className="hint">{projScanMsg}</span>
+              </div>
+            )}
+            {projErr && <div className="aroll-box warn">{projErr}</div>}
+            {projScan && !projScanning && (
+              <UnderstandCard
+                scan={projScan}
+                scriptPick={scriptPick}
+                claude={brainClaude && claudeReady(settings)}
+                onScriptPick={(p) => {
+                  setScriptPick(p)
+                  void scanProject(projScan.root, p || undefined)
+                }}
+                onRescan={() => void scanProject(projScan.root, scriptPick || undefined)}
+              />
+            )}
+            {projScan?.speech && !projScanning && (
+              <div className="voice-ai-box">
+                <Toggle checked={aiVoice} onChange={setAiVoice} label="Câu chưa có tiếng → AI đọc" />
+                <div className="hint">
+                  {aiVoice
+                    ? 'Câu không có trong lần quay host hay file voice nào: AI đọc đúng chữ trong kịch bản, hình là B-roll. Câu host phải để AI đọc thay sẽ được đánh dấu «nên quay bổ sung». Voice đã tạo ở trang Kịch bản & Voice được dùng lại.'
+                    : 'Tắt: câu chưa có tiếng chỉ có B-roll + chữ (tính thời lượng theo tốc độ đọc).'}
+                </div>
+                {aiVoice && (
+                  <>
+                    <VoicePicker
+                      value={aiTts}
+                      onChange={(v) => {
+                        aiTtsTouched.current = true
+                        setAiTts(v)
+                      }}
+                      options={voiceOpts}
+                      compact
+                    />
+                    {projScan.speech.aiTts && aiTts === projScan.speech.aiTts && <div className="hint">Đã chọn sẵn giọng dùng lần trước của dự án: {ttsLabel(projScan.speech.aiTts)}.</div>}
+                    {voiceOpts && ttsProblem(effectiveTts(aiTts, voiceOpts), voiceOpts.keys, voiceOpts.system.length) && projScan.speech.aiReady === 0 && (
+                      <div className="hint">Chưa có giọng AI dùng được: câu thiếu tiếng sẽ chỉ có B-roll + chữ. Chọn «Giọng của máy» để dùng giọng miễn phí trên máy.</div>
+                    )}
+                  </>
+                )}
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -434,6 +756,7 @@ export function AutoEditDialog() {
         </div>
       </div>
       )}
+      {mode !== 'project' && (
       <div className="step">
         <div className="step-num">2</div>
         <div>
@@ -475,6 +798,7 @@ export function AutoEditDialog() {
           </div>
         </div>
       </div>
+      )}
       {mode === 'script' && (
       <div className="step">
         <div className="step-num">3</div>
@@ -621,7 +945,7 @@ export function AutoEditDialog() {
       </div>
       )}
       <div className="step">
-        <div className="step-num">{mode === 'montage' ? 3 : 4}</div>
+        <div className="step-num">{mode === 'project' ? 2 : mode === 'montage' ? 3 : 4}</div>
         <div>
           <h4>Kiểu edit & định dạng</h4>
           <div className="cols-2">
@@ -649,7 +973,14 @@ export function AutoEditDialog() {
                 </option>
               ))}
             </select>
-            {mode === 'script' ? (
+            {mode === 'project' ? (
+              <Toggle
+                checked={brainClaude && claudeReady(settings)}
+                disabled={!claudeReady(settings)}
+                onChange={setBrainClaude}
+                label={claudeReady(settings) ? 'Claude đạo diễn (đọc hiểu, nhìn hình thật, tự kiểm tra bản dựng)' : 'Kết nối Claude để AI nhìn hình & tư duy (không có: bộ não offline)'}
+              />
+            ) : mode === 'script' ? (
               <Toggle
                 checked={direct && claudeReady(settings)}
                 disabled={!claudeReady(settings)}

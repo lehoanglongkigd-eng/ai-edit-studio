@@ -4,12 +4,12 @@
  */
 import { readFile, stat } from 'node:fs/promises'
 import { basename } from 'node:path'
-import Anthropic from '@anthropic-ai/sdk'
 import { zodOutputFormat } from '@anthropic-ai/sdk/helpers/zod'
 import { z } from 'zod'
 import { FONT_CATALOG } from '@shared/fonts'
 import { newId } from '@shared/ids'
 import type { BrandKit } from '@shared/library'
+import { claudeClient } from '../brain/claude/client'
 import { DEFAULT_CLAUDE_MODEL } from './providers/llm'
 
 const HEX = z.string().describe('Mã màu dạng #RRGGBB')
@@ -51,7 +51,7 @@ export async function brandFromPdf(pdfPath: string, apiKey: string | null, model
   const st = await stat(pdfPath)
   if (st.size > 30 * 1024 * 1024) throw new Error('File PDF lớn hơn 30 MB — hãy xuất bản nhẹ hơn (giảm chất lượng ảnh) rồi thử lại.')
   const data = (await readFile(pdfPath)).toString('base64')
-  const client = new Anthropic(apiKey ? { apiKey } : {})
+  const client = claudeClient(apiKey)
   const fmt = zodOutputFormat(BrandDraftSchema)
   const fonts = FONT_CATALOG.map((f) => `${f.id} (${f.label}, ${f.category})`).join('; ')
   const stream = client.beta.messages.stream(

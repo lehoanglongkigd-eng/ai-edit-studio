@@ -1,4 +1,4 @@
-import { Cpu, Download, FilePlus2, FolderOpen, Save, Sparkles } from 'lucide-react'
+import { Clapperboard, Cpu, Download, FilePlus2, FolderOpen, Save, ScrollText, Sparkles } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { APP_NAME } from '@shared/app'
 import { ASPECT_PRESETS } from '@shared/aspect'
@@ -7,6 +7,8 @@ import type { AppInfo, RecentProject, RecoveryItem } from '@shared/ipc'
 import type { AspectRatio } from '@shared/schema/project'
 import { frameUs } from '@shared/time'
 import { createProject } from '@shared/timeline/factory'
+import { docLines } from '@shared/brain/script-doc'
+import { newId } from '@shared/ids'
 import { deleteClips, splitAtPlayhead } from '@shared/timeline/ops'
 import { beatSyncAction, describeAllMedia, duplicateSelected, learnFromProject, redoSceneAction } from './lib/actions'
 import { api, cleanError, isDesktop } from './api'
@@ -15,6 +17,7 @@ import { ExportDialog, buildTextOverlays } from './components/ExportDialog'
 import { Inspector } from './components/Inspector'
 import { Player } from './components/Player'
 import { ResourcePanel } from './components/ResourcePanel'
+import { ScriptPage } from './components/ScriptPage'
 import { SettingsDialog } from './components/SettingsDialog'
 import { UpdateButton } from './components/Updates'
 import { watchUpdates } from './lib/update'
@@ -22,6 +25,7 @@ import { StyleManager } from './components/StyleManager'
 import { Timeline } from './components/Timeline'
 import { buildDemoProject } from './demo'
 import { editor, useEditor } from './store/editor'
+import { scriptStore } from './store/script'
 import { library } from './store/library'
 import { hydrateStickers } from './lib/stickerInsert'
 import { useProxies } from './lib/proxy'
@@ -86,6 +90,7 @@ function TopBar({ platform }: { platform: string }) {
   const project = useEditor((s) => s.project)
   const dirty = useEditor((s) => s.dirty)
   const apply = useEditor((s) => s.apply)
+  const view = useEditor((s) => s.view)
   return (
     <div className={`topbar ${platform === 'darwin' ? 'mac' : platform === 'win32' ? 'win' : ''}`}>
       <div className="brand">
@@ -104,7 +109,7 @@ function TopBar({ platform }: { platform: string }) {
         </button>
       </div>
       <span className="spacer" />
-      {project && (
+      {project && view === 'editor' && (
         <>
           <input className="title-input" value={project.name} onChange={(e) => apply('Đổi tên dự án', (d) => void (d.name = e.target.value), { key: 'name' })} />
           <span className="badge" style={{ marginLeft: 4 }}>
@@ -117,6 +122,13 @@ function TopBar({ platform }: { platform: string }) {
       <UpdateButton onSave={() => saveProject()} />
       <button className="icon-btn" title="Cài đặt (AI, cập nhật)" onClick={() => editor().set('dialog', 'settings')}>
         <Cpu size={16} />
+      </button>
+      <button
+        className={`btn sm ${view === 'script' ? 'primary' : 'ghost'}`}
+        title="Viết kịch bản bằng Claude, sửa bảng, tạo voice từng câu"
+        onClick={() => editor().set('view', view === 'script' ? 'editor' : 'script')}
+      >
+        {view === 'script' ? <Clapperboard size={13} /> : <ScrollText size={13} />} {view === 'script' ? (project ? 'Về timeline' : 'Về trang chủ') : 'Kịch bản & Voice'}
       </button>
       <button className="btn sm outline" onClick={() => editor().set('dialog', 'autoEdit')}>
         <Sparkles size={13} /> Dựng bằng AI
@@ -144,7 +156,12 @@ function Welcome({ info }: { info: AppInfo | null }) {
           <div className="big-card hero" onClick={() => editor().set('dialog', 'autoEdit')}>
             <Sparkles size={22} color="var(--accent)" />
             <h3>Dựng video bằng AI</h3>
-            <p>Chọn kịch bản, thư mục media, voice và kiểu edit — AI tự chia cảnh, căn voice, chèn footage, phụ đề, nhạc.</p>
+            <p>Chọn một thư mục dự án — AI đọc kịch bản, nghe từng lần quay, nhìn hình và tự dựng: chọn lần quay, B-roll, chữ, nhạc, màu.</p>
+          </div>
+          <div className="big-card hero-2" onClick={() => editor().set('view', 'script')}>
+            <ScrollText size={22} color="var(--accent)" />
+            <h3>Viết kịch bản & tạo voice</h3>
+            <p>Claude viết kịch bản đúng mẫu NSV (Host / Voice tách riêng), sửa trên bảng, tạo giọng AI từng câu — rồi dựng luôn.</p>
           </div>
           <div className="big-card" onClick={() => newProject('16:9')}>
             <div style={{ width: 34, height: 20, border: '2px solid var(--muted)', borderRadius: 4 }} />
@@ -234,6 +251,7 @@ function isTyping(e: KeyboardEvent): boolean {
 export function App() {
   const project = useEditor((s) => s.project)
   const dialog = useEditor((s) => s.dialog)
+  const view = useEditor((s) => s.view)
   const [info, setInfo] = useState<AppInfo | null>(null)
   const [upper, setUpper] = useState<number | null>(null)
   const editorRef = useRef<HTMLDivElement>(null)
@@ -297,6 +315,24 @@ export function App() {
         await new Promise((r) => setTimeout(r, 90_000))
         return 'quá 90 giây mà app chưa khởi động lại'
       }
+      if (a.startsWith('script:')) {
+        // trang Kịch bản & Voice: mở kịch bản .xlsx (trong 01_Kich-ban của dự án), tạo voice câu Voice bằng giọng máy
+        const path = a.slice(7)
+        const folder = path.replace(/[\\/][^\\/]*[\\/][^\\/]*$/, '')
+        const sc = scriptStore()
+        const r = await api.script.open(path)
+        if (!r) return 'không mở được kịch bản'
+        sc.setDocs(r.docs, { path: r.path, notes: '' })
+        sc.set('folder', folder)
+        sc.set('tts', { type: 'system', voice: 'Linh', rate: 1 })
+        s.set('view', 'script')
+        const lines = docLines(r.docs[0]).filter((l) => l.delivery === 'vo')
+        const g = await api.voice.generate({ runId: newId('voice'), projectFolder: folder, tts: scriptStore().tts, lines: lines.map((l) => ({ text: l.text })) })
+        const m = await api.voice.manifest(folder)
+        sc.set('manifest', m)
+        await new Promise((res) => setTimeout(res, 800))
+        return JSON.stringify({ docs: r.docs.length, scenes: r.docs[0].scenes.length, voLines: lines.length, created: g.created, reused: g.reused, errors: g.errors, manifest: m.items.length, tts: m.tts })
+      }
       if (!s.project) return 'không có dự án'
       if (a.startsWith('redo:')) {
         const sc = s.project.scenes[Number(a.slice(5))]
@@ -333,7 +369,13 @@ export function App() {
       return `ok ${r.outPath} (${overlays.length} lớp chữ)`
     }
     api.app.ready()
-    if (!isDesktop && new URLSearchParams(location.search).has('demo')) editor().load(buildDemoProject(), null)
+    if (!isDesktop && new URLSearchParams(location.search).has('demo')) {
+      const demo = buildDemoProject()
+      // ?demo&brain: dự án mẫu như một bản dựng của bộ não 0.5 → tab AI dựng hiện báo cáo
+      if (new URLSearchParams(location.search).has('brain'))
+        demo.generation = { ...(demo.generation ?? { runId: 'run_demo', startedAt: new Date().toISOString(), styleId: 'demo', styleVersion: 1, providers: {}, warnings: [], stats: {} }), brain: { by: 'claude', costUsd: 0.82 } }
+      editor().load(demo, null)
+    }
     return () => {
       off()
       offUpdates()
@@ -353,7 +395,7 @@ export function App() {
       void openProject()
       return
     }
-    if (!s.project || s.dialog || isTyping(e)) return
+    if (!s.project || s.dialog || s.view !== 'editor' || isTyping(e)) return
     const fps = s.project.settings.fps
     if (e.key === ' ') {
       e.preventDefault()
@@ -408,7 +450,9 @@ export function App() {
   return (
     <div className="app">
       <TopBar platform={info?.platform ?? ''} />
-      {project ? (
+      {view === 'script' ? (
+        <ScriptPage />
+      ) : project ? (
         <div className="editor" ref={editorRef} style={upper ? ({ '--upper': `${upper}px` } as React.CSSProperties) : undefined}>
           <div className="upper">
             <ResourcePanel />

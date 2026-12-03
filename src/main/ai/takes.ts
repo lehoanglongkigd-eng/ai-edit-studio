@@ -55,7 +55,7 @@ const CANON: Record<string, string> = {
 }
 
 /** Hai token coi là giống: bằng nhau, hoặc dài ≥ 4 và sai 1 ký tự (lỗi nhận dạng: like/live…) */
-function same(a: string, b: string): boolean {
+export function same(a: string, b: string): boolean {
   if (a === b) return true
   if (a.length < 4 || b.length < 4 || Math.abs(a.length - b.length) > 1) return false
   let i = 0

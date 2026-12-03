@@ -280,9 +280,9 @@ export function drawFrame(ctx: CanvasRenderingContext2D, p: Project, t: number, 
           }
           if (c.color?.vignette && c.color.vignette > 0.001) drawVignette(ctx, r.w, r.h, c.color.vignette)
           if (st.flash > 0) {
-            // loé sáng trắng phủ lên hình mới, mờ dần
+            // loé sáng/chớp: lớp màu phủ lên hình mới, mờ dần
             ctx.filter = 'none'
-            ctx.fillStyle = '#ffffff'
+            ctx.fillStyle = st.flashColor ?? '#ffffff'
             ctx.globalAlpha = ctx.globalAlpha * st.flash
             ctx.fillRect(-r.w / 2, -r.h / 2, r.w, r.h)
           }
@@ -374,6 +374,20 @@ function drawEffect(ctx: CanvasRenderingContext2D, c: EffectClip, W: number, H: 
   const cm = colorMatrix(c.effect, i)
   if (cm) return redraw(matrixFilter(cm))
   switch (c.effect) {
+    case 'grade': {
+      // màu toàn bài: cùng công thức với chỉnh màu clip (đường cong + bão hoà/tông) + tối góc toàn khung.
+      // HSL theo dải chưa áp ở lớp này (v1) — Export cũng bỏ qua cho khớp.
+      const f = colorFilter(c.color)
+      if (f) redraw(f)
+      const vg = c.color?.vignette ?? 0
+      if (vg > 0.001) {
+        ctx.save()
+        ctx.translate(W / 2, H / 2)
+        drawVignette(ctx, W, H, vg)
+        ctx.restore()
+      }
+      return
+    }
     case 'vignette': {
       const g = ctx.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.25, W / 2, H / 2, Math.max(W, H) * 0.7)
       g.addColorStop(0, 'rgba(0,0,0,0)')

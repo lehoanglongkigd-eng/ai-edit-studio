@@ -1,11 +1,13 @@
 /** TAB TEMPLATE: template dựng sẵn (đổi theo bộ nhận diện) + template của tôi (lưu từ clip đang chọn) */
 import { BookmarkPlus, Trash2 } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { formatClock } from '@shared/time'
 import { stickerKey } from '@shared/stickers'
 import { cleanError } from '../api'
 import { ensureStickerFonts, stickerThumb } from '../lib/stickerRaster'
-import { applyBuiltinTemplate, applyUserTemplate, BUILTIN_TEMPLATES, templateFromSelection, templateStickers } from '../lib/templates'
+import { applyBuiltinTemplate, applyUserTemplate, BUILTIN_TEMPLATES, TEMPLATE_GROUPS, templateFromSelection, type TemplateGroup } from '../lib/templates'
+import { BUILTIN_TEXT_PRESETS, presetCss } from '../lib/textPresets'
+import { loadFonts } from '../lib/fonts'
 import { editor, useEditor } from '../store/editor'
 import { activeBrand, library, useLibrary } from '../store/library'
 import { ContextMenu } from './ContextMenu'
@@ -19,10 +21,22 @@ export function TemplatesTab() {
   const [busy, setBusy] = useState<string | null>(null)
   const [naming, setNaming] = useState<string | null>(null)
   const [menu, setMenu] = useState<{ x: number; y: number; id: string } | null>(null)
+  const [group, setGroup] = useState<TemplateGroup | 'all'>('all')
+  const shown = useMemo(
+    () =>
+      BUILTIN_TEMPLATES.filter((t) => group === 'all' || t.group === group).map((t) => {
+        const parts = t.build(brand)
+        const stickers = parts.flatMap((p) => (p.kind === 'sticker' ? [p.recipe] : []))
+        const text = parts.find((p) => p.kind === 'text')
+        return { t, stickers, text: text?.kind === 'text' ? text : undefined }
+      }),
+    [group, brand],
+  )
 
   useEffect(() => {
     let live = true
     void ensureStickerFonts().then(() => live && setReady(true))
+    void loadFonts(BUILTIN_TEXT_PRESETS.map((p) => p.style))
     return () => {
       live = false
     }
@@ -97,9 +111,18 @@ export function TemplatesTab() {
         </div>
       )}
 
-      <div className="preset-group">Dựng sẵn{brand ? <> · theo <span style={{ color: brand.primary }}>{brand.name}</span></> : ''}</div>
+      <div className="preset-group">
+        Dựng sẵn ({BUILTIN_TEMPLATES.length}){brand ? <> · theo <span style={{ color: brand.primary }}>{brand.name}</span></> : ''}
+      </div>
+      <div className="chip-set" style={{ marginBottom: 8 }}>
+        {[{ id: 'all' as const, label: 'Tất cả' }, ...TEMPLATE_GROUPS].map((g) => (
+          <button key={g.id} className={`chip-toggle ${group === g.id ? 'on' : ''}`} onClick={() => setGroup(g.id)}>
+            {g.label}
+          </button>
+        ))}
+      </div>
       <div className="tpl-list">
-        {BUILTIN_TEMPLATES.map((t) => (
+        {shown.map(({ t, stickers, text }) => (
           <button
             key={t.id}
             className={`tpl-card ${busy === t.id ? 'busy' : ''}`}
@@ -116,10 +139,13 @@ export function TemplatesTab() {
             }}
           >
             <div className="tpl-thumbs">
-              {ready &&
-                templateStickers(t, brand)
-                  .slice(0, 3)
-                  .map((r) => <img key={stickerKey(r)} src={stickerThumb(r, stickerKey(r))} alt="" />)}
+              {/* ít sticker (chỉ 1 cái trang trí) → hiện thêm chữ mẫu cho dễ hình dung */}
+              {text && (!ready || stickers.length < 2) && (
+                <span className="tpl-text" style={presetCss(text.preset.style, 13)}>
+                  {(text.text ?? text.preset.sample).split('\n')[0]}
+                </span>
+              )}
+              {ready && stickers.slice(0, text && stickers.length < 2 ? 1 : 3).map((r, i) => <img key={`${stickerKey(r)}-${i}`} src={stickerThumb(r, stickerKey(r))} alt="" />)}
             </div>
             <b>{t.name}</b>
             <small>{t.description}</small>

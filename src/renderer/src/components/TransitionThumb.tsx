@@ -1,8 +1,8 @@
 /** Ô xem trước chuyển cảnh: vẽ hình A → B bằng đúng công thức của Preview/Export; rê chuột để chạy thử */
 import { useEffect, useRef, useState } from 'react'
 import type { TransitionType, VisualClip } from '@shared/schema/project'
-import { spanStateAt, type VisualSpan } from '@shared/timeline/render-model'
-import { GLITCH_SHIFT, maskPath } from '@shared/timeline/transitions'
+import { needsUnderlay, pushOutOffset, spanStateAt, type VisualSpan } from '@shared/timeline/render-model'
+import { GLITCH_SHIFT, maskPath, motionOf } from '@shared/timeline/transitions'
 
 const TW = 96
 const TH = 54
@@ -39,8 +39,13 @@ function draw(g: CanvasRenderingContext2D, type: TransitionType, p: number): voi
   } as unknown as VisualClip
   const span = { clip, track: undefined, trackIndex: 0, showStart: 0, showEnd: DUR * 2, inType: type, inDur: DUR, outFade: 0 } as unknown as VisualSpan
   const t = Math.min(DUR - 1, p * DUR)
-  const underlay = type !== 'dip' && type !== 'flash' && type !== 'glitch'
-  if (underlay || p <= 0) paintCard(g, 0, 0, TW, TH, '#0f766e', '#134e4a', 'A')
+  const underlay = needsUnderlay(type)
+  if (underlay || p <= 0) {
+    // đẩy: hình A bị đẩy ra theo hướng ngược
+    const push = motionOf(type).push
+    const [ax, ay] = push ? pushOutOffset(-push[0], -push[1], p, TW, TH) : [0, 0]
+    paintCard(g, ax, ay, TW, TH, '#0f766e', '#134e4a', 'A')
+  }
   if (type === 'dip' && p < 0.5) {
     g.globalAlpha = 1 - p * 2
     paintCard(g, 0, 0, TW, TH, '#0f766e', '#134e4a', 'A')
@@ -72,7 +77,7 @@ function draw(g: CanvasRenderingContext2D, type: TransitionType, p: number): voi
   }
   if (st.flash > 0) {
     g.globalAlpha = st.flash
-    g.fillStyle = '#fff'
+    g.fillStyle = st.flashColor ?? '#fff'
     g.fillRect(-TW / 2, -TH / 2, TW, TH)
   }
   g.restore()

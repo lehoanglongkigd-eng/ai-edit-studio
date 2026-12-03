@@ -1,4 +1,4 @@
-import { AudioWaveform, Brain, Clapperboard, Copy, Eye, FileUp, Film, FolderOpen, Gauge, GraduationCap, LayoutTemplate, Loader2, Music, Palette, Plus, ShieldCheck, Shuffle, Sparkles, Sticker, SwatchBook, Type, Wand2 } from 'lucide-react'
+import { AudioWaveform, Brain, Clapperboard, Contrast, Copy, Eye, FileUp, Film, FolderOpen, Gauge, GraduationCap, LayoutTemplate, Loader2, Music, Palette, Plus, ShieldCheck, Shuffle, Sparkles, Sticker, SwatchBook, Type, Wand2 } from 'lucide-react'
 import { useEffect, useMemo, useState, type MouseEvent as ReactMouseEvent, type ReactElement } from 'react'
 import type { Asset, AssetEye, EffectType, TransitionType } from '@shared/schema/project'
 import { EYE_ROLE_LABEL, EYE_ROLE_SHORT } from '@shared/eye'
@@ -26,12 +26,15 @@ import { TransitionThumb } from './TransitionThumb'
 import { GROUP_LABEL, TRANSITION_CATALOG, type TransitionGroup } from '@shared/timeline/transitions'
 import { EFFECT_CATALOG } from '@shared/timeline/effects'
 import { ASSET_DRAG_TYPE } from './Timeline'
+import { AutoEditReport, useBrainReport } from './AutoEditReport'
+import { ColorTab } from './ColorTab'
 
 const TABS: { id: Panel; label: string; icon: ReactElement }[] = [
   { id: 'media', label: 'Media', icon: <Film size={17} /> },
   { id: 'audio', label: 'Âm thanh', icon: <Music size={17} /> },
   { id: 'sfx', label: 'SFX', icon: <AudioWaveform size={17} /> },
   { id: 'text', label: 'Văn bản', icon: <Type size={17} /> },
+  { id: 'color', label: 'Màu', icon: <Contrast size={17} /> },
   { id: 'stickers', label: 'Sticker', icon: <Sticker size={17} /> },
   { id: 'templates', label: 'Template', icon: <LayoutTemplate size={17} /> },
   { id: 'effects', label: 'Hiệu ứng', icon: <Palette size={17} /> },
@@ -494,13 +497,23 @@ function CopyStyleBox() {
 }
 
 function AiTab() {
+  const [report, setReport] = useBrainReport()
+  if (report)
+    return (
+      <div>
+        <AutoEditReport report={report} onReport={setReport} />
+        <button className="btn block" style={{ marginTop: 12 }} onClick={() => editor().set('dialog', 'autoEdit')}>
+          <Sparkles size={14} /> Dựng video mới bằng AI…
+        </button>
+      </div>
+    )
   return (
     <div>
       <ClaudeConnect settings={null} />
       <div className="callout ai" style={{ marginBottom: 12 }}>
         <b>AI dựng toàn bộ video</b>
         <div className="hint" style={{ marginTop: 6 }}>
-          Chọn kịch bản + thư mục media (+ voice). AI đọc hiểu kịch bản, chia phân cảnh, căn theo voice, khớp media, tự tạo/chèn footage còn thiếu, thêm phụ đề, nhạc nền, chuyển cảnh theo kiểu edit — rồi mở lên timeline để bạn sửa tiếp.
+          Chọn THƯ MỤC DỰ ÁN (kịch bản + các lần quay host + B-roll + ảnh SP + nhạc + clip mẫu). AI đọc hiểu kịch bản, nghe lời từng lần quay, nhìn hình từng shot, tự chọn lần quay tốt nhất, chèn B-roll, chữ đồ hoạ, nhạc, màu — rồi mở lên timeline kèm báo cáo để bạn sửa nhanh.
         </div>
       </div>
       <button className="btn primary block" onClick={() => editor().set('dialog', 'autoEdit')}>
@@ -541,6 +554,7 @@ export function ResourcePanel() {
         )}
         {panel === 'sfx' && <SfxTab />}
         {panel === 'text' && <TextTab />}
+        {panel === 'color' && <ColorTab />}
         {panel === 'stickers' && <StickerTab />}
         {panel === 'templates' && <TemplatesTab />}
         {panel === 'effects' && <EffectsTab />}

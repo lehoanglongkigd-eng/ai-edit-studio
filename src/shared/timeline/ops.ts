@@ -4,6 +4,7 @@
  * tự động có Undo/Redo; đồng thời dùng được ở main process & unit test.
  */
 import { ASPECT_PRESETS, inferTextPosition, subtitleAnchorY } from '../aspect'
+import { isNeutralColor } from '../color'
 import { newId } from '../ids'
 import {
   TRACK_CLIP_TYPES,
@@ -11,6 +12,8 @@ import {
   type AspectRatio,
   type Asset,
   type Clip,
+  type ColorAdjust,
+  type EffectClip,
   type ImageClip,
   type Project,
   type Track,
@@ -19,7 +22,7 @@ import {
   type VideoClip,
 } from '../schema/project'
 import { clamp, frameUs } from '../time'
-import { createAudioClip, createImageClip, createTrack, createVideoClip } from './factory'
+import { createAudioClip, createEffectClip, createImageClip, createTrack, createVideoClip } from './factory'
 import { shiftKeyframes } from './keyframes'
 
 export const clipEnd = (c: { start: number; duration: number }): number => c.start + c.duration
@@ -518,4 +521,80 @@ export function snapPoints(p: Project, excludeIds: Set<string>, extra: number[] 
   }
   for (const s of p.scenes) pts.add(s.start)
   return [...pts].sort((a, b) => a - b)
+}
+
+// ───────── v1.3: MÀU TOÀN BÀI (lớp chỉnh màu phủ cả dự án) ─────────
+
+export const GRADE_TRACK_NAME = 'Màu toàn bài'
+
+export const isGradeClip = (c: Clip): c is EffectClip => c.type === 'effect' && c.effect === 'grade'
+
+/** Track hiệu ứng chứa lớp màu toàn bài (null nếu chưa có) */
+export function gradeTrack(p: Project): Track | null {
+  return p.tracks.find((t) => t.type === 'effect' && t.clips.some(isGradeClip)) ?? null
+}
+
+/** Bộ chỉnh màu toàn bài hiện tại (null = chưa chỉnh) */
+export function projectGrade(p: Project): ColorAdjust | null {
+  const c = gradeTrack(p)?.clips.find(isGradeClip)
+  return c?.color ?? null
+}
+
+/** Vị trí đúng của track màu: ngay TRÊN mọi track video (trừ sticker), DƯỚI chữ & sticker (chỉ số trong `others`) */
+function gradeTrackIndex(others: Track[]): number {
+  let lastVideo = -1
+  others.forEach((t, i) => {
+    if (t.type === 'video' && t.role !== 'sticker') lastVideo = i
+  })
+  return lastVideo + 1
+}
+
+/**
+ * Đặt/bỏ màu toàn bài: tạo (hoặc cập nhật) track hiệu ứng "Màu toàn bài" với MỘT clip 'grade' phủ hết dự án;
+ * `null` hoặc màu trung tính → gỡ bỏ lớp màu (và track của nó).
+ */
+export function setProjectGrade(p: Project, color: ColorAdjust | null): void {
+  const existing = gradeTrack(p)
+  if (!color || isNeutralColor(color)) {
+    for (const t of p.tracks) if (t.type === 'effect' && t.clips.some(isGradeClip)) t.clips = t.clips.filter((c) => !isGradeClip(c))
+    if (existing && !existing.clips.length) p.tracks = p.tracks.filter((t) => t !== existing)
+    return
+  }
+  let track = existing
+  if (!track) {
+    track = createTrack('effect', 'effect', GRADE_TRACK_NAME)
+    p.tracks.splice(gradeTrackIndex(p.tracks), 0, track)
+  }
+  // chỉ giữ một clip màu toàn bài
+  let clip = track.clips.find(isGradeClip)
+  for (const t of p.tracks) if (t.type === 'effect' && t.clips.some((c) => isGradeClip(c) && c !== clip)) t.clips = t.clips.filter((c) => !isGradeClip(c) || c === clip)
+  if (!clip) {
+    clip = createEffectClip('grade', 0, Math.max(1, projectDuration(p)))
+    clip.name = GRADE_TRACK_NAME
+    track.clips.push(clip)
+  }
+  clip.color = cloneDeep(color)
+  clip.enabled = true
+  ensureGradeSpan(p)
+}
+
+/** Giữ lớp màu toàn bài phủ đúng toàn bộ timeline & đúng tầng (gọi sau mỗi chỉnh sửa; không có màu thì bỏ qua) */
+export function ensureGradeSpan(p: Project): void {
+  const track = gradeTrack(p)
+  if (!track) return
+  const clip = track.clips.find(isGradeClip)!
+  let end = 0
+  if (p.settings.durationMode === 'fixed' && p.settings.fixedDuration) end = p.settings.fixedDuration
+  else for (const t of p.tracks) for (const c of t.clips) if (!isGradeClip(c)) end = Math.max(end, clipEnd(c))
+  if (end > 0) {
+    if (clip.start !== 0) clip.start = 0
+    if (clip.duration !== end) clip.duration = end
+  }
+  const cur = p.tracks.indexOf(track)
+  const others = p.tracks.filter((t) => t !== track)
+  const at = gradeTrackIndex(others)
+  if (at !== cur) {
+    p.tracks.splice(cur, 1)
+    p.tracks.splice(at, 0, track)
+  }
 }

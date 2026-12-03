@@ -73,6 +73,8 @@ export function openAiCompatibleAsr(cfg: { baseUrl: string; model: string; langu
 
 interface WhisperCppToken {
   text: string
+  /** xác suất token (0..1) — chỉ có với -ojf */
+  p?: number
   offsets?: { from: number; to: number }
   /** mốc DTW (đơn vị 10 ms), -1 nếu không tính */
   t_dtw?: number
@@ -166,6 +168,46 @@ export function whisperCppAsr(cfg: { binaryPath: string; modelPath: string; lang
   }
 }
 
+export interface BatchTranscript {
+  text: string
+  /** giây, tính từ đầu file wav của đoạn */
+  words: AsrWord[]
+  /** xác suất trung bình các token chữ (null = không có) */
+  meanP: number | null
+}
+
+/**
+ * Nhận lời NHIỀU đoạn âm thanh ngắn trong MỘT lần chạy whisper.cpp (nạp model một lần).
+ * Đoạn ngắn có tiếng là cách chống "bịa" hiệu quả nhất: Whisper bịa câu khuôn mẫu khi gặp khoảng lặng dài
+ * rồi bỏ luôn lời thật phía sau trong cùng cửa sổ 30 giây.
+ *  - dtw=false (mặc định): giải mã thường (flash attention bật) — ít bịa nhất; mốc từ theo token
+ *  - dtw=true: thêm -nfa -dtw để có mốc từ chính xác (dùng cho lượt "căn mốc" sau khi đã có lời đúng)
+ */
+export async function whisperCppBatch(
+  cfg: { binaryPath: string; modelPath: string; language: string },
+  wavs: string[],
+  opts: { signal?: AbortSignal; dtw?: boolean; prompt?: string } = {},
+): Promise<BatchTranscript[]> {
+  if (!wavs.length) return []
+  const lang = cfg.language || 'vi'
+  const dtw = opts.dtw ? dtwPreset(cfg.modelPath) : null
+  const args = ['-m', cfg.modelPath, '-l', lang, '-np', '-ojf', ...(dtw ? ['-nfa', '-dtw', dtw] : []), ...(opts.prompt ? ['--prompt', opts.prompt] : [])]
+  for (const w of wavs) args.push('-f', w)
+  try {
+    await run(cfg.binaryPath, args, { signal: opts.signal, timeoutMs: 3_600_000 })
+    const out: BatchTranscript[] = []
+    for (const w of wavs) {
+      const j = JSON.parse(await readFile(`${w}.json`, 'utf8')) as WhisperCppJson
+      const words = wordsFromWhisperJson(j)
+      const ps = (j.transcription ?? []).flatMap((t) => (t.tokens ?? []).filter((k) => k.text && !k.text.startsWith('[_') && typeof k.p === 'number').map((k) => k.p as number))
+      out.push({ text: (j.transcription ?? []).map((t) => t.text).join(' ').replace(/\s+/g, ' ').trim(), words, meanP: ps.length ? ps.reduce((a, b) => a + b, 0) / ps.length : null })
+    }
+    return out
+  } finally {
+    for (const w of wavs) await rm(`${w}.json`, { force: true })
+  }
+}
+
 // ---------------- TTS ----------------
 
 function execList(cmd: string, args: string[]): Promise<string> {
@@ -174,16 +216,29 @@ function execList(cmd: string, args: string[]): Promise<string> {
   })
 }
 
-/** Chọn giọng tiếng Việt có sẵn trên máy (nếu người dùng chưa chọn) */
-export async function listSystemVoices(): Promise<{ name: string; lang: string }[]> {
-  if (process.platform === 'darwin') {
-    const out = await execList('say', ['-v', '?'])
-    return out
-      .split('\n')
-      .map((l) => /^(.+?)\s{2,}([a-z]{2}_[A-Z]{2})\s+#/.exec(l))
-      .filter((m): m is RegExpExecArray => Boolean(m))
-      .map((m) => ({ name: m[1].trim(), lang: m[2] }))
+/**
+ * Đọc kết quả `say -v '?'` của macOS. Máy để ngôn ngữ tiếng Việt ghi tên kèm ngôn ngữ và chỉ cách mã vùng
+ * MỘT dấu cách: "Linh (Tiếng Việt (Việt Nam)) vi_VN    # Xin chào!…" — `say -v` chỉ nhận tên gọn "Linh",
+ * nên bỏ phần "(ngôn ngữ (vùng))" ở cuối (giữ "(Premium)", "(Enhanced)"…). Trùng tên + ngôn ngữ thì giữ một.
+ */
+export function parseSayVoices(out: string): { name: string; lang: string }[] {
+  const seen = new Set<string>()
+  const list: { name: string; lang: string }[] = []
+  for (const l of out.split('\n')) {
+    const m = /^(.+?)\s+([a-z]{2,3}_[A-Za-z0-9]{2,4})\s+#/.exec(l)
+    if (!m) continue
+    const name = m[1].replace(/\s*\([^()]*\([^()]*\)\)\s*$/, '').trim()
+    const key = `${name}|${m[2]}`
+    if (!name || seen.has(key)) continue
+    seen.add(key)
+    list.push({ name, lang: m[2] })
   }
+  return list
+}
+
+/** Giọng đọc có sẵn trên máy (để chọn giọng / tự chọn giọng tiếng Việt khi người dùng chưa chọn) */
+export async function listSystemVoices(): Promise<{ name: string; lang: string }[]> {
+  if (process.platform === 'darwin') return parseSayVoices(await execList('say', ['-v', '?']))
   if (process.platform === 'win32') {
     const ps =
       'Add-Type -AssemblyName System.Speech; (New-Object System.Speech.Synthesis.SpeechSynthesizer).GetInstalledVoices() | % { $_.VoiceInfo.Name + "|" + $_.VoiceInfo.Culture.Name }'

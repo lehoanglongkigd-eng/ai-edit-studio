@@ -14,9 +14,7 @@ import type { Asset, AudioClip, EffectClip, HslAdjust, Project, TextClip, Track,
 import { keyframeExpr } from '@shared/timeline/keyframes'
 import { clipEnd } from '@shared/timeline/ops'
 import {
-  BLUR_MAX_SIGMA_1080,
   TEXT_SLIDE_RATIO,
-  ZOOM_IN_FROM,
   fadesAlpha,
   isFrameTextAnim,
   visualSpans,
@@ -41,10 +39,11 @@ import {
   GLITCH_SHIFT,
   isMaskTransition,
   maskGeq,
-  SPIN_DEG,
-  SPIN_SCALE_FROM,
-  WHIP_BLUR_1080,
-  ZOOM_OUT_FROM,
+  motionOf,
+  POP_OVERSHOOT,
+  SHAKE_AMP,
+  SHAKE_WX,
+  SHAKE_WY,
 } from '@shared/timeline/transitions'
 
 export interface Window {
@@ -104,6 +103,10 @@ function effectFilter(c: EffectClip, ctx: { W: number; H: number; n: number; fro
     return `colorchannelmixer=rr=${rr}:rg=${rg}:rb=${rb}:gr=${gr}:gg=${gg}:gb=${gb}:br=${br}:bg=${bg}:bb=${bb}`
   }
   switch (c.effect) {
+    case 'grade':
+      // màu toàn bài: cùng công thức với chỉnh màu clip (curves + colorchannelmixer + vignette).
+      // HSL theo dải chưa áp ở lớp này (v1) — Preview cũng bỏ qua cho khớp.
+      return ffmpegColorFilters(c.color).join(',') || 'null'
     case 'blur':
       return `gblur=sigma=${N(2 + 14 * i)}`
     case 'vignette':
@@ -227,8 +230,9 @@ export function buildVideoJob(
     const srcH = asset.meta.height ?? H
     const hasScaleKf = Boolean(kf?.scale?.length)
     const inTr = span.inDur > 0 && L < c.start + span.inDur // khúc này có đoạn chuyển cảnh vào
-    const zoomTr = inTr && (span.inType === 'zoom-in' || span.inType === 'zoom-out' || span.inType === 'spin')
-    const spinTr = inTr && span.inType === 'spin'
+    const mo = motionOf(span.inType) // công thức chuyển động dùng chung với Preview
+    const zoomTr = inTr && (mo.scaleFrom !== undefined || mo.popFrom !== undefined)
+    const spinTr = inTr && Boolean(mo.rotateFrom)
     // kích thước ban đầu: nếu scale động thì dựng ở scale 1, phóng theo thời gian ở cuối chuỗi
     const rect = placeRect(srcW, srcH, W, H, layout.fit, hasScaleKf ? { ...tf, scale: 1 } : tf)
     const dw = even(rect.w)
@@ -270,27 +274,29 @@ export function buildVideoJob(
     if (kf?.rotation?.length || spinTr) {
       const hyp = even(Math.ceil(Math.hypot(dw, dh)))
       const base = kf?.rotation?.length ? `(${keyframeExpr(kf.rotation, `(t+${O})`)})` : N(tf.rotation)
-      const spin = spinTr ? `+${N(SPIN_DEG)}*pow(1-${Pin},3)` : ''
+      const spin = spinTr ? `+(${N(mo.rotateFrom!)})*pow(1-${Pin},3)` : ''
       f.push(`rotate=a='(${base}${spin})*PI/180':c=black@0:ow=${hyp}:oh=${hyp}`)
     } else if (tf.rotation % 360 !== 0) {
       const rad = N((tf.rotation * Math.PI) / 180)
       f.push(`rotate=a=${rad}:c=black@0:ow='rotw(${rad})':oh='roth(${rad})'`)
     }
-    const whip = span.inType === 'whip-left' || span.inType === 'whip-right'
-    if ((span.inType === 'blur' || whip) && inTr) {
-      // nhoè giảm dần (blur: đều 2 chiều; lia nhanh: chỉ chiều ngang)
-      const maxSigma = (whip ? WHIP_BLUR_1080 : BLUR_MAX_SIGMA_1080) * (Math.min(W, H) / 1080)
+    if (mo.blur && inTr) {
+      // nhoè giảm dần (đều 2 chiều, hoặc chỉ theo hướng lia)
+      const dir = mo.blur.dir
+      const maxSigma = mo.blur.sigma * (Math.min(W, H) / 1080)
+      const sh = (sg: number): number => (dir === 'v' ? 0.01 : sg)
+      const sv = (sg: number): number => (dir === 'h' ? 0.01 : sg)
       const steps = Math.max(2, Math.round(span.inDur / fUs))
       const cmds: string[] = []
       for (let i = 0; i <= steps; i++) {
         const at = (t0 + (span.inDur * i) / steps) / 1e6
         const sg = Math.max(0.01, maxSigma * (1 - i / steps))
-        cmds.push(`${N(Math.max(0, at))} gblur@bl${k} sigma ${N(sg)}, gblur@bl${k} sigmaV ${N(whip ? 0.01 : sg)}`)
+        cmds.push(`${N(Math.max(0, at))} gblur@bl${k} sigma ${N(sh(sg))}, gblur@bl${k} sigmaV ${N(sv(sg))}`)
       }
       f.push(`sendcmd=c='${cmds.join(';')}'`)
-      f.push(`gblur@bl${k}=sigma=${N(maxSigma)}:sigmaV=${N(whip ? 0.01 : maxSigma)}:enable='between(t,${S(t0)},${S(t0 + span.inDur)})'`)
+      f.push(`gblur@bl${k}=sigma=${N(sh(maxSigma))}:sigmaV=${N(sv(maxSigma))}:enable='between(t,${S(t0)},${S(t0 + span.inDur)})'`)
     }
-    if (span.inType === 'glitch' && inTr) {
+    if (mo.glitch && inTr) {
       // lệch kênh đỏ/xanh giảm dần
       const maxPx = Math.max(1, Math.round(GLITCH_SHIFT * W))
       const steps = Math.max(2, Math.round(span.inDur / fUs))
@@ -307,9 +313,9 @@ export function buildVideoJob(
     if (inTr && fadesAlpha(span.inType)) {
       f.push(`fade=t=in:st=${S(t0)}:d=${S(span.inDur)}:alpha=1`)
     }
-    if (inTr && span.inType === 'flash') {
-      // loé sáng: hình mới hiện ra từ trắng (giống lớp trắng mờ dần ở Preview)
-      f.push(`fade=t=in:st=${S(t0)}:d=${S(span.inDur)}:color=white`)
+    if (inTr && mo.flash) {
+      // loé sáng/chớp: hình mới hiện ra từ một màu (giống lớp màu mờ dần ở Preview)
+      f.push(`fade=t=in:st=${S(t0)}:d=${S(span.inDur)}:color=0x${mo.flash.replace('#', '')}`)
     }
     if (span.outFade > 0 && b > clipEnd(c) - span.outFade) {
       f.push(`fade=t=out:st=${S(clipEnd(c) - span.outFade - L)}:d=${S(span.outFade)}:alpha=1`)
@@ -318,7 +324,7 @@ export function buildVideoJob(
       const P = `clip((T-${S(t0)})/${S(span.inDur)},0,1)`
       const cond = maskGeq(span.inType, P)
       f.push('format=gbrap')
-      f.push(`geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':a='alpha(X,Y)*${cond}':enable='between(t,${S(t0)},${S(t0 + span.inDur)})'`)
+      f.push(`geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':a='alpha(X,Y)*gt(${cond},0)':enable='between(t,${S(t0)},${S(t0 + span.inDur)})'`)
     }
     let label = `l${k}`
     lines.push(`[${k}:v]${f.join(',')}[${label}]`)
@@ -328,9 +334,12 @@ export function buildVideoJob(
     if (hasScaleKf) scaleParts.push(`(${keyframeExpr(kf!.scale!, `(t+${O})`)})`)
     if (zoomTr) {
       const e = `pow(1-${Pin},3)`
-      if (span.inType === 'zoom-in') scaleParts.push(`(1+${N(ZOOM_IN_FROM - 1)}*${e})`)
-      else if (span.inType === 'zoom-out') scaleParts.push(`(1-${N(1 - ZOOM_OUT_FROM)}*${e})`)
-      else scaleParts.push(`(1-${N(1 - SPIN_SCALE_FROM)}*${e})`)
+      if (mo.scaleFrom !== undefined) scaleParts.push(`(1-(${N(1 - mo.scaleFrom)})*${e})`)
+      if (mo.popFrom !== undefined) {
+        // easeOutBack — cùng công thức backOut() ở Preview
+        const q = `(${Pin}-1)`
+        scaleParts.push(`(${N(mo.popFrom)}+${N(1 - mo.popFrom)}*(1+${N(POP_OVERSHOOT + 1)}*${q}*${q}*${q}+${N(POP_OVERSHOOT)}*${q}*${q}))`)
+      }
     }
     const post: string[] = []
     if (scaleParts.length) {
@@ -347,18 +356,31 @@ export function buildVideoJob(
     const cy = kf?.y?.length ? `(${keyframeExpr(kf.y, `(t-${T0})`, (v) => v * H)})` : N(tf.y * H)
     let x = `${cx}-w/2`
     let y = `${cy}-h/2`
-    if (span.inDur > 0 && span.inType.startsWith('slide')) {
+    const mv = mo.slide ?? mo.push
+    if (span.inDur > 0 && mv) {
       const e = `pow(1-clip((t-${T0})/${S(span.inDur)},0,1),3)`
-      if (span.inType === 'slide-left') x += `+W*${e}`
-      if (span.inType === 'slide-right') x += `-W*${e}`
-      if (span.inType === 'slide-up') y += `+H*${e}`
-      if (span.inType === 'slide-down') y += `-H*${e}`
+      if (mv[0]) x += `+W*(${N(mv[0])})*${e}`
+      if (mv[1]) y += `+H*(${N(mv[1])})*${e}`
     }
-    if (span.inDur > 0 && (span.inType === 'whip-left' || span.inType === 'whip-right')) {
+    if (span.inDur > 0 && mo.whip) {
       const e = `pow(1-clip((t-${T0})/${S(span.inDur)},0,1),4)`
-      x += span.inType === 'whip-left' ? `+W*${e}` : `-W*${e}`
+      if (mo.whip[0]) x += `+W*(${N(mo.whip[0])})*${e}`
+      if (mo.whip[1]) y += `+H*(${N(mo.whip[1])})*${e}`
     }
-    if (span.inDur > 0 && span.inType === 'glitch') {
+    if (span.inDur > 0 && mo.shake) {
+      // rung lắc theo thời gian tuyệt đối, tắt dần theo easeOutCubic (giống Preview)
+      const e = `pow(1-clip((t-${T0})/${S(span.inDur)},0,1),3)`
+      x += `+W*${N(SHAKE_AMP)}*${e}*sin((t+${S(win.from)})*${SHAKE_WX})`
+      y += `+H*${N(SHAKE_AMP)}*${e}*cos((t+${S(win.from)})*${SHAKE_WY})`
+    }
+    if (span.outPush && b > clipEnd(c)) {
+      // bị clip kế tiếp đẩy ra khỏi khung (push-*)
+      const Te = S(clipEnd(c) - win.from)
+      const q = `(1-pow(1-clip((t-${Te})/${S(span.outPush.dur)},0,1),3))`
+      if (span.outPush.dx) x += `+W*(${N(span.outPush.dx)})*${q}`
+      if (span.outPush.dy) y += `+H*(${N(span.outPush.dy)})*${q}`
+    }
+    if (span.inDur > 0 && mo.glitch) {
       // rung ngang theo thời gian tuyệt đối (giống Preview)
       x += `+W*${N(GLITCH_JITTER)}*(1-clip((t-${T0})/${S(span.inDur)},0,1))*sin((t+${S(win.from)})*${GLITCH_FREQ})*lt(t-${T0},${S(span.inDur)})`
     }

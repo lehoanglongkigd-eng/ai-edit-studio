@@ -24,7 +24,8 @@ export async function buildTextOverlays(p: Project): Promise<TextOverlay[]> {
   for (const t of p.tracks) {
     if (t.type !== 'text' || t.hidden) continue
     for (const c of t.clips) {
-      if (c.type !== 'text' || !c.enabled || !c.text.trim()) continue
+      // bộ đếm có thể để chữ rỗng (chỉ hiện con số) → vẫn phải xuất
+      if (c.type !== 'text' || !c.enabled || (!c.text.trim() && !c.counter)) continue
       out.push(exportTextOverlay(c, W, H, ar, fps))
       // nhường luồng giao diện khi có nhiều chữ động
       if (out.length % 20 === 0) await new Promise((r) => setTimeout(r, 0))

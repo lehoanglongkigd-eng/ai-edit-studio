@@ -1,0 +1,431 @@
+/**
+ * ĐỒ HOẠ CHỮ CHO BỘ NÃO DỰNG — biến một `Graphic` của EDL thành các clip chữ (TextClip) đã định kiểu
+ * và định vị theo ô (trên / giữa / dưới) cho cả 9:16 lẫn 16:9. Hàm thuần, TẤT ĐỊNH (id theo `idPrefix`),
+ * chạy được ở main (bộ não) và renderer. Hoạt ảnh (gạch giá chạy, hiện dần, bộ đếm) do trình vẽ chữ
+ * dùng chung Preview/Export thực hiện — xem `textFrameParams` trong render-model.
+ */
+import { fontCssById } from '../fonts'
+import { hashString } from '../ids'
+import { brandFontCss, type BrandKit } from '../library'
+import type { AspectRatio, TextAnimation, TextClip, TextKind, TextStyle, WordTiming } from '../schema/project'
+import { sec } from '../time'
+import { createTextClip, defaultTextStyle } from '../timeline/factory'
+import { formatVnd } from '../timeline/render-model'
+import type { Graphic } from './edl'
+import { NO_STROKE } from './text-presets'
+
+export { formatVnd }
+
+export interface GraphicContext {
+  /** µs trên timeline */
+  start: number
+  /** µs */
+  duration: number
+  aspect: AspectRatio
+  slot: 'top' | 'middle' | 'lower'
+  /** bộ nhận diện (phông/màu) */
+  brand?: BrandKit | null
+  /** mốc từ (µs, tính từ `start`) — để hiện dần khớp lời đọc */
+  words?: WordTiming[]
+  sceneId?: string
+  /** tiền tố id clip (ổn định giữa các lần dựng) */
+  idPrefix?: string
+}
+
+// ───────── bố cục ─────────
+
+/** Cỡ chữ tính theo cạnh ngắn = 1080 → chiều cao khung theo cùng đơn vị */
+const frameH = (ar: AspectRatio): number => (ar === '9:16' ? 1920 : 1080)
+const dy = (ar: AspectRatio, px: number): number => px / frameH(ar)
+
+/** Tâm dọc của ô đồ hoạ — ô dưới nằm TRÊN vùng phụ đề (9:16: 0.7 · 16:9: 0.86) */
+export function graphicSlotY(ar: AspectRatio, slot: GraphicContext['slot']): number {
+  if (slot === 'top') return ar === '9:16' ? 0.22 : 0.17
+  if (slot === 'lower') return ar === '9:16' ? 0.57 : 0.66
+  return ar === '9:16' ? 0.46 : 0.5
+}
+
+/** Xếp chồng các khối (cao theo px@1080) quanh tâm y0, cách nhau `gap` px → tâm dọc từng khối (cả cụm dời vào trong khung) */
+function stack(ar: AspectRatio, y0: number, heights: number[], gap = 14): number[] {
+  const total = heights.reduce((a, h) => a + h, 0) + gap * Math.max(0, heights.length - 1)
+  const half = dy(ar, total / 2)
+  const yc = Math.min(Math.max(y0, 0.06 + half), 0.94 - half)
+  let top = -total / 2
+  return heights.map((h) => {
+    const c = top + h / 2
+    top += h + gap
+    return yc + dy(ar, c)
+  })
+}
+
+/** Chiều cao ước lượng của một khối chữ (px@1080) */
+const blockH = (st: TextStyle, lines = 1): number => st.fontSize * st.lineHeight * lines + (st.background ? st.background.padding * 2 : 0)
+
+const clampY = (y: number): number => Math.min(0.92, Math.max(0.08, y))
+
+// ───────── phông & màu theo thương hiệu ─────────
+
+interface Look {
+  head: string
+  headW: number
+  body: string
+  /** phông số (giá, bộ đếm) */
+  num: string
+  numW: number
+  primary: string
+  onPrimary: string
+  accent: string
+}
+
+function lookOf(b?: BrandKit | null): Look {
+  if (b) {
+    const head = brandFontCss(b.heading, fontCssById(b.heading.fallbackId))
+    return {
+      head,
+      headW: b.heading.weight ?? 900,
+      body: brandFontCss(b.body, fontCssById(b.body.fallbackId)),
+      num: head,
+      numW: b.heading.weight ?? 900,
+      primary: b.primary,
+      onPrimary: b.textOnPrimary ?? '#FFFFFF',
+      accent: b.accent ?? '#FFE14D',
+    }
+  }
+  return {
+    head: fontCssById('montserrat'),
+    headW: 900,
+    body: fontCssById('be-vietnam-pro'),
+    num: fontCssById('anton'),
+    numW: 400,
+    primary: '#E11D2E',
+    onPrimary: '#FFFFFF',
+    accent: '#FFE14D',
+  }
+}
+
+const SOFT_SHADOW = { color: 'rgba(0,0,0,0.5)', blur: 14, offsetX: 0, offsetY: 4 }
+
+function style(ar: AspectRatio, kind: TextKind, patch: Partial<TextStyle>): TextStyle {
+  const out: TextStyle = { ...defaultTextStyle(kind), maxWidth: ar === '9:16' ? 0.86 : 0.62, ...patch }
+  // bỏ khoá undefined (VD: shadow: undefined = không đổ bóng) để JSON gọn
+  for (const k of Object.keys(out) as (keyof TextStyle)[]) if (out[k] === undefined) delete out[k]
+  return out
+}
+
+/** Cỡ chữ theo độ dài (chữ dài → nhỏ lại để không quá 2–3 dòng) */
+const sizeFor = (text: string, big: number, mid: number, small: number): number => (text.length <= 16 ? big : text.length <= 32 ? mid : small)
+
+// ───────── tiện ích ─────────
+
+/** Giá tiền: số < 1000 coi là nghìn đồng (900 → 900.000đ) — không có giá bán nào dưới 1.000đ */
+const vnd = (n: number): number => (n > 0 && n < 1000 ? n * 1000 : n)
+const priceText = (n: number): string => (n >= 10_000 && n % 1000 === 0 ? formatVnd(n, 'k') : formatVnd(n, 'full'))
+
+const norm = (s: string): string =>
+  s
+    .normalize('NFD')
+    .replace(/[̀-ͯ]/g, '')
+    .replace(/[đĐ]/g, 'd')
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, '')
+
+/** Khớp mốc lời đọc vào từng từ của chữ (theo thứ tự, cho phép lệch vài từ); null nếu khớp quá ít */
+function syncWords(text: string, words: WordTiming[] | undefined, duration: number): WordTiming[] | undefined {
+  const tokens = text.split(/\s+/).filter(Boolean)
+  const ws = (words ?? []).filter((w) => w.end > 0 && w.start < duration).sort((a, b) => a.start - b.start)
+  if (!tokens.length || !ws.length) return undefined
+  const hit: (WordTiming | null)[] = tokens.map(() => null)
+  if (tokens.length === ws.length) for (let i = 0; i < tokens.length; i++) hit[i] = ws[i]
+  else {
+    let cur = 0
+    tokens.forEach((tok, i) => {
+      const nt = norm(tok)
+      for (let j = cur; j < Math.min(ws.length, cur + 6); j++) {
+        if (nt && norm(ws[j].text) === nt) {
+          hit[i] = ws[j]
+          cur = j + 1
+          return
+        }
+      }
+    })
+    if (hit.filter(Boolean).length * 2 < tokens.length) return undefined
+  }
+  const out: WordTiming[] = []
+  let last = 0
+  tokens.forEach((t, i) => {
+    let s = hit[i]?.start
+    if (s === undefined) s = hit.slice(i + 1).find((h) => h)?.start ?? last
+    const start = Math.max(last, Math.min(duration - 1, Math.max(0, Math.round(s))))
+    const end = Math.max(start + 1, Math.min(duration, Math.round(hit[i]?.end ?? start + 1)))
+    out.push({ text: t, start, end })
+    last = start
+  })
+  return out
+}
+
+// ───────── nhãn ─────────
+
+const short = (s: string, n = 28): string => {
+  const t = s.replace(/\s+/g, ' ').trim()
+  return t.length > n ? `${t.slice(0, n - 1)}…` : t
+}
+
+const COUNT_UNIT: Record<'sec' | 'days' | 'hms', string> = { sec: 'giây', days: 'ngày', hms: 'giờ' }
+
+/** Nhãn ngắn (tiếng Việt) cho báo cáo dựng — VD: "Giá 1.590K → 900K" */
+export function graphicLabel(g: Graphic): string {
+  switch (g.kind) {
+    case 'headline':
+      return `Tiêu đề "${short(g.text)}"`
+    case 'price': {
+      const nw = priceText(vnd(g.new))
+      return g.old !== undefined ? `Giá ${priceText(vnd(g.old))} → ${nw}` : `Giá ${nw}`
+    }
+    case 'code':
+      return `Mã ${g.code}`
+    case 'datetime':
+      return `Lịch ${g.date}${g.time ? ` ${g.time}` : ''}`
+    case 'cta':
+      return `Kêu gọi "${short(g.text)}"`
+    case 'list':
+      return `Danh sách ${g.items.length} mục`
+    case 'voucher':
+      return `Voucher ${g.values.join(', ')}`
+    case 'countdown':
+      return `Đếm ngược ${g.from} → ${g.to} ${COUNT_UNIT[g.unit]}`
+    case 'keyword':
+      return `Từ khoá "${short(g.text)}"`
+    case 'endcard':
+      return g.text ? `Màn kết "${short(g.text)}"` : 'Màn kết'
+  }
+}
+
+// ───────── dựng ─────────
+
+interface Part {
+  text: string
+  kind: TextKind
+  style: TextStyle
+  y: number
+  /** trễ so với đầu đồ hoạ (µs) */
+  delay?: number
+  animIn?: TextAnimation
+  extra?: Partial<Pick<TextClip, 'reveal' | 'counter' | 'words'>>
+}
+
+const POP = (): TextAnimation => ({ type: 'pop', duration: sec(0.3) })
+const FADE = (d = 0.2): TextAnimation => ({ type: 'fade', duration: sec(d) })
+
+/** Biến đồ hoạ EDL thành clip chữ (đã định kiểu/định vị), nằm gọn trong ctx.start..start+duration */
+export function buildGraphic(g: Graphic, ctx: GraphicContext): TextClip[] {
+  const ar = ctx.aspect
+  const L = lookOf(ctx.brand)
+  const y0 = graphicSlotY(ar, ctx.slot)
+  const parts: Part[] = []
+
+  switch (g.kind) {
+    case 'price': {
+      const label = g.label?.trim()
+      const st = {
+        label: style(ar, 'caption', { fontFamily: L.body, fontWeight: 900, fontSize: 42, uppercase: true, color: L.onPrimary, stroke: NO_STROKE, shadow: undefined, background: { color: L.primary, padding: 12, radius: 8 } }),
+        old: style(ar, 'caption', {
+          fontFamily: L.num,
+          fontWeight: L.numW,
+          fontSize: 66,
+          lineHeight: 1.1,
+          color: '#E5E7EB',
+          stroke: { color: '#000000', width: 5 },
+          shadow: SOFT_SHADOW,
+          strike: { color: '#FF2D2D', width: 7, animUs: sec(0.4) },
+        }),
+        new: style(ar, 'title', { fontFamily: L.num, fontWeight: L.numW, fontSize: 150, lineHeight: 1.05, color: L.accent, stroke: { color: L.primary, width: 12 }, shadow: { color: 'rgba(0,0,0,0.6)', blur: 14, offsetX: 0, offsetY: 6 } }),
+        code: style(ar, 'caption', { fontFamily: L.body, fontWeight: 900, fontSize: 38, uppercase: true, color: '#111111', stroke: NO_STROKE, shadow: undefined, background: { color: '#FFFFFF', padding: 10, radius: 8 } }),
+      }
+      const rows: { key: keyof typeof st; text: string }[] = []
+      if (label) rows.push({ key: 'label', text: label })
+      if (g.old !== undefined && g.old > 0) rows.push({ key: 'old', text: priceText(vnd(g.old)) })
+      rows.push({ key: 'new', text: priceText(vnd(g.new)) })
+      if (g.code?.trim()) rows.push({ key: 'code', text: /^mã\b/i.test(g.code.trim()) ? g.code.trim() : `MÃ ${g.code.trim()}` })
+      const ys = stack(ar, y0, rows.map((r) => blockH(st[r.key])))
+      const hasOld = rows.some((r) => r.key === 'old')
+      rows.forEach((r, i) => {
+        if (r.key === 'new') parts.push({ text: r.text, kind: 'title', style: st.new, y: ys[i], delay: hasOld ? sec(0.35) : 0, animIn: POP() })
+        else if (r.key === 'old') parts.push({ text: r.text, kind: 'caption', style: st.old, y: ys[i], animIn: FADE(0.15) })
+        else parts.push({ text: r.text, kind: 'caption', style: st[r.key], y: ys[i], delay: r.key === 'code' && hasOld ? sec(0.5) : 0, animIn: FADE() })
+      })
+      break
+    }
+    case 'headline': {
+      const text = g.text.trim()
+      const words = text.split(/\s+/).filter(Boolean)
+      const nums = words.map((w, i) => (/\d/.test(w) ? i : -1)).filter((i) => i >= 0)
+      const st = style(ar, 'title', {
+        fontFamily: L.head,
+        fontWeight: L.headW,
+        fontSize: sizeFor(text, 100, 84, 68),
+        lineHeight: 1.12,
+        uppercase: true,
+        color: '#FFFFFF',
+        stroke: { color: '#000000', width: 10 },
+        shadow: SOFT_SHADOW,
+        ...(nums.length ? { emphasis: { words: nums, color: L.accent } } : {}),
+      })
+      parts.push({ text, kind: 'title', style: st, y: y0, animIn: POP() })
+      break
+    }
+    case 'keyword': {
+      const text = g.text.trim()
+      const st = style(ar, 'title', {
+        fontFamily: L.head,
+        fontWeight: L.headW,
+        fontSize: sizeFor(text, 112, 88, 70),
+        lineHeight: 1.1,
+        uppercase: true,
+        color: L.accent,
+        stroke: { color: '#000000', width: 11 },
+        shadow: SOFT_SHADOW,
+      })
+      const extra: Part['extra'] = {}
+      if (g.reveal !== 'none') extra.reveal = { unit: g.reveal }
+      if (g.reveal === 'word') {
+        const w = syncWords(text, ctx.words, ctx.duration)
+        if (w) extra.words = w
+      }
+      parts.push({ text, kind: 'title', style: st, y: y0, animIn: g.reveal === 'none' ? POP() : FADE(0.12), extra })
+      break
+    }
+    case 'list': {
+      const items = g.items.map((s) => s.trim()).filter(Boolean)
+      const chips = g.reveal === 'item'
+      const text = items.map((s) => (chips ? s : `• ${s}`)).join('\n')
+      const st = style(ar, 'caption', {
+        fontFamily: L.body,
+        fontWeight: 700,
+        fontSize: ar === '9:16' ? 52 : 46,
+        lineHeight: 1.25,
+        align: 'left',
+        maxWidth: ar === '9:16' ? 0.82 : 0.56,
+        color: '#FFFFFF',
+        stroke: NO_STROKE,
+        shadow: undefined,
+        background: { color: 'rgba(0,0,0,0.62)', padding: 14, radius: 12 },
+      })
+      parts.push({ text, kind: 'caption', style: st, y: y0, animIn: FADE(), extra: chips ? { reveal: { unit: 'item' } } : {} })
+      break
+    }
+    case 'voucher': {
+      const vals = g.values.map((v) => v.trim()).filter(Boolean)
+      const text = vals.map((v) => (/voucher|giảm|mã|freeship|%/i.test(v) ? v : `VOUCHER ${v}`)).join('\n')
+      const st = style(ar, 'caption', {
+        fontFamily: L.head,
+        fontWeight: L.headW,
+        fontSize: 56,
+        lineHeight: 1.2,
+        uppercase: true,
+        color: L.onPrimary,
+        stroke: NO_STROKE,
+        shadow: undefined,
+        background: { color: L.primary, padding: 16, radius: 40 },
+      })
+      parts.push({ text, kind: 'caption', style: st, y: y0, animIn: POP(), extra: vals.length > 1 ? { reveal: { unit: 'item' } } : {} })
+      break
+    }
+    case 'countdown': {
+      const format = g.unit === 'sec' ? 'int' : g.unit === 'days' ? 'days' : 'hh:mm:ss'
+      const st = style(ar, 'title', {
+        fontFamily: L.num,
+        fontWeight: L.numW,
+        fontSize: g.unit === 'sec' ? 160 : g.unit === 'days' ? 110 : 112,
+        lineHeight: 1.05,
+        uppercase: true,
+        color: '#FFFFFF',
+        stroke: { color: L.primary, width: 10 },
+        shadow: SOFT_SHADOW,
+        ...(g.unit === 'hms' ? { stroke: NO_STROKE, shadow: undefined, background: { color: 'rgba(0,0,0,0.65)', padding: 18, radius: 16 } } : {}),
+      })
+      parts.push({ text: g.unit === 'days' ? 'CÒN {n} NGÀY' : '{n}', kind: 'title', style: st, y: y0, animIn: POP(), extra: { counter: { from: g.from, to: g.to, format } } })
+      break
+    }
+    case 'datetime': {
+      const time = g.time?.trim().replace(/\s*[-–—]\s*/g, ' – ')
+      const text = time ? `${g.date.trim()} • ${time}` : g.date.trim()
+      const st = style(ar, 'caption', {
+        fontFamily: L.head,
+        fontWeight: L.headW,
+        fontSize: 64,
+        lineHeight: 1.15,
+        uppercase: true,
+        color: L.onPrimary,
+        stroke: NO_STROKE,
+        shadow: SOFT_SHADOW,
+        background: { color: L.primary, padding: 20, radius: 16 },
+      })
+      parts.push({ text, kind: 'caption', style: st, y: y0, animIn: POP() })
+      break
+    }
+    case 'cta': {
+      const st = style(ar, 'title', {
+        fontFamily: L.head,
+        fontWeight: L.headW,
+        fontSize: 72,
+        uppercase: true,
+        letterSpacing: 2,
+        color: L.onPrimary,
+        stroke: NO_STROKE,
+        shadow: undefined,
+        background: { color: L.primary, padding: 24, radius: 60 },
+      })
+      parts.push({ text: g.text.trim(), kind: 'title', style: st, y: y0, animIn: POP() })
+      break
+    }
+    case 'code': {
+      const code = g.code.trim()
+      const text = g.label?.trim() ? `${g.label.trim()} ${code}` : /^mã\b/i.test(code) ? code : `MÃ ${code}`
+      const st = style(ar, 'caption', {
+        fontFamily: L.body,
+        fontWeight: 900,
+        fontSize: 42,
+        uppercase: true,
+        color: '#111111',
+        stroke: NO_STROKE,
+        shadow: SOFT_SHADOW,
+        background: { color: '#FFFFFF', padding: 12, radius: 8 },
+      })
+      parts.push({ text, kind: 'caption', style: st, y: y0, animIn: FADE() })
+      break
+    }
+    case 'endcard': {
+      const text = (g.text ?? ctx.brand?.slogan ?? '').trim()
+      if (!text) break
+      // logo (ảnh) do trình dựng đặt ở tâm ô → chữ nằm ngay dưới logo
+      const y = g.logo ? y0 + (ar === '9:16' ? 0.12 : 0.18) : y0
+      const st = style(ar, 'title', { fontFamily: L.head, fontWeight: L.headW, fontSize: sizeFor(text, 76, 64, 52), letterSpacing: 1, color: '#FFFFFF', stroke: NO_STROKE, shadow: SOFT_SHADOW })
+      parts.push({ text, kind: 'title', style: st, y, animIn: FADE(0.4) })
+      break
+    }
+  }
+
+  const label = graphicLabel(g)
+  const prefix = ctx.idPrefix ?? `gfx_${hashString(`${JSON.stringify(g)}@${ctx.start}`).toString(36)}`
+  const total = Math.max(1, Math.round(ctx.duration))
+  return parts
+    .filter((pt) => pt.text.trim())
+    .map((pt, i) => {
+      const delay = Math.min(Math.round(pt.delay ?? 0), Math.floor(total * 0.4))
+      const duration = Math.max(1, total - delay)
+      const c = createTextClip(pt.text, Math.round(ctx.start) + delay, { kind: pt.kind, aspectRatio: ar, duration })
+      c.id = `${prefix}-${i}`
+      c.name = label
+      c.style = pt.style
+      c.transform = { ...c.transform, x: 0.5, y: clampY(pt.y) }
+      const ain = pt.animIn ?? FADE()
+      c.animationIn = { ...ain, duration: Math.max(1, Math.min(ain.duration, Math.floor(duration / 2))) }
+      c.animationOut = { type: 'fade', duration: Math.max(1, Math.min(sec(0.2), Math.floor(duration / 4))) }
+      if (ctx.sceneId) c.sceneId = ctx.sceneId
+      c.ai = { generated: true, reason: label }
+      if (pt.extra?.reveal) c.reveal = pt.extra.reveal
+      if (pt.extra?.counter) c.counter = pt.extra.counter
+      if (pt.extra?.words) c.words = pt.extra.words
+      return c
+    })
+}

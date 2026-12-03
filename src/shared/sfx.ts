@@ -6,7 +6,7 @@
 
 import type { Project } from './schema/project'
 
-export type SfxGroup = 'Chuyển cảnh' | 'Nút & giao diện' | 'Nhấn mạnh' | 'Vui nhộn' | 'Đời thường'
+export type SfxGroup = 'Chuyển cảnh' | 'Nút & giao diện' | 'Nhấn mạnh' | 'Vui nhộn' | 'Game 8-bit' | 'Đời thường'
 
 export interface SfxDef {
   id: string
@@ -30,6 +30,10 @@ const note = (f: number, t0: number, k: number, amp = 1): string =>
   `${amp}*gte(t,${t0})*sin(2*PI*${f}*(t-${t0}))*exp(-${k}*(t-${t0}))*min(1,(t-${t0})*400)`
 /** quét cao độ tuyến tính f0 → f1 trong d giây (pha = tích phân tần số) */
 const sweep = (f0: number, f1: number, d: number): string => `sin(2*PI*(${f0}*t+${(f1 - f0) / (2 * d)}*t*t))`
+/** bao hình chuông bắt đầu ở t0, dài d giây */
+const bellAt = (t0: number, d: number): string => `between(t,${t0},${t0 + d})*pow(sin(PI*(t-${t0})/${d}),2)`
+/** sóng vuông 8-bit tần số f, bật trong [a, b] */
+const sq = (f: number, a: number, b: number): string => `sgn(sin(2*PI*${f}*t))*between(t,${a},${b})`
 
 export const SFX: SfxDef[] = [
   // ── Chuyển cảnh
@@ -40,6 +44,13 @@ export const SFX: SfxDef[] = [
   { id: 'drop', label: 'Downlifter (hạ xuống)', group: 'Chuyển cảnh', dur: 1.5, exprs: `(0.6*${sweep(1200, 90, 1.5)}+0.4*${N(0)})*pow(1-t/1.5,1.5)*min(1,t*80)`, filters: ['lowpass=f=5000'] },
   { id: 'glitch', label: 'Glitch', group: 'Chuyển cảnh', dur: 0.45, exprs: `(0.5*sgn(sin(2*PI*(150+220*mod(floor(t*25)*7,5))*t))*gt(mod(floor(t*40),3),0)+0.35*${N(0)}*lt(mod(floor(t*30),4),1))*min(1,(0.45-t)*40)`, filters: ['acrusher=bits=6:mix=0.5:mode=lin'] },
   { id: 'page', label: 'Lật trang', group: 'Chuyển cảnh', dur: 0.4, exprs: `${N(0)}*${bell(0.4)}*(0.6+0.4*sin(2*PI*14*t))`, filters: ['highpass=f=1500', 'lowpass=f=8000'] },
+  { id: 'whoosh-double', label: 'Whoosh kép', group: 'Chuyển cảnh', dur: 0.75, exprs: `${N(0)}*(${bellAt(0, 0.35)}+0.8*${bellAt(0.32, 0.4)})`, filters: ['highpass=f=350', 'lowpass=f=3800'] },
+  { id: 'swipe', label: 'Vuốt màn hình', group: 'Chuyển cảnh', dur: 0.22, exprs: `${N(0)}*${bell(0.22)}*(1.3-t/0.22)`, filters: ['highpass=f=1800', 'lowpass=f=9000'] },
+  { id: 'reverse', label: 'Hút ngược', group: 'Chuyển cảnh', dur: 1.2, exprs: `${N(0)}*pow(t/1.2,3)*min(1,(1.2-t)*60)`, filters: ['highpass=f=2500', 'lowpass=f=12000'] },
+  { id: 'tape-stop', label: 'Dừng băng', group: 'Chuyển cảnh', dur: 0.8, exprs: `(0.6*sin(2*PI*(300*t-170*t*t))+0.25*sin(4*PI*(300*t-170*t*t)))*(1-t/0.8)*min(1,t*300)`, filters: ['lowpass=f=2500'] },
+  { id: 'zoom', label: 'Zoom vèo', group: 'Chuyển cảnh', dur: 0.5, exprs: `(0.5*${sweep(200, 2200, 0.5)}+0.5*${N(0)})*${bell(0.5)}`, filters: ['highpass=f=150', 'lowpass=f=6000'] },
+  { id: 'riser-short', label: 'Riser ngắn', group: 'Chuyển cảnh', dur: 1.0, exprs: `(${N(0)}*0.5+0.5*${sweep(300, 1800, 1)})*pow(t,2)*min(1,(1-t)*40)`, filters: ['highpass=f=200'] },
+  { id: 'cine-hit', label: 'Cinematic hit', group: 'Chuyển cảnh', dur: 1.4, exprs: `0.9*sin(2*PI*(42*t+4*(1-exp(-10*t))))*exp(-2.2*t)+0.5*${N(0)}*exp(-9*t)+0.25*${N(1)}*exp(-2*t)`, filters: ['lowpass=f=1800'] },
 
   // ── Nút & giao diện
   { id: 'pop', label: 'Pop', group: 'Nút & giao diện', dur: 0.15, exprs: `sin(2*PI*(300*t+25.7*(1-exp(-35*t))))*exp(-30*t)*min(1,t*800)` },
@@ -49,6 +60,13 @@ export const SFX: SfxDef[] = [
   { id: 'success', label: 'Thành công', group: 'Nút & giao diện', dur: 0.9, exprs: `${note(523, 0, 7, 0.8)}+${note(659, 0.1, 7, 0.8)}+${note(784, 0.2, 5, 0.8)}+${note(1568, 0.2, 6, 0.2)}` },
   { id: 'wrong', label: 'Sai / Buzzer', group: 'Nút & giao diện', dur: 0.7, exprs: `(sgn(sin(2*PI*150*t))+sgn(sin(2*PI*156*t)))*0.3*min(1,t*200)*min(1,(0.7-t)*20)`, filters: ['lowpass=f=1800'] },
   { id: 'typing', label: 'Gõ phím', group: 'Nút & giao diện', dur: 1.6, exprs: `${N(0)}*exp(-mod(t+0.03*sin(t*37),0.13)*260)*(0.6+0.4*sin(t*23))`, filters: ['highpass=f=1800', 'lowpass=f=9000'] },
+  { id: 'tap', label: 'Chạm nhẹ', group: 'Nút & giao diện', dur: 0.06, exprs: `sin(2*PI*1800*t)*exp(-120*t)+0.3*${N(0)}*exp(-300*t)` },
+  { id: 'toggle', label: 'Bật công tắc', group: 'Nút & giao diện', dur: 0.14, exprs: `sin(2*PI*1500*t)*exp(-180*t)+gte(t,0.07)*sin(2*PI*2200*(t-0.07))*exp(-180*(t-0.07))`, filters: ['highpass=f=600'] },
+  { id: 'message', label: 'Tin nhắn đến', group: 'Nút & giao diện', dur: 0.5, exprs: `${note(1046, 0, 12)}+${note(1568, 0.09, 10)}` },
+  { id: 'level-up', label: 'Lên cấp', group: 'Nút & giao diện', dur: 0.6, exprs: `0.35*(${sq(523, 0, 0.08)}+${sq(659, 0.08, 0.16)}+${sq(784, 0.16, 0.24)}+sgn(sin(2*PI*1046*t))*gte(t,0.24)*exp(-6*(t-0.24)))`, filters: ['lowpass=f=5000'] },
+  { id: 'error-soft', label: 'Lỗi nhẹ', group: 'Nút & giao diện', dur: 0.5, exprs: `${note(494, 0, 9, 0.8)}+${note(370, 0.14, 7, 0.8)}` },
+  { id: 'scroll', label: 'Cuộn trang', group: 'Nút & giao diện', dur: 0.5, exprs: `${N(0)}*exp(-mod(t,0.05)*400)*(1-t/0.5)`, filters: ['highpass=f=2500', 'lowpass=f=9000'] },
+  { id: 'focus-beep', label: 'Bíp lấy nét', group: 'Nút & giao diện', dur: 0.25, exprs: `0.6*sin(2*PI*2100*t)*(between(t,0,0.05)+between(t,0.12,0.17))` },
 
   // ── Nhấn mạnh
   { id: 'ding', label: 'Ding', group: 'Nhấn mạnh', dur: 1.3, exprs: `${note(1320, 0, 3)}+${note(2640, 0, 4, 0.35)}+${note(3960, 0, 6, 0.15)}` },
@@ -59,23 +77,53 @@ export const SFX: SfxDef[] = [
   { id: 'sparkle', label: 'Lấp lánh', group: 'Nhấn mạnh', dur: 1.2, exprs: `${note(2637, 0, 8, 0.5)}+${note(3136, 0.12, 8, 0.45)}+${note(3520, 0.24, 8, 0.4)}+${note(4186, 0.36, 7, 0.35)}+${note(5274, 0.48, 7, 0.25)}` },
   { id: 'cash', label: 'Ka-ching (tiền)', group: 'Nhấn mạnh', dur: 0.9, exprs: `0.5*${N(0)}*exp(-60*t)+${note(2000, 0.07, 5, 0.5)}+${note(3000, 0.07, 6, 0.35)}+${note(4200, 0.07, 7, 0.25)}` },
   { id: 'coin', label: 'Đồng xu', group: 'Nhấn mạnh', dur: 0.5, exprs: `0.35*sgn(sin(2*PI*988*t))*lt(t,0.08)+0.35*sgn(sin(2*PI*1319*t))*gte(t,0.08)*exp(-6*(t-0.08))`, filters: ['lowpass=f=6000'] },
+  { id: 'bass-drop', label: 'Bass drop', group: 'Nhấn mạnh', dur: 1.6, exprs: `sin(2*PI*(120*t-25*t*t))*exp(-1.4*t)*min(1,t*200)`, filters: ['lowpass=f=400'] },
+  { id: 'punch', label: 'Cú đấm', group: 'Nhấn mạnh', dur: 0.35, exprs: `0.9*sin(2*PI*(70*t+7*(1-exp(-30*t))))*exp(-11*t)+0.8*${N(0)}*exp(-45*t)`, filters: ['lowpass=f=2500'] },
+  { id: 'swell', label: 'Dâng hợp âm', group: 'Nhấn mạnh', dur: 2.0, exprs: `0.3*(sin(2*PI*220*t)+0.8*sin(2*PI*277.2*t)+0.7*sin(2*PI*329.6*t)+0.3*sin(2*PI*440*t))*pow(t/2,2)*min(1,(2-t)*25)` },
+  { id: 'chime', label: 'Chuông gió', group: 'Nhấn mạnh', dur: 1.8, exprs: `${note(2093, 0, 3, 0.4)}+${note(2637, 0.15, 3, 0.35)}+${note(3136, 0.32, 3, 0.3)}+${note(2349, 0.5, 3, 0.3)}+${note(2794, 0.68, 3, 0.25)}` },
+  { id: 'gong', label: 'Cồng', group: 'Nhấn mạnh', dur: 3.0, exprs: `0.4*(${note(110, 0, 1.1)}+${note(171, 0, 1.4, 0.6)}+${note(233, 0, 1.8, 0.45)}+${note(347, 0, 2.4, 0.3)})*(1+0.15*sin(2*PI*3*t))` },
+  { id: 'magic', label: 'Phép thuật', group: 'Nhấn mạnh', dur: 1.1, exprs: `(${note(1318, 0, 5, 0.4)}+${note(1568, 0.07, 5, 0.4)}+${note(1976, 0.14, 5, 0.4)}+${note(2637, 0.21, 5, 0.35)}+${note(3136, 0.28, 4, 0.3)})*(0.75+0.25*sin(2*PI*14*t))` },
+  { id: 'shop-bell', label: 'Chuông cửa hàng', group: 'Nhấn mạnh', dur: 1.0, exprs: `${note(1760, 0, 6)}+${note(3520, 0, 8, 0.25)}+${note(1760, 0.13, 5)}+${note(3520, 0.13, 7, 0.25)}` },
 
   // ── Vui nhộn
   { id: 'boing', label: 'Boing', group: 'Vui nhộn', dur: 0.8, exprs: `sin(2*PI*180*t+14*sin(2*PI*11*t)*exp(-4*t))*exp(-3.5*t)*min(1,t*400)` },
   { id: 'slide-up', label: 'Huýt sáo lên', group: 'Vui nhộn', dur: 0.8, exprs: `${sweep(500, 1600, 0.8)}*sqrt(sin(PI*t/0.8))*0.8` },
   { id: 'slide-down', label: 'Huýt sáo xuống', group: 'Vui nhộn', dur: 0.8, exprs: `${sweep(1600, 450, 0.8)}*sqrt(sin(PI*t/0.8))*0.8` },
   { id: 'spring', label: 'Lò xo', group: 'Vui nhộn', dur: 0.6, exprs: `sin(2*PI*(400+300*sin(2*PI*18*t))*t)*exp(-5*t)*min(1,t*300)` },
+  { id: 'cartoon-run', label: 'Chạy (hoạt hình)', group: 'Vui nhộn', dur: 0.8, exprs: `0.5*sin(2*PI*700*t+6*sin(2*PI*16*t))*min(1,t*50)*min(1,(0.8-t)*20)` },
+  { id: 'slip', label: 'Trượt ngã', group: 'Vui nhộn', dur: 0.6, exprs: `0.6*${sweep(1500, 300, 0.4)}*lt(t,0.4)+gte(t,0.42)*sin(2*PI*90*(t-0.42))*exp(-14*(t-0.42))` },
+  { id: 'kiss', label: 'Hôn gió', group: 'Vui nhộn', dur: 0.35, exprs: `0.6*${N(0)}*exp(-80*t)+0.6*gte(t,0.03)*sin(2*PI*(900*(t-0.03)+2400*(t-0.03)*(t-0.03)))*exp(-12*(t-0.03))`, filters: ['highpass=f=300'] },
+  { id: 'quack', label: 'Vịt kêu', group: 'Vui nhộn', dur: 0.5, exprs: `0.5*sgn(sin(2*PI*(380*t-150*t*t)))*(between(t,0,0.18)+between(t,0.26,0.46))`, filters: ['bandpass=f=1100:width_type=q:width=1.5'] },
+  { id: 'drum-roll', label: 'Trống dồn', group: 'Vui nhộn', dur: 2.0, exprs: `${N(0)}*exp(-mod(t,0.045)*80)*(0.35+0.65*t/2)*lt(t,1.75)+gte(t,1.75)*(${N(1)}*exp(-(t-1.75)*9)+sin(2*PI*55*(t-1.75))*exp(-(t-1.75)*10))`, filters: ['lowpass=f=3500'] },
+  { id: 'rimshot', label: 'Ba dum tss', group: 'Vui nhộn', dur: 1.6, exprs: `sin(2*PI*(55*t+5*(1-exp(-25*t))))*exp(-10*t)+gte(t,0.22)*(0.5*${N(0)}+0.3*sin(2*PI*190*(t-0.22)))*exp(-18*(t-0.22))+gte(t,0.48)*0.45*${N(1)}*exp(-3.5*(t-0.48))` },
+  { id: 'jump', label: 'Nhảy lên', group: 'Vui nhộn', dur: 0.2, exprs: `0.4*sgn(sin(2*PI*(300*t+2000*t*t)))*(1-t/0.2)`, filters: ['lowpass=f=5000'] },
+
+  // ── Game 8-bit
+  { id: 'powerup', label: 'Tăng sức mạnh', group: 'Game 8-bit', dur: 0.7, exprs: `0.3*sgn(sin(2*PI*(400*t+3200*pow(mod(t,0.125),2))))*(1-t/0.7)*min(1,t*200)`, filters: ['lowpass=f=6000'] },
+  { id: 'laser', label: 'Bắn laser', group: 'Game 8-bit', dur: 0.3, exprs: `0.35*sgn(sin(2*PI*(1500*t-2167*t*t)))*(1-t/0.3)`, filters: ['lowpass=f=7000'] },
+  { id: 'explode-8bit', label: 'Nổ 8-bit', group: 'Game 8-bit', dur: 1.0, exprs: `${N(0)}*exp(-4*t)`, filters: ['acrusher=bits=5:samples=12:mix=1:mode=lin', 'lowpass=f=3000'] },
+  { id: 'game-over', label: 'Thua cuộc', group: 'Game 8-bit', dur: 1.4, exprs: `0.3*(${sq(494, 0, 0.18)}+${sq(440, 0.2, 0.38)}+${sq(392, 0.4, 0.58)}+sgn(sin(2*PI*330*t))*gte(t,0.6)*exp(-2.5*(t-0.6)))`, filters: ['lowpass=f=4000'] },
+  { id: 'win-8bit', label: 'Chiến thắng', group: 'Game 8-bit', dur: 1.1, exprs: `0.3*(${sq(523, 0, 0.12)}+${sq(523, 0.15, 0.27)}+${sq(523, 0.3, 0.42)}+sgn(sin(2*PI*698*t))*gte(t,0.45)*exp(-3*(t-0.45)))`, filters: ['lowpass=f=5000'] },
+  { id: 'select-8bit', label: 'Chọn (8-bit)', group: 'Game 8-bit', dur: 0.12, exprs: `0.35*(${sq(880, 0, 0.05)}+${sq(1320, 0.05, 0.12)})`, filters: ['lowpass=f=6000'] },
 
   // ── Đời thường
   { id: 'shutter', label: 'Chụp ảnh', group: 'Đời thường', dur: 0.3, exprs: `${N(0)}*(exp(-t*120)+gte(t,0.09)*exp(-(t-0.09)*90)*0.8)`, filters: ['highpass=f=800', 'lowpass=f=9000'] },
   { id: 'heartbeat', label: 'Nhịp tim', group: 'Đời thường', dur: 1.2, exprs: `sin(2*PI*55*t)*(exp(-18*t)*min(1,t*300)+0.75*gte(t,0.25)*exp(-18*(t-0.25)))`, filters: ['lowpass=f=200'] },
   { id: 'ticktock', label: 'Tích tắc', group: 'Đời thường', dur: 2.0, exprs: `sin(2*PI*if(lt(mod(t,1),0.5),3200,2100)*t)*exp(-mod(t,0.5)*90)*0.7` },
+  { id: 'knock', label: 'Gõ cửa', group: 'Đời thường', dur: 0.7, exprs: `(${N(0)}*0.6+sin(2*PI*140*t))*exp(-mod(t,0.2)*45)*lt(t,0.58)`, filters: ['lowpass=f=900'] },
+  { id: 'footsteps', label: 'Bước chân', group: 'Đời thường', dur: 2.0, exprs: `(${N(0)}*0.7+0.5*sin(2*PI*80*t))*exp(-mod(t,0.48)*30)*(0.7+0.3*sin(t*13))`, filters: ['lowpass=f=700', 'highpass=f=40'] },
+  { id: 'phone-ring', label: 'Chuông điện thoại', group: 'Đời thường', dur: 2.2, exprs: `0.5*sin(2*PI*if(lt(mod(t,0.06),0.03),1300,1600)*t)*(between(t,0,0.9)+between(t,1.2,2.1))`, filters: ['lowpass=f=5000'] },
+  { id: 'water-drop', label: 'Giọt nước', group: 'Đời thường', dur: 0.25, exprs: `sin(2*PI*(500*t+5000*t*t))*exp(-25*t)*min(1,t*800)` },
+  { id: 'wind', label: 'Gió thổi', group: 'Đời thường', dur: 3.0, exprs: `${N(0)}*(0.55+0.45*sin(2*PI*0.4*t+1))*min(1,t/0.6)*min(1,(3-t)/0.8)`, filters: ['lowpass=f=500', 'highpass=f=80'] },
+  { id: 'alarm', label: 'Báo thức', group: 'Đời thường', dur: 1.3, exprs: `0.35*sgn(sin(2*PI*1000*t))*gt(sin(2*PI*8*t),0)*(between(t,0,0.5)+between(t,0.7,1.2))`, filters: ['lowpass=f=4500'] },
+  { id: 'pen', label: 'Viết bút', group: 'Đời thường', dur: 1.2, exprs: `${N(0)}*(0.25+0.75*pow(sin(2*PI*2.6*t),2))*min(1,t*20)*min(1,(1.2-t)*20)`, filters: ['bandpass=f=3200:width_type=q:width=0.8'] },
+  { id: 'paper', label: 'Vò giấy', group: 'Đời thường', dur: 0.8, exprs: `${N(0)}*pow(random(2),7)*min(1,t/0.05)*min(1,(0.8-t)/0.2)`, filters: ['highpass=f=1200', 'lowpass=f=9000'] },
   { id: 'applause', label: 'Vỗ tay', group: 'Đời thường', dur: 3.0, exprs: `${N(0)}*pow(random(2),6)*min(1,t/0.3)*min(1,(3-t)/1)|${N(1)}*pow(random(3),6)*min(1,t/0.3)*min(1,(3-t)/1)`, filters: ['highpass=f=700', 'lowpass=f=6500'] },
 ]
 
 const BY_ID = new Map(SFX.map((s) => [s.id, s]))
 export const sfxDef = (id: string): SfxDef | undefined => BY_ID.get(id)
-export const SFX_GROUPS: SfxGroup[] = ['Chuyển cảnh', 'Nút & giao diện', 'Nhấn mạnh', 'Vui nhộn', 'Đời thường']
+export const SFX_GROUPS: SfxGroup[] = ['Chuyển cảnh', 'Nút & giao diện', 'Nhấn mạnh', 'Vui nhộn', 'Game 8-bit', 'Đời thường']
 
 /** Đồ thị lọc FFmpeg (dùng với -filter_complex, không cần file vào) → nhãn [out] stereo 48 kHz */
 export function sfxGraph(s: SfxDef): string {

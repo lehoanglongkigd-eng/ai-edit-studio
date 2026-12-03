@@ -1,6 +1,7 @@
 /** Kiểm tra kết nối Claude: key đúng không, có quyền dùng model không, còn hạn mức không */
 import Anthropic from '@anthropic-ai/sdk'
 import { getSecret } from '../store'
+import { claudeClient } from '../brain/claude/client'
 import { DEFAULT_CLAUDE_MODEL } from './providers/llm'
 
 export async function testClaude(key?: string, model?: string): Promise<{ ok: boolean; message: string }> {
@@ -8,7 +9,7 @@ export async function testClaude(key?: string, model?: string): Promise<{ ok: bo
   if (!k) return { ok: false, message: 'Chưa có API key — dán key bắt đầu bằng "sk-ant-".' }
   const m = model || DEFAULT_CLAUDE_MODEL
   try {
-    const client = new Anthropic({ apiKey: k, maxRetries: 1, timeout: 30_000 })
+    const client = claudeClient(k, { maxRetries: 1, timeout: 30_000 })
     const r = await client.messages.create({ model: m, max_tokens: 16, messages: [{ role: 'user', content: 'Trả lời đúng một từ: OK' }] })
     return { ok: true, message: `Đã kết nối Claude (${r.model}).` }
   } catch (e) {

@@ -3,7 +3,7 @@
  *  - bài học few-shot (đổi hình, đổi nhịp, đổi chuyển cảnh…) → đưa vào prompt LLM lần sau
  *  - từ điển sửa lỗi phụ đề (từ AI viết → từ người dùng sửa) → tự áp khi tạo phụ đề lần sau
  */
-import type { Asset, Project, TextClip, VisualClip } from '../schema/project'
+import type { Asset, Clip, Project, TextClip, VisualClip } from '../schema/project'
 import type { EditingStyle, StyleExample } from '../schema/style'
 import { clipEnd } from '../timeline/ops'
 
@@ -118,7 +118,89 @@ export function lessonsFromEdit(orig: Project, edited: Project): { examples: Sty
   const tA = titles(orig)
   const tB = titles(edited)
   if (tA.length && tB.length === 0) examples.push({ at: now, kind: 'text', context: 'Toàn video', ai: `${tA.length} tiêu đề phân cảnh`, user: 'người dùng xoá hết tiêu đề' })
+  // bộ não 0.5: lần quay, B-roll, ảnh tĩnh, chữ đồ hoạ
+  examples.push(...edlLessonsFromEdit(orig, edited))
   return { examples, corrections: textCorrections(orig, edited) }
+}
+
+const sec1 = (us: number): string => `${(us / 1e6).toFixed(1)}s`
+
+/**
+ * Bài học riêng cho bản dựng của BỘ NÃO 0.5 (so bản AI gốc với bản người dùng sửa, theo id clip):
+ *  - đổi lần quay A-roll (file khác / đoạn khác) → bộ não biết người dùng thích lần quay nào;
+ *  - cắt ngắn B-roll, xoá ảnh tĩnh → nhịp & loại hình nên dùng;
+ *  - phóng to/thu nhỏ, dời chữ đồ hoạ → cỡ & vị trí chữ ưa thích.
+ * Chỉ áp cho dự án do bộ não dựng (generation.brain).
+ */
+export function edlLessonsFromEdit(orig: Project, edited: Project): StyleExample[] {
+  if (!orig.generation?.brain) return []
+  const now = new Date().toISOString()
+  const out: StyleExample[] = []
+  const assetsO = new Map(orig.assets.map((a) => [a.id, a]))
+  const assetsE = new Map(edited.assets.map((a) => [a.id, a]))
+  const index = (p: Project): Map<string, { clip: Clip; role: string }> => {
+    const m = new Map<string, { clip: Clip; role: string }>()
+    for (const t of p.tracks) for (const c of t.clips) m.set(c.id, { clip: c, role: t.role })
+    return m
+  }
+  const O = index(orig)
+  const E = index(edited)
+
+  // 1. lần quay A-roll
+  const swaps: StyleExample[] = []
+  for (const [id, { clip: o, role }] of O) {
+    if (role !== 'main' || o.type !== 'video') continue
+    const e = E.get(id)?.clip
+    if (!e || e.type !== 'video') continue
+    if (e.assetId === o.assetId && Math.abs(e.sourceIn - o.sourceIn) < 500_000) continue
+    swaps.push({
+      at: now,
+      kind: 'visual',
+      context: (o.sceneId && sceneLabel(edited, o.sceneId)) || 'A-roll',
+      ai: `lần quay ${assetsO.get(o.assetId)?.name ?? '?'} từ ${sec1(o.sourceIn)}`,
+      user: `đổi sang ${(assetsE.get(e.assetId) ?? assetsO.get(e.assetId))?.name ?? '?'} từ ${sec1(e.sourceIn)}`,
+    })
+  }
+  out.push(...swaps.slice(0, 4))
+
+  // 2. B-roll bị cắt ngắn (cùng clip) / ảnh tĩnh bị xoá
+  const kept = [...O.values()].filter(({ clip, role }) => role === 'overlay' && clip.type === 'video' && E.has(clip.id))
+  const shorter = kept.filter(({ clip }) => E.get(clip.id)!.clip.duration < clip.duration * 0.75)
+  if (shorter.length >= 2 && shorter.length >= kept.length / 3) {
+    const avg = (xs: number[]): number => xs.reduce((s, x) => s + x, 0) / Math.max(1, xs.length)
+    out.push({ at: now, kind: 'pacing', context: 'B-roll phủ lên host', ai: `mỗi B-roll ~${sec1(avg(shorter.map(({ clip }) => clip.duration)))}`, user: `cắt còn ~${sec1(avg(shorter.map(({ clip }) => E.get(clip.id)!.clip.duration)))}` })
+  }
+  const removedImgs = [...O.values()].filter(({ clip, role }) => clip.type === 'image' && role !== 'sticker' && clip.ai?.generated && !E.has(clip.id))
+  if (removedImgs.length) {
+    out.push({
+      at: now,
+      kind: 'visual',
+      context: 'Ảnh tĩnh chèn vào bản dựng',
+      ai: removedImgs.slice(0, 3).map(({ clip }) => assetsO.get((clip as VisualClip).assetId)?.name ?? '?').join(', '),
+      user: `người dùng xoá ${removedImgs.length} ảnh tĩnh — ưu tiên video B-roll`,
+    })
+  }
+
+  // 3. chữ đồ hoạ: cỡ & vị trí
+  const pairs: [TextClip, TextClip][] = []
+  for (const [id, { clip: o }] of O) {
+    if (o.type !== 'text' || o.kind === 'subtitle' || !o.ai?.generated) continue
+    const e = E.get(id)?.clip
+    if (e?.type === 'text') pairs.push([o, e])
+  }
+  const bigger = pairs.filter(([o, e]) => e.style.fontSize > o.style.fontSize * 1.15)
+  const smaller = pairs.filter(([o, e]) => e.style.fontSize < o.style.fontSize / 1.15)
+  const dir = bigger.length >= 2 && bigger.length > smaller.length ? bigger : smaller.length >= 2 && smaller.length > bigger.length ? smaller : []
+  if (dir.length) {
+    const ratio = dir.reduce((s, [o, e]) => s + e.style.fontSize / o.style.fontSize, 0) / dir.length
+    out.push({ at: now, kind: 'text', context: `Chữ đồ hoạ (${[...new Set(dir.map(([o]) => o.kind))].join(', ')})`, ai: `cỡ chữ ~${Math.round(dir[0][0].style.fontSize)}`, user: `${ratio > 1 ? 'to hơn' : 'nhỏ hơn'} ×${ratio.toFixed(2)}` })
+  }
+  const moved = pairs.filter(([o, e]) => Math.abs(e.transform.y - o.transform.y) > 0.08)
+  if (moved.length >= 2) {
+    const dy = moved.reduce((s, [o, e]) => s + (e.transform.y - o.transform.y), 0) / moved.length
+    out.push({ at: now, kind: 'text', context: 'Vị trí chữ đồ hoạ', ai: `y ~${moved[0][0].transform.y.toFixed(2)}`, user: `dời ${dy < 0 ? 'lên trên' : 'xuống dưới'} ~${Math.abs(dy * 100).toFixed(0)}% chiều cao khung` })
+  }
+  return out
 }
 
 /** Gộp bài học vào kiểu edit (giữ 20 ví dụ mới nhất, cộng dồn số lần sửa) */

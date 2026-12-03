@@ -2,11 +2,17 @@
  * HỢP ĐỒNG IPC giữa Renderer (UI) ↔ Main (Node/FFmpeg/AI).
  * Renderer chỉ gọi qua `window.studio` (contextBridge) — không có quyền Node trực tiếp.
  */
-import type { AspectRatio, Asset, AudioFxType, AssetEye, AssetKind, AssetMeta, Clip, MusicRights, Project, WordTiming } from './schema/project'
-import type { PublicSettings, SettingsUpdate } from './schema/settings'
+import type { AspectRatio, Asset, AudioFxType, AssetEye, AssetKind, AssetMeta, Clip, ColorAdjust, MusicRights, Project, WordTiming } from './schema/project'
+import type { PublicSettings, SettingsUpdate, TtsProvider } from './schema/settings'
 import type { EditingStyle } from './schema/style'
 import type { ObservedStats } from './styles/learn'
 import type { BrandKit, LibraryKind } from './library'
+import type { BrainReport } from './brain/report'
+import type { IgnoredFile, MediaRole } from './brain/media-index'
+import type { ScriptLint } from './brain/script-spec'
+import type { ScriptBrief, ScriptDoc } from './brain/script-doc'
+import type { VoiceAiItem } from './brain/voice-ai'
+
 
 /** Giao thức nội bộ để renderer đọc file media cục bộ (hỗ trợ Range cho tua video) */
 export const MEDIA_SCHEME = 'studio-media'
@@ -142,7 +148,7 @@ export interface ScriptVariantInfo {
   title: string
   scenes: number
   /** tên cột trong file → dùng vào việc gì */
-  columns?: { narration: string; visual?: string; text?: string; time?: string; scene?: string; notes: string[] }
+  columns?: { narration: string; vo?: string; visual?: string; text?: string; time?: string; scene?: string; notes: string[] }
 }
 
 export interface AutoEditRequest {
@@ -178,6 +184,16 @@ export interface AutoEditRequest {
   /** 'script' (mặc định) = dựng theo kịch bản + voice · 'montage' = CHỈ NHẠC + VIDEO, AI tự hiểu clip & cắt khoảnh khắc */
   mode?: 'script' | 'montage'
   montage?: MontageOptions
+  /** 0.5 — chế độ "Thư mục dự án": app tự nhận kịch bản/lần quay/B-roll/clip mẫu trong thư mục này */
+  projectFolder?: string
+  /** clip mẫu để học nhịp/chữ/màu (chế độ thư mục dự án) */
+  referencePaths?: string[]
+  /** tắt bộ não Claude, chỉ dựng bằng bộ não offline */
+  offlineBrain?: boolean
+  /** 0.5 — câu chưa có tiếng (không lần quay host, không file voice): 'tts' = AI đọc (mặc định) · 'silent' = chỉ B-roll + chữ */
+  missingVoice?: 'tts' | 'silent'
+  /** giọng AI cho lần dựng này (bỏ trống = theo Cài đặt AI) */
+  tts?: TtsProvider
 }
 
 export interface MontageOptions {
@@ -197,7 +213,7 @@ export interface MontageOptions {
   keepOriginalAudio?: boolean
 }
 
-export type DirectorStage = 'ingest' | 'script' | 'voice' | 'plan' | 'footage' | 'assemble' | 'done'
+export type DirectorStage = 'ingest' | 'index' | 'script' | 'voice' | 'think' | 'plan' | 'footage' | 'assemble' | 'qa' | 'done'
 
 export interface ProgressEvent {
   runId: string
@@ -213,6 +229,146 @@ export interface AutoEditResult {
   project: Project
   file: string
   warnings: string[]
+  /** 0.5: báo cáo của bộ não dựng (chế độ A-roll / thư mục dự án) */
+  report?: BrainReport
+}
+
+/** Kết quả "AI hiểu được" khi chọn một thư mục dự án */
+export interface ProjectScanResult {
+  root: string
+  /** đúng cây thư mục chuẩn NSV */
+  standard: boolean
+  script: { path: string; scenes: number; lines: number; screenTexts: number; lint: ScriptLint[]; variants: number } | null
+  /** các file kịch bản khác tìm thấy (để chọn) */
+  scriptCandidates: string[]
+  files: { path: string; name: string; kind: 'video' | 'image' | 'audio'; role: MediaRole; why: string; durationSec?: number }[]
+  ignored: IgnoredFile[]
+  /** ước tính chi phí Claude (USD) nếu dùng bộ não Claude */
+  estimateUsd: number | null
+  /** nguồn tiếng dự kiến theo cột Host / Voice của kịch bản (null = chưa có kịch bản) */
+  speech: ProjectSpeechPlan | null
+  warnings: string[]
+}
+
+/** Mỗi câu thoại lấy tiếng từ đâu (trước khi dựng) */
+export interface ProjectSpeechPlan {
+  /** câu host nói trước máy */
+  host: number
+  /** câu voice đọc thuyết minh */
+  vo: number
+  /** câu chung (kịch bản chỉ có một cột lời) — app tự chọn host hay voice */
+  auto: number
+  /** file voice thu sẵn (không tính voice AI) */
+  voiceFiles: number
+  /** câu đã có voice AI tạo sẵn ở trang Kịch bản & Voice (khớp chữ) */
+  aiReady: number
+  /** giọng AI dùng lần trước cho dự án này */
+  aiTts: TtsProvider | null
+  /** thư mục voice AI (vd 03_Voice/AI) */
+  aiDir: string
+}
+
+// ───────── 0.5: trang Kịch bản & Voice ─────────
+
+export interface ScriptWriteRequest {
+  runId: string
+  brief: ScriptBrief
+}
+
+export interface ScriptReviseRequest {
+  runId: string
+  doc: ScriptDoc
+  instruction: string
+  brief?: ScriptBrief
+}
+
+export interface ScriptWriteResult {
+  docs: ScriptDoc[]
+  /** ghi chú của Claude (ý tưởng, lưu ý quay) */
+  notes: string
+  costUsd: number
+  model: string
+}
+
+export interface ScriptOpenResult {
+  path: string
+  docs: ScriptDoc[]
+}
+
+export interface ScriptSaveOptions {
+  path?: string
+  projectFolder?: string
+  name?: string
+  /** ghi thẳng vào thư mục kịch bản của dự án (không hỏi); trùng tên file khác → thêm số */
+  auto?: boolean
+  /** file đã lưu lần trước (auto: ghi đè đúng file này nếu trùng tên) */
+  previous?: string
+}
+
+export interface ScriptCheck {
+  lint: ScriptLint[]
+  /** ước thời lượng đọc từng cảnh (giây) */
+  scenes: { sec: number; hostSec: number; voSec: number }[]
+  totalSec: number
+  lines: { host: number; vo: number }
+}
+
+/** Các giọng dùng được trên máy này */
+export interface VoiceOptions {
+  /** giọng của hệ điều hành (macOS say / Windows SAPI) */
+  system: { name: string; lang: string }[]
+  /** đã lưu key cho engine nào */
+  keys: { fpt: boolean; elevenlabs: boolean; tts: boolean }
+  /** giọng trong Cài đặt AI */
+  settings: TtsProvider
+}
+
+export interface VoiceManifestInfo {
+  /** thư mục voice AI (file = dir + item.file) */
+  dir: string
+  /** giọng dùng lần gần nhất */
+  tts: TtsProvider | null
+  items: VoiceAiItem[]
+}
+
+export interface VoiceGenerateRequest {
+  runId: string
+  projectFolder: string
+  /** null = theo Cài đặt AI */
+  tts: TtsProvider | null
+  lines: { text: string; lineId?: string; scene?: string }[]
+  /** tạo lại cả câu đã có */
+  force?: boolean
+}
+
+export interface VoiceGenerateResult {
+  dir: string
+  items: (VoiceAiItem | null)[]
+  errors: string[]
+  created: number
+  reused: number
+}
+
+export interface BrainReviseRequest {
+  runId?: string
+  /** đường dẫn project.json của bản dựng */
+  projectFile: string
+  /** dự án hiện tại trong editor (để giữ phần người dùng đã sửa) */
+  project: Project
+  instruction: string
+}
+
+export interface BrainSwapRequest {
+  projectFile: string
+  project: Project
+  sceneId: string
+  lineId: string
+  takeId: string
+}
+
+export interface GradeAutoResult {
+  /** clipId → chỉnh màu cân sáng/cân trắng */
+  clips: Record<string, ColorAdjust>
 }
 
 export interface VoiceRegenRequest {
@@ -455,6 +611,41 @@ export interface StudioApi {
     /** Tìm whisper.cpp + model đã cài trên máy (null nếu không có) */
     detectWhisper(): Promise<{ binaryPath: string; modelPath: string } | null>
     onProgress(cb: (e: ProgressEvent) => void): () => void
+    /** 0.5 — quét thư mục dự án: AI hiểu được gì (kịch bản, lần quay, B-roll, clip mẫu, file bị bỏ qua) */
+    projectScan(folder: string, scriptPath?: string, scriptVariant?: number): Promise<ProjectScanResult>
+    /** tạo cây thư mục dự án chuẩn NSV (+ kịch bản mẫu) trong thư mục cha; trả về đường dẫn */
+    createStandardProject(parentDir: string, name: string): Promise<string>
+    /** lưu file kịch bản mẫu .xlsx (hỏi nơi lưu nếu không truyền) */
+    saveScriptTemplate(path?: string): Promise<string | null>
+    /** báo cáo của bản dựng (nếu có) */
+    brainReport(projectFile: string): Promise<BrainReport | null>
+    /** sửa bản dựng bằng lời (Claude) */
+    brainRevise(req: BrainReviseRequest): Promise<AutoEditResult>
+    /** đổi lần quay cho một câu thoại (không gọi AI) */
+    brainSwapTake(req: BrainSwapRequest): Promise<AutoEditResult>
+    /** tự cân sáng/cân trắng cho các clip hình */
+    gradeAuto(project: Project): Promise<GradeAutoResult>
+    /** khớp màu theo clip mẫu → bộ chỉnh màu toàn bài */
+    gradeMatch(project: Project, referencePath: string): Promise<ColorAdjust>
+  }
+  /** 0.5 — trang Kịch bản & Voice: Claude viết / sửa kịch bản, mở / lưu .xlsx (tiến độ qua ai.onProgress, huỷ bằng ai.cancel) */
+  script: {
+    write(req: ScriptWriteRequest): Promise<ScriptWriteResult>
+    revise(req: ScriptReviseRequest): Promise<ScriptWriteResult>
+    /** mở file kịch bản có sẵn (không truyền = hộp chọn file) */
+    open(path?: string): Promise<ScriptOpenResult | null>
+    /** lưu .xlsx: có `path` thì ghi thẳng; `auto` = ghi vào 01_Kich-ban của dự án không hỏi; không thì hỏi nơi lưu */
+    saveXlsx(docs: ScriptDoc[], o: ScriptSaveOptions): Promise<string | null>
+    /** bắt lỗi + ước thời lượng đọc */
+    check(doc: ScriptDoc): Promise<ScriptCheck>
+  }
+  /** 0.5 — giọng AI: chọn giọng, nghe thử, tạo voice từng câu vào 03_Voice/AI */
+  voice: {
+    options(): Promise<VoiceOptions>
+    /** đọc thử một câu → đường dẫn file âm thanh (null = theo Cài đặt AI) */
+    preview(tts: TtsProvider | null, text: string): Promise<string>
+    manifest(projectFolder: string): Promise<VoiceManifestInfo>
+    generate(req: VoiceGenerateRequest): Promise<VoiceGenerateResult>
   }
   /** Nhạc: thư viện nhạc có giấy phép (đăng nhập TikTok/YouTube trong app), kiểm tra bản quyền */
   music: {
@@ -590,4 +781,21 @@ export const IPC = {
   musicDownloaded: 'music:downloaded',
   testClaude: 'ai:testClaude',
   copyStyle: 'ai:copyStyle',
+  projectScan: 'brain:projectScan',
+  createStandardProject: 'brain:createStandardProject',
+  saveScriptTemplate: 'brain:saveScriptTemplate',
+  brainReport: 'brain:report',
+  brainRevise: 'brain:revise',
+  brainSwapTake: 'brain:swapTake',
+  gradeAuto: 'brain:gradeAuto',
+  gradeMatch: 'brain:gradeMatch',
+  scriptWrite: 'script:write',
+  scriptRevise: 'script:revise',
+  scriptOpen: 'script:open',
+  scriptSaveXlsx: 'script:saveXlsx',
+  scriptCheck: 'script:check',
+  voiceOptions: 'voice:options',
+  voicePreview: 'voice:preview',
+  voiceManifest: 'voice:manifest',
+  voiceGenerate: 'voice:generate',
 } as const

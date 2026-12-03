@@ -19,7 +19,7 @@
  */
 import { z } from 'zod'
 
-export const SCHEMA_VERSION = '1.2.0'
+export const SCHEMA_VERSION = '1.3.0'
 
 /** Mốc thời gian (µs), số nguyên ≥ 0 */
 export const TimeUs = z.number().int().min(0)
@@ -81,6 +81,49 @@ export const TransitionTypeSchema = z.enum([
   'diag-tl', // quét chéo từ góc trên-trái
   'diag-br', // quét chéo từ góc dưới-phải
   'checker', // ô bàn cờ
+  // ── v1.3: kho chuyển cảnh mở rộng (≥ 70 kiểu) ──
+  'slide-ul', // trượt chéo (lên-trái / lên-phải / xuống-trái / xuống-phải)
+  'slide-ur',
+  'slide-dl',
+  'slide-dr',
+  'push-left', // đẩy: hình mới đẩy hình cũ ra khỏi khung
+  'push-right',
+  'push-up',
+  'push-down',
+  'whip-up', // lia nhanh dọc
+  'whip-down',
+  'zoom-blur', // phóng vào + nhoè
+  'spin-back', // xoay ngược chiều
+  'twirl', // xoáy nửa vòng từ nhỏ
+  'pop-in', // nảy vào (phóng vượt rồi về)
+  'shake', // rung lắc mạnh rồi đứng yên
+  'flash-black', // chớp đen
+  'burn', // loé cam kiểu cháy phim
+  'rise', // nổi lên + hoà tan
+  'drop', // hạ xuống + hoà tan
+  'drift-left', // lướt ngang + hoà tan
+  'drift-right',
+  'diag-tr', // quét chéo từ góc trên-phải
+  'diag-bl', // quét chéo từ góc dưới-trái
+  'cross', // mở hình chữ thập
+  'x-wipe', // mở hình chữ X
+  'barn-h', // khép cửa ngang (từ hai mép vào)
+  'barn-v', // khép cửa dọc
+  'iris-out', // khép khung chữ nhật từ mép vào
+  'circle-out', // khép vòng tròn từ mép vào
+  'diamond-out', // khép hình thoi từ mép vào
+  'clock-ccw', // quét ngược kim đồng hồ
+  'fan', // quạt mở từ 12 giờ
+  'windmill', // chong chóng 4 cánh
+  'stripes', // sọc chéo
+  'blocks', // tan ô ngẫu nhiên
+  'bars-v', // thanh dọc rơi so le
+  'bars-h', // thanh ngang trượt so le
+  'wave-right', // quét mép gợn sóng
+  'wave-down',
+  'zigzag', // quét mép răng cưa
+  'hexagon', // mở lục giác
+  'triangle', // mở tam giác
 ])
 /** Chuyển cảnh VÀO clip (từ clip liền trước trên cùng track) */
 export const TransitionSchema = z.object({ type: TransitionTypeSchema, duration: DurationUs })
@@ -308,6 +351,11 @@ export const TextStyleSchema = z.object({
     .optional(),
   /** Karaoke: tô màu từng từ theo mốc lời đọc */
   highlight: z.object({ color: z.string() }).optional(),
+  // ── v1.3: chữ đồ hoạ ──
+  /** Gạch ngang (giá cũ). animUs > 0 = nét gạch chạy dần trong khoảng này tính từ đầu clip */
+  strike: z.object({ color: z.string(), width: z.number().min(0), animUs: TimeUs.optional() }).optional(),
+  /** Tô màu riêng vài từ khoá (chỉ số từ, tính theo khoảng trắng, bắt đầu từ 0) */
+  emphasis: z.object({ words: z.array(z.number().int().min(0)), color: z.string() }).optional(),
 })
 
 export const TextKindSchema = z.enum(['subtitle', 'title', 'caption', 'lower-third'])
@@ -326,6 +374,13 @@ export const TextClipSchema = z.object({
   words: z.array(WordTimingSchema).optional(),
   /** Keyframe: x, y, opacity */
   keyframes: KeyframesSchema.optional(),
+  // ── v1.3 ──
+  /** Hiện dần: từng từ (theo `words` nếu có, không thì chia đều), từng dòng, hoặc từng mục (mỗi dòng là một mục) */
+  reveal: z.object({ unit: z.enum(['word', 'line', 'item']) }).optional(),
+  /** Bộ đếm số: chạy từ `from` tới `to` trong suốt clip; `text` có thể chứa {n} để chèn số */
+  counter: z
+    .object({ from: z.number(), to: z.number(), format: z.enum(['int', 'vnd', 'k', 'mm:ss', 'hh:mm:ss', 'days']) })
+    .optional(),
 })
 
 export const EffectTypeSchema = z.enum([
@@ -344,12 +399,16 @@ export const EffectTypeSchema = z.enum([
   'rgb-split',
   'vhs',
   'shake',
+  // ── v1.3 ──
+  'grade', // chỉnh màu toàn bài (lớp điều chỉnh) — tham số ở `color`
 ])
 export const EffectClipSchema = z.object({
   ...clipBase,
   type: z.literal('effect'),
   effect: EffectTypeSchema,
   intensity: z.number().min(0).max(1),
+  /** effect 'grade': bộ chỉnh màu áp cho mọi lớp hình nằm dưới */
+  color: ColorAdjustSchema.optional(),
 })
 
 export const ClipSchema = z.discriminatedUnion('type', [
@@ -508,6 +567,15 @@ export const GenerationInfoSchema = z.object({
   stats: z.record(z.string(), z.number()),
   /** chủ đề video (montage: AI tự nhận ra) */
   topic: z.string().optional(),
+  /** v1.3: bộ não dựng — ai quyết định, chi phí, nơi lưu EDL/báo cáo (tương đối so với thư mục dự án) */
+  brain: z
+    .object({
+      by: z.enum(['claude', 'heuristic']),
+      costUsd: z.number().min(0).optional(),
+      edlFile: z.string().optional(),
+      reportFile: z.string().optional(),
+    })
+    .optional(),
 })
 
 export const ProjectSettingsSchema = z.object({

@@ -1,13 +1,28 @@
-import type { AppSettings, SecretName } from '@shared/schema/settings'
+import type { AppSettings, SecretName, TtsProvider } from '@shared/schema/settings'
 import type { FootageSource } from '@shared/schema/style'
 import type { FfmpegBins } from '../../media/ffmpeg'
 import { comfyFootage, commandFootage, openAiImageFootage, pexelsFootage, pixabayFootage, placeholderFootage, replicateVideoFootage } from './footage'
 import { anthropicLlm, openAiCompatibleLlm } from './llm'
 import { elevenLabsTts, fptTts, openAiCompatibleAsr, openAiCompatibleTts, systemTts, whisperCppAsr } from './speech'
 import { anthropicVision, openAiCompatibleVision } from './vision'
-import type { FootageClient, ProviderSet } from './types'
+import type { FootageClient, ProviderSet, TtsClient } from './types'
 
 export type SecretGetter = (name: SecretName) => string | null
+
+/** Một giọng TTS theo cấu hình (Cài đặt AI hoặc chọn tại chỗ ở trang Kịch bản & Voice / hộp Dựng). Thiếu key → null */
+export async function buildTts(cfg: TtsProvider, secret: SecretGetter, bins: FfmpegBins): Promise<TtsClient | null> {
+  const fptKey = secret('fpt')
+  const elKey = secret('elevenlabs')
+  return cfg.type === 'system'
+    ? await systemTts(cfg, bins).catch(() => null)
+    : cfg.type === 'openai-compatible'
+      ? openAiCompatibleTts(cfg, secret('tts'))
+      : cfg.type === 'fpt' && fptKey
+        ? fptTts(cfg, fptKey, bins)
+        : cfg.type === 'elevenlabs' && elKey
+          ? elevenLabsTts(cfg, elKey)
+          : null
+}
 
 /** Dựng bộ nhà cung cấp từ cấu hình người dùng. Thiếu cấu hình → null (Director tự dùng cách dự phòng). */
 export async function buildProviders(settings: AppSettings, secret: SecretGetter, bins: FfmpegBins, sourcePriority: FootageSource[]): Promise<ProviderSet> {
@@ -24,18 +39,7 @@ export async function buildProviders(settings: AppSettings, secret: SecretGetter
       : p.asr.type === 'openai-compatible'
         ? openAiCompatibleAsr(p.asr, secret('asr'))
         : null
-  const fptKey = secret('fpt')
-  const elKey = secret('elevenlabs')
-  const tts =
-    p.tts.type === 'system'
-      ? await systemTts(p.tts, bins).catch(() => null)
-      : p.tts.type === 'openai-compatible'
-        ? openAiCompatibleTts(p.tts, secret('tts'))
-        : p.tts.type === 'fpt' && fptKey
-          ? fptTts(p.tts, fptKey, bins)
-          : p.tts.type === 'elevenlabs' && elKey
-            ? elevenLabsTts(p.tts, elKey)
-            : null
+  const tts = await buildTts(p.tts, secret, bins)
   const v = p.vision
   const vision =
     v?.type === 'anthropic'

@@ -7,6 +7,8 @@ import { editor } from '../store/editor'
 import { Field, Modal, Section, Segmented, Select, Slider, Toggle } from './ui'
 import { UpdateSettings } from './Updates'
 import { REPLICATE_VIDEO_MODELS } from '@shared/replicate-models'
+import { FPT_VOICES } from '@shared/tts-voices'
+import { playFile } from './VoicePicker'
 import { saveProject } from '../App'
 
 function SecretInput({ name, has, value, onChange }: { name: SecretName; has: boolean; value: string | null | undefined; onChange: (n: SecretName, v: string | null) => void }) {
@@ -24,6 +26,36 @@ function SecretInput({ name, has, value, onChange }: { name: SecretName; has: bo
           Xoá
         </button>
       )}
+    </div>
+  )
+}
+
+/** Đọc thử giọng đang chọn (chưa cần lưu Cài đặt; key mới dán phải lưu trước) */
+function TtsTryButton({ tts, unsavedKey }: { tts: AppSettings['providers']['tts']; unsavedKey: boolean }) {
+  const [state, setState] = useState<'idle' | 'busy' | 'play'>('idle')
+  const [stop, setStop] = useState<null | (() => void)>(null)
+  const go = async (): Promise<void> => {
+    if (stop) return stop()
+    setState('busy')
+    try {
+      const p = await api.voice.preview(tts, 'Xin chào, đây là giọng đọc thử cho video của bạn. Ưu đãi chỉ có trên livestream hôm nay!')
+      setState('play')
+      const s = playFile(p, () => {
+        setState('idle')
+        setStop(null)
+      })
+      setStop(() => s)
+    } catch (e) {
+      setState('idle')
+      editor().notify(cleanError(e), 'error')
+    }
+  }
+  return (
+    <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: 6 }}>
+      <button className="btn sm" disabled={state === 'busy'} onClick={() => void go()}>
+        {state === 'busy' ? 'Đang đọc…' : state === 'play' ? 'Dừng' : 'Nghe thử giọng này'}
+      </button>
+      {unsavedKey && <span className="hint" style={{ margin: 0 }}>Key vừa dán: bấm Lưu trước khi nghe thử.</span>}
     </div>
   )
 }
@@ -205,15 +237,7 @@ export function SettingsDialog() {
               <Select
                 value={P.tts.voice}
                 onChange={(v) => edit((x) => x.providers.tts.type === 'fpt' && void (x.providers.tts.voice = v))}
-                options={[
-                  { value: 'banmai', label: 'Ban Mai — nữ miền Bắc' },
-                  { value: 'thuminh', label: 'Thu Minh — nữ miền Bắc' },
-                  { value: 'leminh', label: 'Lê Minh — nam miền Bắc' },
-                  { value: 'myan', label: 'Mỹ An — nữ miền Trung' },
-                  { value: 'giahuy', label: 'Gia Huy — nam miền Trung' },
-                  { value: 'lannhi', label: 'Lan Nhi — nữ miền Nam' },
-                  { value: 'linhsan', label: 'Linh San — nữ miền Nam' },
-                ]}
+                options={FPT_VOICES}
               />
             </Field>
             <Field label="Tốc độ">
@@ -266,6 +290,7 @@ export function SettingsDialog() {
             </div>
           </>
         )}
+        {P.tts.type !== 'none' && <TtsTryButton tts={P.tts} unsavedKey={Boolean(secrets.fpt || secrets.elevenlabs || secrets.tts)} />}
       </Section>
       <Section title="Xử lý giọng thu sẵn / tách từ video">
         <div className="hint" style={{ marginBottom: 6 }}>

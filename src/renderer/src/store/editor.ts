@@ -9,13 +9,22 @@ import type { UpdateStatus } from '@shared/ipc'
 import type { Project } from '@shared/schema/project'
 import type { EditingStyle } from '@shared/schema/style'
 import { BUILTIN_STYLES } from '@shared/styles/builtins'
-import { findClip, projectDuration } from '@shared/timeline/ops'
+import { ensureGradeSpan, findClip, projectDuration } from '@shared/timeline/ops'
 
 enablePatches()
 setAutoFreeze(true)
 
-export type Panel = 'media' | 'audio' | 'sfx' | 'text' | 'stickers' | 'templates' | 'effects' | 'transitions' | 'brand' | 'styles' | 'ai'
+export type Panel = 'media' | 'audio' | 'sfx' | 'text' | 'color' | 'stickers' | 'templates' | 'effects' | 'transitions' | 'brand' | 'styles' | 'ai'
 export type DialogName = null | 'autoEdit' | 'styles' | 'export' | 'settings'
+/** 'editor' = trang dựng (hoặc trang chủ) · 'script' = trang Kịch bản & Voice */
+export type ViewName = 'editor' | 'script'
+/** Mở hộp Dựng với thư mục dự án + kịch bản chọn sẵn (từ trang Kịch bản & Voice) */
+export interface AutoEditPreset {
+  projectFolder: string
+  scriptPath?: string
+  scriptVariant?: number
+  name?: string
+}
 
 interface HistoryEntry {
   label: string
@@ -46,6 +55,8 @@ export interface EditorState {
   snapping: boolean
   panel: Panel
   dialog: DialogName
+  view: ViewName
+  autoEditPreset: AutoEditPreset | null
   styles: EditingStyle[]
   activeStyleId: string
   toast: Toast | null
@@ -98,6 +109,8 @@ export const useEditor = create<EditorState>((set, get) => ({
   snapping: true,
   panel: 'media',
   dialog: null,
+  view: 'editor',
+  autoEditPreset: null,
   styles: BUILTIN_STYLES,
   activeStyleId: BUILTIN_STYLES[0].id,
   toast: null,
@@ -114,7 +127,8 @@ export const useEditor = create<EditorState>((set, get) => ({
   load(project, file, missing = [], dirty = false) {
     const total = projectDuration(project)
     const zoom = total > 0 ? Math.min(160, Math.max(8, 1100 / (total / 1e6))) : 60
-    set({ project, file, dirty, past: [], future: [], selection: [], playhead: 0, playing: false, zoom, missing, beats: [] })
+    // mở / dựng xong một dự án → luôn về trang dựng
+    set({ project, file, dirty, past: [], future: [], selection: [], playhead: 0, playing: false, zoom, missing, beats: [], view: 'editor' })
   },
   close() {
     set({ project: null, file: null, dirty: false, past: [], future: [], selection: [], playhead: 0, playing: false, missing: [] })
@@ -122,7 +136,11 @@ export const useEditor = create<EditorState>((set, get) => ({
   apply(label, recipe, opts) {
     const { project, past } = get()
     if (!project) return
-    const [next, patches, inverse] = produceWithPatches(project, recipe)
+    const [next, patches, inverse] = produceWithPatches(project, (d) => {
+      recipe(d)
+      // lớp "Màu toàn bài" luôn phủ hết timeline & nằm đúng tầng sau mọi chỉnh sửa (cùng bước Undo)
+      ensureGradeSpan(d)
+    })
     if (!patches.length) return
     const now = Date.now()
     const last = past[past.length - 1]

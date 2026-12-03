@@ -62,6 +62,7 @@ import { listLibrary, registerLibraryIpc } from './library'
 import { registerMusicIpc } from './music'
 import { ensureSfx, registerSfxIpc } from './sfx'
 import { runMontage } from './ai/montage'
+import { brainAutoEdit, registerBrainIpc, shouldUseBrain, type BrainIpcHelpers } from './brain/ipc-brain'
 import type { BrandKit } from '@shared/library'
 import {
   addRecent,
@@ -192,8 +193,11 @@ interface RecoveryData {
   project: Project
 }
 
+const brainHelpers: BrainIpcHelpers = { bins, cached, eyeLooker, allowProjectAssets, runs }
+
 export function registerIpc(): void {
   registerLibraryIpc()
+  registerBrainIpc(brainHelpers)
   registerMusicIpc(bins)
   registerSfxIpc(bins)
   ipcMain.handle(IPC.appInfo, async (): Promise<AppInfo> => {
@@ -547,7 +551,8 @@ export function registerIpc(): void {
       const styles = await listStyles()
       const style = styles.find((s) => s.id === req.styleId) ?? styles[0]
       const montage = req.mode === 'montage'
-      const scriptText = montage ? '' : req.scriptText?.trim() ? req.scriptText : req.scriptPath ? await readScriptFile(req.scriptPath, req.scriptVariant ?? 0) : ''
+      const brain = shouldUseBrain(req)
+      const scriptText = montage || brain ? '' : req.scriptText?.trim() ? req.scriptText : req.scriptPath ? await readScriptFile(req.scriptPath, req.scriptVariant ?? 0) : ''
       const stamp = localStamp(new Date())
       const projectDir = req.projectDir ? resolve(req.projectDir) : join(paths.projectsDir(settings), `${safeName(req.projectName)}-${stamp}`)
       req.mediaFolders.forEach(allowPath)
@@ -579,6 +584,8 @@ export function registerIpc(): void {
         allowProjectAssets(project, file)
         return { runId, project, file, warnings }
       }
+      // 0.5: thư mục dự án / A-roll có lần quay → bộ não dựng mới (hiểu kịch bản, nghe lời, nhìn hình, tự chọn lần quay)
+      if (brain) return await brainAutoEdit(brainHelpers, e, req, { style, brand: brandKit, runId, signal: ctrl.signal, settings })
       const providers = await buildProviders(settings, await secretSnapshot(), b, style.footage.sourcePriority)
       const brand = brandKit
       if (req.direct && settings.providers.llm.type === 'none') throw new Error('Chế độ "Claude đạo diễn toàn bộ" cần kết nối Claude — dán API key ở thẻ Kết nối Claude.')

@@ -30,7 +30,7 @@ import {
   type WordTiming,
 } from '@shared/schema/project'
 import type { EditingStyle } from '@shared/schema/style'
-import { EYE_ROLE_LABEL, eyeDescription, faceOnCanvas, pickTextY, textBlockHeight } from '@shared/eye'
+import { EYE_ROLE_LABEL, faceOnCanvas, pickTextY, textBlockHeight } from '@shared/eye'
 import { applyCorrections } from '@shared/styles/lessons'
 import { extractKeywords, normalizeVi } from '@shared/text-vi'
 import { sec } from '@shared/time'
@@ -115,11 +115,8 @@ async function enrichMedia(
     await mapLimit(visual.filter((a) => !a.eye), 2, async (a) => {
       try {
         const e = await deps.eye!(a)
-        if (e) {
-          a.eye = e
-          const d = eyeDescription(e)
-          if (d && !a.description?.includes(d)) a.description = [a.description, d].filter(Boolean).join('. ')
-        }
+        // KHÔNG ghi chữ Mắt Thần vào mô tả: mô tả trống mới được AI thị giác xem ảnh (bộ khớp tự đọc eye.text/labels)
+        if (e) a.eye = e
       } catch {
         // không đọc được → khớp theo tên file
       }

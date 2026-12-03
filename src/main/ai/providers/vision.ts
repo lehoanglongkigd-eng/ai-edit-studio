@@ -3,10 +3,10 @@
  *  - Claude (Anthropic SDK, ảnh base64, structured outputs, effort thấp cho tác vụ đơn giản)
  *  - Model thị giác local/tương thích OpenAI (Ollama qwen2.5vl, llava; LM Studio…)
  */
-import Anthropic from '@anthropic-ai/sdk'
 import { zodOutputFormat } from '@anthropic-ai/sdk/helpers/zod'
 import { z } from 'zod'
 import { DEFAULT_CLAUDE_MODEL } from './llm'
+import { activeMeter, claudeClient } from '../../brain/claude/client'
 import { fetchJson, trimSlash, type VisionClient, type VisionResult } from './types'
 
 const VisionSchema = z.object({
@@ -19,7 +19,7 @@ const INSTRUCTION = (hint: string): string =>
   `Sau đó liệt kê 6–10 từ khoá (tiếng Việt có dấu và tiếng Anh) để tìm kiếm cảnh này. Không bịa chi tiết không thấy trong hình.`
 
 export function anthropicVision(cfg: { model: string }, apiKey: string | null): VisionClient {
-  const client = new Anthropic(apiKey ? { apiKey } : {})
+  const client = claudeClient(apiKey)
   return {
     id: `anthropic-vision:${cfg.model}`,
     async describe(images, hint, signal): Promise<VisionResult> {
@@ -45,6 +45,7 @@ export function anthropicVision(cfg: { model: string }, apiKey: string | null): 
         { signal },
       )
       const msg = await stream.finalMessage()
+      activeMeter()?.add(msg.model, msg.usage)
       if (msg.stop_reason === 'refusal') throw new Error('Claude từ chối mô tả hình này')
       const text = msg.content.flatMap((b) => (b.type === 'text' ? [b.text] : [])).join('')
       return fmt.parse(text) as VisionResult

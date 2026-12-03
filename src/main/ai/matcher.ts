@@ -4,7 +4,7 @@
  * bởi nội dung phân cảnh (lời thoại + mô tả hình ảnh + từ khoá), có thưởng cho từ ghép
  * và tăng mạnh nếu LLM đã gợi ý đúng media đó.
  */
-import { notBroll } from '@shared/eye'
+import { eyeDescription, notBroll } from '@shared/eye'
 import type { Asset } from '@shared/schema/project'
 import { grams, normalizeVi, splitFileName, tokenize } from '@shared/text-vi'
 
@@ -34,7 +34,9 @@ export function indexAsset(asset: Asset): IndexedAsset {
   const parts = asset.path.split(/[\\/]/)
   const name = parts.pop() ?? ''
   const folders = parts.slice(-2)
-  const text = [splitFileName(name), ...folders.map(splitFileName), ...asset.tags, asset.description ?? ''].join(' ')
+  // chữ/nhãn Mắt Thần đọc được (bao bì, thông số) cũng là từ khoá để khớp — không cần nằm trong mô tả
+  const seen = asset.eye && !asset.description?.includes(eyeDescription(asset.eye)) ? eyeDescription(asset.eye) : ''
+  const text = [splitFileName(name), ...folders.map(splitFileName), ...asset.tags, asset.description ?? '', seen].join(' ')
   const tokens = [...new Set(tokenize(text).filter((t) => t.length >= 2 && !/^\d+$/.test(t) && !GENERIC.has(t)))]
   const toks = tokenize(text).filter((t) => !GENERIC.has(t))
   const bigrams = new Set<string>()
