@@ -1,0 +1,659 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<title>Hướng dẫn sử dụng NSV Edit 0.7</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<!-- ═════════ 01 · BÌA ═════════ -->
+<section class="page cover">
+  <svg class="deco" viewBox="0 0 250 250" xmlns="http://www.w3.org/2000/svg">
+    <rect x="62" y="62" width="150" height="150" fill="none" stroke="#e2e0e1" stroke-width="3.2"/>
+    <polygon points="137,10 240,137 137,240 10,137" fill="none" stroke="#e2e0e1" stroke-width="3.2"/>
+    <text x="150" y="182" text-anchor="middle" font-family="Gilroy" font-weight="900" font-size="132" fill="#e2e0e1">M</text>
+  </svg>
+  <img class="logo" src="assets/magic.png" alt="MAGIC">
+  <div class="tt">
+    <div class="k1">Hướng dẫn sử dụng phần mềm</div>
+    <div class="k2">NSV EDIT <span>| 0.7</span></div>
+    <div class="k3">Dựng video ngắn tự động bằng AI cho thương hiệu MAGIC: từ thư mục clip quay thô đến MP4 đăng TikTok, Reels, Shorts — có giọng đọc Vbee, khung tít «Hóng biến», nhạc do Claude chọn.</div>
+    <div class="chips"><span>Cài đặt &amp; kết nối AI</span><span>Giọng đọc Vbee</span><span>Mẫu nhanh «Hóng biến»</span><span>Sửa nhanh trên timeline</span><span>Xuất video</span><span>Ra lệnh từ Claude</span></div>
+  </div>
+  <div class="bl"></div>
+  <div class="ver">PHIÊN BẢN 0.7.0 · THÁNG 12/2026 · TÀI LIỆU NỘI BỘ</div>
+</section>
+
+<!-- ═════════ 02 · GIỚI THIỆU + MỤC LỤC ═════════ -->
+<section class="page">
+  <div class="hd">HƯỚNG DẪN SỬ DỤNG NSV EDIT | 2026</div><div class="pn">02</div>
+  <div class="row" style="gap:14mm">
+    <div style="width:128mm">
+      <h1>1. GIỚI THIỆU</h1>
+      <h2 style="margin-top:4mm">Mục đích của tài liệu</h2>
+      <p>Hướng dẫn từng bước dùng <b>NSV Edit 0.7</b> để làm video ngắn cho MAGIC: cài app, kết nối AI, chọn giọng đọc, dựng hàng loạt bằng <b>Mẫu nhanh <i class="bolt"></i></b> kiểu «Hóng biến», sửa nhanh trên timeline và xuất MP4.</p>
+      <h2 style="margin-top:4mm">NSV Edit là gì?</h2>
+      <p>App dựng video chạy trên máy tính (Mac và Windows). AI xem clip, nghe lời người nói, chọn đoạn hay, chọn nhạc, chèn khung tít, chữ và phụ đề rồi xuất MP4. Bạn chỉnh lại trên timeline quen thuộc như CapCut.</p>
+      <h2 style="margin-top:4mm">Dành cho ai?</h2>
+      <p>Nhân viên Marketing, Content, người dựng video và người quay livestream. Không cần biết dựng phim — chỉ cần có clip và một câu hook.</p>
+      <div class="tip" style="margin-top:5mm"><b>QUY ƯỚC</b> Chữ <span class="ui">đậm</span> là tên nút / mục trên màn hình. Số trong vòng tròn đỏ <i class="num">1</i> trên ảnh ứng với dòng giải thích cùng số.</div>
+    </div>
+    <div style="flex:1">
+      <h3 style="font-size:12pt;color:#3a3a3a;margin-top:1mm">MỤC LỤC</h3>
+      <div class="toc">
+        <div><span>1. Giới thiệu</span><i>02</i></div>
+        <div><span>2. Tổng quan NSV Edit</span><i>03</i></div>
+        <div><span>3. Cài đặt &amp; chuẩn bị</span><i>04</i></div>
+        <div><span>4. Kết nối Claude &amp; nhận lời nói</span><i>05</i></div>
+        <div><span>5. Giọng đọc Vbee</span><i>06</i></div>
+        <div><span>6. Kết quả mẫu «Hóng biến»</span><i>08</i></div>
+        <div><span>7. Mẫu nhanh <i class="bolt"></i> — điền form</span><i>09</i></div>
+        <div><span>8. Theo dõi Job &amp; kết quả</span><i>11</i></div>
+        <div><span>9. Sửa nhanh trên timeline</span><i>12</i></div>
+        <div><span>10. Xuất video</span><i>15</i></div>
+        <div><span>11. Ra lệnh từ Claude (MCP)</span><i>16</i></div>
+        <div><span>12. Kho nhạc &amp; bản quyền</span><i>17</i></div>
+        <div><span>13. Dựng nâng cao</span><i>18</i></div>
+        <div><span>14. Lỗi thường gặp &amp; mẹo</span><i>19</i></div>
+      </div>
+      <svg viewBox="0 0 200 200" style="position:absolute;right:20mm;bottom:16mm;width:50mm;height:50mm">
+        <rect x="45" y="45" width="110" height="110" fill="none" stroke="#cc293d" stroke-width="4"/>
+        <polygon points="100,12 188,100 100,188 12,100" fill="none" stroke="#cc293d" stroke-width="4"/>
+        <text x="100" y="127" text-anchor="middle" font-family="Gilroy" font-weight="900" font-size="78" fill="#cc293d">M</text>
+      </svg>
+    </div>
+  </div>
+  <div class="foot"></div>
+</section>
+
+<!-- ═════════ 03 · TỔNG QUAN ═════════ -->
+<section class="page">
+  <div class="hd">HƯỚNG DẪN SỬ DỤNG NSV EDIT | 2026</div><div class="pn">03</div>
+  <h1>2. TỔNG QUAN NSV EDIT</h1>
+  <p class="lead">Mở app là thấy trang chủ. Bốn thẻ lớn là bốn cách bắt đầu; thanh trên cùng có các nút dùng ở mọi màn hình.</p>
+  <div>
+    <div class="shot" style="width:100%">
+      <div class="crop" style="aspect-ratio:1440/465"><img src="shots/00-home.png"></div>
+      <i class="mk" style="left:16%;top:41.5%">1</i>
+      <i class="mk" style="left:30.9%;top:41.5%">2</i>
+      <i class="mk" style="left:45.8%;top:41.5%">3</i>
+      <i class="mk" style="left:60.8%;top:41.5%">4</i>
+      <i class="mk c" style="left:70.6%;top:12%">5</i>
+      <i class="mk c" style="left:74.3%;top:12%">6</i>
+      <i class="mk c" style="left:97%;top:12%">7</i>
+      <i class="mk" style="left:16%;top:93%">8</i>
+    </div>
+    <ul class="lg tight grid4" style="margin-top:5mm">
+      <li><i>1</i><span><b>Dựng video bằng AI</b> — chọn thư mục dự án có kịch bản, AI dựng trọn video.</span></li>
+      <li><i>2</i><span><b>Mẫu nhanh <i class="bolt"></i></b> — gõ hook, chọn kiểu, app dựng và xuất hàng loạt MP4. <span class="red">Dùng nhiều nhất.</span></span></li>
+      <li><i>3</i><span><b>Viết kịch bản &amp; tạo voice</b> — Claude viết kịch bản mẫu NSV, tạo giọng AI từng câu.</span></li>
+      <li><i>4</i><span><b>Dự án trống</b> 16:9 / 9:16 — tự dựng tay trên timeline.</span></li>
+      <li><i>5</i><span><b>Job</b> — tiến độ các mẻ video, kể cả mẻ do Claude ra lệnh.</span></li>
+      <li><i>6</i><span><b>Cài đặt</b> — key AI, giọng đọc, kết nối Claude, kho nhạc, cập nhật.</span></li>
+      <li><i>7</i><span><b>Xuất</b> — xuất video đang mở ra MP4.</span></li>
+      <li><i>8</i><span><b>Mở dự án…</b> — mở lại dự án đã lưu; bên dưới là danh sách <b>Gần đây</b>.</span></li>
+    </ul>
+  </div>
+  <h3 style="margin-top:6mm">Quy trình làm video «Hóng biến» — 5 bước</h3>
+  <div class="flow">
+    <div><b>01</b><span>Chép clip quay (livestream, review, kho hàng…) vào <b>một thư mục</b></span></div>
+    <div><b>02</b><span><b>Mẫu nhanh <i class="bolt"></i></b>: chọn thư mục, gõ câu hook, chọn kiểu <b>Hóng biến</b></span></div>
+    <div><b>03</b><span><b>Claude</b> nghe lời trong clip, chọn đoạn hay, viết tít, chọn nhạc</span></div>
+    <div><b>04</b><span>App tự dựng và <b>xuất MP4</b> — mỗi bản một kiểu mở đầu</span></div>
+    <div><b>05</b><span><b>Mở timeline</b> sửa chữ, chỉnh nhạc → <b>Xuất</b> lại</span></div>
+  </div>
+  <div class="foot"></div>
+</section>
+
+<!-- ═════════ 04 · CÀI ĐẶT ═════════ -->
+<section class="page">
+  <div class="hd">HƯỚNG DẪN SỬ DỤNG NSV EDIT | 2026</div><div class="pn">04</div>
+  <h1>3. CÀI ĐẶT &amp; CHUẨN BỊ</h1>
+  <p class="lead">Tải bản cài ở trang phát hành của app: <code>github.com/lehoanglongkigd-eng/ai-edit-studio/releases</code> → bản mới nhất (0.7.0) → mục <b>Assets</b>.</p>
+  <div class="row" style="gap:6mm;align-items:stretch">
+    <div class="card line" style="width:92mm">
+      <h3>Chọn đúng file</h3>
+      <table class="t">
+        <tr><th>Máy</th><th>File tải</th></tr>
+        <tr><td>Mac chip Apple (M1, M2, M3, M4…)</td><td><code>…-0.7.0-mac-arm64.dmg</code></td></tr>
+        <tr><td>Mac chip Intel</td><td><code>…-0.7.0-mac-x64.dmg</code></td></tr>
+        <tr><td>Windows 10 / 11</td><td><code>…-0.7.0-win-x64.exe</code></td></tr>
+      </table>
+      <p class="cap" style="margin-top:2.5mm">Xem chip của Mac: menu  → <b>Giới thiệu về máy Mac</b> → dòng <b>Chip</b> (Apple) hoặc <b>Bộ xử lý</b> (Intel).</p>
+    </div>
+    <div class="card line" style="flex:1">
+      <h3>Cài trên Mac</h3>
+      <ol class="steps">
+        <li>Mở file <code>.dmg</code>, kéo <b>NSV Edit</b> vào thư mục <b>Applications</b>.</li>
+        <li>Mở app lần đầu, macOS báo <i>«không xác minh được»</i> → <b>Cài đặt hệ thống → Quyền riêng tư &amp; Bảo mật → Vẫn mở</b>. (macOS cũ: chuột phải vào app → <b>Mở</b>.)</li>
+        <li>Có bản mới, app tự báo. Làm theo nút trên màn hình (có thể mở trang tải DMG để cài đè).</li>
+      </ol>
+    </div>
+    <div class="card line" style="flex:1">
+      <h3>Cài trên Windows</h3>
+      <ol class="steps">
+        <li>Chạy file <code>.exe</code>.</li>
+        <li>SmartScreen cảnh báo → bấm <b>More info</b> → <b>Run anyway</b>.</li>
+        <li>App tự tải và tự cài bản mới.</li>
+      </ol>
+      <div class="note" style="margin-top:3.5mm"><b>YÊN TÂM</b> Dự án, cài đặt và API key nằm ngoài thư mục app — cập nhật không mất dữ liệu.</div>
+    </div>
+  </div>
+  <h3 style="margin-top:6.5mm">Cần chuẩn bị trước (một lần)</h3>
+  <div class="row" style="gap:6mm">
+    <div class="prep"><span class="pill">BỘ NÃO</span><h2>Claude API key</h2><p>Lấy ở <code>console.anthropic.com</code> › <b>API Keys</b>. Claude chọn lời hay, viết tít, chọn nhạc. Chưa có key app vẫn dựng được, nhưng chọn theo luật đơn giản.</p><em>→ trang 05</em></div>
+    <div class="prep"><span class="pill">GIỌNG ĐỌC</span><h2>Vbee Token + App ID</h2><p>Tạo ở <code>studio.vbee.vn/apps</code>. Giọng AI tiếng Việt đọc câu hook. Chưa có thì app dùng giọng của máy (miễn phí, kém tự nhiên hơn).</p><em>→ trang 06</em></div>
+    <div class="prep"><span class="pill">NGHE LỜI</span><h2>whisper.cpp</h2><p>Nhận lời nói trong clip, phụ đề khớp từng chữ. <b>Bắt buộc</b> cho thân «Giọng của mẫu». Mac: <code>brew install whisper-cpp</code> + model <code>ggml-large-v3-turbo.bin</code> đặt trong <code>~/.cache/whisper.cpp</code> — app tự tìm thấy.</p><em>→ trang 05</em></div>
+  </div>
+  <div class="foot"></div>
+</section>
+
+<!-- ═════════ 05 · CLAUDE + WHISPER ═════════ -->
+<section class="page">
+  <div class="hd">HƯỚNG DẪN SỬ DỤNG NSV EDIT | 2026</div><div class="pn">05</div>
+  <h1>4. KẾT NỐI CLAUDE &amp; NHẬN LỜI NÓI</h1>
+  <p class="lead">Claude là «bộ não» của Mẫu nhanh: đọc hook, nghe lời trong clip, chọn đoạn hay, viết tít, chọn nhạc. whisper.cpp là «đôi tai»: chạy ngay trên máy, không gửi âm thanh ra ngoài.</p>
+  <div class="row" style="gap:9mm">
+    <div class="col" style="width:150mm;gap:3.2mm">
+      <div class="shot"><img src="shots/17-claude-connect.png"><i class="mk o" style="top:59%">1</i><i class="mk c" style="left:86%;top:100%">2</i></div>
+      <div class="cap" style="margin-top:-1mm">Ô <b>Kết nối Claude</b> trong hộp <b>Dựng bằng AI</b> / <b>Mẫu nhanh</b>.</div>
+      <div class="shot pad"><img src="shots/s-llm.png"><i class="mk o" style="top:33%">3</i><i class="mk o" style="top:52%">4</i><i class="mk o" style="top:71%">5</i></div>
+      <div class="shot pad"><img src="shots/s-asr.png"><i class="mk o" style="top:42%">6</i><i class="mk o" style="top:65%">7</i></div>
+      <div class="cap" style="margin-top:-1mm">Cài đặt (biểu tượng chip trên thanh trên) → mục <b>LLM</b> và <b>Nhận dạng giọng nói (ASR)</b>.</div>
+    </div>
+    <div class="col" style="flex:1;gap:3.5mm">
+      <div>
+        <h3>Kết nối Claude</h3>
+        <ol class="steps">
+          <li>Vào <code>console.anthropic.com</code> → <b>API Keys</b> → <b>Create Key</b>, copy key (bắt đầu bằng <code>sk-ant-</code>).</li>
+          <li>Dán vào ô <i class="num">1</i>, chọn model, bấm <b>Kiểm tra &amp; kết nối</b> <i class="num">2</i>. Hiện <span class="ui">Đã kết nối Claude</span> là xong.</li>
+          <li>Hoặc vào <b>Cài đặt → LLM → Claude (API)</b>: model <i class="num">3</i>, mức suy luận <i class="num">4</i>, API key <i class="num">5</i> → <b>Lưu</b>.</li>
+        </ol>
+      </div>
+      <table class="t">
+        <tr><th>Model</th><th>Dùng khi</th></tr>
+        <tr><td><b>Claude Opus 5.5</b></td><td>Dựng hay nhất — mặc định, nên dùng</td></tr>
+        <tr><td>Claude Sonnet 5.5</td><td>Nhanh, rẻ hơn</td></tr>
+        <tr><td>Claude Haiku 5.5</td><td>Nhanh nhất</td></tr>
+      </table>
+      <div>
+        <h3>Nhận lời nói (whisper.cpp)</h3>
+        <p><b>Cài đặt → Nhận dạng giọng nói (ASR)</b> → chọn <b>whisper.cpp (local)</b>. Đã cài trên máy thì app tự điền <b>File chạy</b> <i class="num">6</i> và <b>Model</b> <i class="num">7</i>. Bấm <b>Lưu</b>.</p>
+      </div>
+      <div class="tip"><b>BẢO MẬT</b> Key được mã hoá bằng kho khoá của máy (Keychain). Ô key chỉ hiện <i>«•••••• (đã lưu, mã hoá)»</i>; bấm <b>Xoá</b> để gỡ.</div>
+    </div>
+  </div>
+  <div class="foot"></div>
+</section>
+
+<!-- ═════════ 06 · VBEE: CÀI ĐẶT ═════════ -->
+<section class="page">
+  <div class="hd">HƯỚNG DẪN SỬ DỤNG NSV EDIT | 2026</div><div class="pn">06</div>
+  <div class="row" style="gap:10mm">
+    <div class="shot" style="width:127mm;margin-top:1mm"><img src="shots/12-settings-tts.png">
+      <i class="mk o" style="top:12.2%">1</i><i class="mk o" style="top:16.4%">2</i><i class="mk o" style="top:20.5%">3</i><i class="mk o" style="top:24.7%">4</i><i class="mk o" style="top:28.8%">5</i><i class="mk o" style="top:32.7%">6</i><i class="mk o" style="top:39.5%">7</i><i class="mk o" style="top:78%">8</i><i class="mk o" style="top:83.2%">9</i><i class="mk c" style="left:101.8%;top:96.8%">10</i>
+    </div>
+    <div class="col" style="flex:1;gap:3.4mm">
+      <h1 style="margin-bottom:0">5. GIỌNG ĐỌC VBEE</h1>
+      <p class="lead" style="margin:0">Vbee là giọng AI tiếng Việt khuyên dùng: đọc được mọi giọng của tài khoản, nghe mẫu miễn phí. Giọng mặc định: <b>Thảo Trinh (44k)</b> — nữ miền Nam trẻ, ngọt, sáng.</p>
+      <div>
+        <h3>Lấy Token &amp; App ID</h3>
+        <ol class="steps">
+          <li>Đăng nhập <code>studio.vbee.vn</code> bằng tài khoản Vbee của công ty.</li>
+          <li>Vào <code>studio.vbee.vn/apps</code> → tạo ứng dụng → copy <b>App ID</b> và <b>token</b> (chọn hạn dùng dài hoặc vĩnh viễn).</li>
+          <li>Trong NSV Edit: <b>Cài đặt → Giọng đọc (TTS)</b> → chọn <b>Vbee</b> → dán Token, App ID → <b>Lưu</b>.</li>
+          <li>Bấm <b>↻</b> ở danh sách giọng để tải mọi giọng của tài khoản (cả giọng riêng / giọng clone).</li>
+        </ol>
+      </div>
+      <ul class="lg tight">
+        <li><i>1</i><span><b>Vbee</b> (giọng Việt, khuyên dùng).</span></li>
+        <li><i>2</i><span><b>Token</b> và <i class="num">3</i> <b>App ID</b> — dán xong bấm Lưu.</span></li>
+        <li><i>4</i><span><b>Mã giọng</b> — tự điền khi bấm chọn một giọng trong danh sách.</span></li>
+        <li><i>5</i><span><b>Tốc độ</b> đọc (1.00× là chuẩn).</span></li>
+        <li><i>6</i><span><b>Nhịp</b>: <i>Nhanh gọn (TikTok)</i> rút ngắn chỗ nghỉ giữa câu, dấu phẩy; <i>Tự nhiên</i>. <b>Nhấn nhá</b> 0–100 cho giọng hỗ trợ.</span></li>
+        <li><i>7</i><span><b>Danh sách giọng</b> của tài khoản — xem trang sau.</span></li>
+        <li><i>8</i><span>Nhắc nhanh cách lấy App ID / token.</span></li>
+        <li><i>9</i><span><b>Nghe thử giọng này</b> — đọc câu thử bằng giọng đang chọn.</span></li>
+        <li><i>10</i><span><b>Lưu</b> để áp dụng.</span></li>
+      </ul>
+      <div class="warn"><b>LƯU Ý</b> Bấm ▶ nghe mẫu trong danh sách: <b>miễn phí</b>. «Nghe thử» đọc câu của bạn: <b>trừ ký tự Vbee</b>.</div>
+    </div>
+  </div>
+  <div class="foot"></div>
+</section>
+
+<!-- ═════════ 07 · VBEE: CHỌN GIỌNG ═════════ -->
+<section class="page">
+  <div class="hd">HƯỚNG DẪN SỬ DỤNG NSV EDIT | 2026</div><div class="pn">07</div>
+  <h1>5. GIỌNG ĐỌC VBEE <small>— chọn giọng hay</small></h1>
+  <p class="lead">Danh sách lấy thẳng từ tài khoản Vbee. Lọc, nghe mẫu, rồi bấm tên giọng để chọn. Hai nút đo giọng giúp tìm nhanh giọng hợp kênh review / TikTok.</p>
+  <div class="row" style="gap:9mm">
+    <div class="shot" style="width:170mm"><img src="shots/13-vbee-sweet.png">
+      <i class="mk" style="left:3.8%;top:6.9%">1</i><i class="mk t" style="left:35.7%;top:6.9%">2</i><i class="mk t" style="left:57.9%;top:6.9%">3</i><i class="mk t" style="left:90.8%;top:6.9%">4</i>
+      <i class="mk" style="left:1.3%;top:16.4%">5</i><i class="mk c" style="left:24.4%;top:16.4%">6</i>
+      <i class="mk" style="left:2.5%;top:24.4%">7</i><i class="mk c" style="left:24.6%;top:22.4%">8</i><i class="mk" style="left:65.8%;top:22.4%">9</i>
+    </div>
+    <ul class="lg tight" style="flex:1">
+      <li><i>1</i><span><b>Tìm</b> theo tên (Ngọc, kể chuyện, SG…).</span></li>
+      <li><i>2</i><span>Lọc <b>Nữ / Nam / Tất cả</b>.</span></li>
+      <li><i>3</i><span>Lọc miền <b>Bắc / Trung / Nam</b>.</span></li>
+      <li><i>4</i><span><b>↻</b> tải lại danh sách từ tài khoản.</span></li>
+      <li><i>5</i><span><b>Tìm giọng ngọt, trẻ</b>: app nghe file mẫu từng giọng nữ, đo cao độ, độ lên xuống, độ sáng → đưa giọng trẻ, ngọt, sinh động lên đầu.</span></li>
+      <li><i>6</i><span><b>Giống giọng file…</b>: chọn một video / file âm thanh có giọng bạn thích → giọng giống nhất lên đầu, gắn nhãn <i>giống nhất</i>.</span></li>
+      <li><i>7</i><span><b>▶</b> nghe mẫu (miễn phí).</span></li>
+      <li><i>8</i><span>Nhãn <span class="red">ngọt, trẻ</span> (kết quả đo) và <b>nhanh</b> (đọc câu ngắn gần như tức thì).</span></li>
+      <li><i>9</i><span>Giọng <b>đang chọn</b> có viền xanh. Bấm tên giọng để chọn.</span></li>
+    </ul>
+  </div>
+  <div class="row" style="gap:6mm;margin-top:6mm">
+    <div class="card" style="flex:1.35">
+      <h3>Gợi ý giọng cho kênh hóng biến / review</h3>
+      <table class="t" style="background:#fff">
+        <tr><th>Giọng</th><th>Đặc điểm</th></tr>
+        <tr><td><b>Thảo Trinh (44k)</b> · mặc định</td><td>Nữ miền Nam, trẻ, ngọt, sáng — chọn sau khi nghe thử 16 giọng nữ</td></tr>
+        <tr><td><b>Lan Trinh</b> · nhanh</td><td>Nữ miền Nam, sáng, đọc câu ngắn gần như tức thì</td></tr>
+        <tr><td><b>Ngọc Lan</b>, <b>Nguyệt Dương</b></td><td>Nữ miền Bắc, giọng kể chuyện, mềm</td></tr>
+      </table>
+    </div>
+    <div class="col" style="flex:1;gap:3mm">
+      <div class="tip"><b>MẸO</b> Nhãn chỉ là gợi ý — <b>tai bạn quyết định</b>. Nghe 3–4 giọng đầu danh sách rồi chọn.</div>
+      <div class="warn"><b>CHI PHÍ</b> Giọng ghi <b>×2 / ×3 ký tự</b> (bản nâng cao, Beta) trừ gấp 2–3 lần ký tự Vbee.</div>
+      <div class="note"><b>CẢM XÚC</b> Ở Mẫu nhanh: <i>Hào hứng</i>, <i>Gấp gáp</i> đọc nhanh hơn; <i>Kịch tích</i> chậm lại.</div>
+    </div>
+  </div>
+  <div class="foot"></div>
+</section>
+
+<!-- ═════════ 08 · KẾT QUẢ MẪU ═════════ -->
+<section class="page showcase">
+  <div class="band"></div>
+  <div class="hd" style="color:rgba(255,255,255,.75)">HƯỚNG DẪN SỬ DỤNG NSV EDIT | 2026</div><div class="pn" style="background:#fff;color:var(--red)">08</div>
+  <div class="sc-title">
+    <div class="k1">6. KẾT QUẢ MẪU</div>
+    <div class="k2">«HÓNG BIẾN»</div>
+    <p>Video thật dựng bằng Mẫu nhanh <i class="bolt w"></i> từ 22 clip livestream kho hàng. Chỉ gõ một câu hook — Claude làm phần còn lại, kể cả chọn nhạc: <b style="color:#fff">«Suspense and Tension»</b>, vì <i>«hợp drama bị bom hàng, nền đều dưới lời nói»</i>.</p>
+  </div>
+  <div class="phones">
+    <figure><div class="phone"><img src="frames/r-hook.jpg"></div><figcaption><b>HOOK · 0–7s</b>Giọng AI đọc hook. Khung tít: nhãn đỏ <i>BIẾN CĂNG</i> (Claude chọn), hộp trắng chữ đỏ (Claude viết tít).</figcaption></figure>
+    <figure><div class="phone"><img src="frames/r-punch.jpg"></div><figcaption><b>THÂN · GIỌNG CỦA MẪU</b>Tiếng thật trong clip. Chữ tóm ý 2 dòng (trắng / đỏ) do Claude viết, phụ đề từng cụm chữ.</figcaption></figure>
+    <figure><div class="phone"><img src="frames/r-price.jpg"></div><figcaption><b>GIÁ SỐC</b>Claude giữ đúng con số trong lời nói: <i>NỒI CHIÊN 2,3 TRIỆU / CÒN 499K</i>. Không bịa.</figcaption></figure>
+    <figure><div class="phone"><img src="frames/r-cta.jpg"></div><figcaption><b>CTA · CHỐT</b>Gõ <code>SĂN NGAY TRÊN LIVE | NGÀY 15</code> → 2 dòng, kèm tiếng chốt hạ.</figcaption></figure>
+  </div>
+</section>
+
+<!-- ═════════ 09 · MẪU NHANH 1–2 ═════════ -->
+<section class="page">
+  <div class="hd">HƯỚNG DẪN SỬ DỤNG NSV EDIT | 2026</div><div class="pn">09</div>
+  <h1>7. MẪU NHANH <i class="bolt"></i> <small>— bước 1 &amp; 2</small></h1>
+  <p class="lead">Mở: trang chủ → thẻ <b>Mẫu nhanh <i class="bolt"></i></b> (hoặc <b>Dựng bằng AI</b> → <b>Mẫu nhanh <i class="bolt"></i></b>) → kiểu <b>Thời sự</b>. Form có 5 bước, app tự nhớ lần điền trước.</p>
+  <div class="row" style="gap:8mm">
+    <div class="col" style="width:163mm;gap:4.5mm">
+      <div class="shot"><img src="shots/q-4.png">
+        <i class="mk" style="left:4.6%;top:23.2%">1</i><i class="mk" style="left:4.6%;top:46.1%">2</i><i class="mk" style="left:75.7%;top:23.2%">3</i><i class="mk" style="left:4.6%;top:71.7%">4</i><i class="mk t" style="left:32.7%;top:71.7%">5</i><i class="mk t" style="left:60.7%;top:71.7%">6</i>
+      </div>
+      <div class="shot"><img src="shots/q-5.png">
+        <i class="mk" style="left:4.6%;top:15.4%">7</i><i class="mk" style="left:5.7%;top:32.4%">8</i><i class="mk" style="left:5.7%;top:51.5%">9</i><i class="mk" style="left:86.8%;top:51.5%">10</i><i class="mk" style="left:4.6%;top:63%">11</i><i class="mk" style="left:89.3%;top:63%">12</i><i class="mk" style="left:4.6%;top:82.8%">13</i><i class="mk" style="left:4.6%;top:91.9%">14</i>
+      </div>
+    </div>
+    <ul class="lg tight" style="flex:1">
+      <li><i>1</i><span><b>Thêm thư mục</b> chứa clip quay thô, B-roll, ảnh. Thêm được nhiều thư mục.</span></li>
+      <li><i>2</i><span>App đếm số video và tổng thời lượng.</span></li>
+      <li><i>3</i><span><b>Tên</b> mẻ video (dùng đặt tên file).</span></li>
+      <li><i>4</i><span><b>Số video</b>: mỗi bản mở đầu bằng cảnh khác, thứ tự cảnh và nhạc khác → đăng nhiều kênh không trùng.</span></li>
+      <li><i>5</i><span><b>Khung</b>: Dọc 9:16 (TikTok, Reels, Shorts) hoặc Ngang 16:9.</span></li>
+      <li><i>6</i><span><b>Kiểu chữ</b>: <b>Hóng biến</b> (khung tít, chữ tóm ý, phụ đề từng cụm) hoặc <b>Bản tin</b>.</span></li>
+      <li><i>7</i><span><b>Lời hook</b> 1–2 câu giật, có số / giá / cảm xúc. Giọng AI đọc câu này.</span></li>
+      <li><i>8</i><span><b>Nhãn</b> đỏ: <i>Claude chọn</i>, chọn sẵn (CHẤN ĐỘNG, NÓNG, BIẾN CĂNG…), tự gõ ở <i>Nhãn khác…</i>, hoặc <i>Không nhãn</i>.</span></li>
+      <li><i>9</i><span><b>Tít</b> trong khung: để trống → Claude viết từ lời hook và lời trong clip.</span></li>
+      <li><i>10</i><span>Vị trí khung tít: <b>Dưới</b> / <b>Trên</b>.</span></li>
+      <li><i>11</i><span><b>Giọng đọc</b>: Vbee + tên giọng (VD Thảo Trinh 44k).</span></li>
+      <li><i>12</i><span><b>Nghe thử</b> câu hook (trừ ký tự Vbee).</span></li>
+      <li><i>13</i><span><b>Tốc độ</b>, <b>Nhịp</b>, <b>Nhấn nhá</b> — như ở trang 06.</span></li>
+      <li><i>14</i><span><b>Cảm xúc</b>: <i>Tự động</i> (theo mood nhạc) hoặc Kịch tích, Hào hứng, Gấp gáp…</span></li>
+    </ul>
+  </div>
+  <div class="foot"></div>
+</section>
+
+<!-- ═════════ 10 · MẪU NHANH 3–5 ═════════ -->
+<section class="page">
+  <div class="hd">HƯỚNG DẪN SỬ DỤNG NSV EDIT | 2026</div><div class="pn">10</div>
+  <h1>7. MẪU NHANH <i class="bolt"></i> <small>— bước 3, 4, 5</small></h1>
+  <div class="row" style="gap:8mm;margin-top:4mm">
+    <div class="col" style="width:150mm;gap:3.6mm">
+      <div class="shot"><img src="shots/q-6.png">
+        <i class="mk" style="left:5%;top:12.4%">1</i><i class="mk t" style="left:31.7%;top:12.4%">2</i><i class="mk t" style="left:40.7%;top:12.4%">3</i><i class="mk" style="left:4.6%;top:35%">4</i><i class="mk" style="left:4.6%;top:45%">5</i><i class="mk c" style="left:87.6%;top:45%">6</i><i class="mk" style="left:4.6%;top:54.8%">7</i><i class="mk" style="left:4.6%;top:87%">8</i><i class="mk" style="left:4.6%;top:96.7%">9</i>
+      </div>
+      <div class="shot"><img src="shots/q-7.png"><i class="mk" style="left:4.6%;top:82%">10</i><i class="mk" style="left:35.2%;top:82%">11</i></div>
+      <div class="shot"><img src="shots/q-8.png"><i class="mk" style="left:4.6%;top:55.6%">12</i><i class="mk t" style="left:20%;top:55.6%">13</i><i class="mk t" style="left:40.9%;top:55.6%">14</i></div>
+      <div class="shot"><img src="shots/q-9.png"><i class="mk" style="left:1.6%;top:34%">15</i></div>
+    </div>
+    <div class="col" style="flex:1;gap:3mm">
+      <table class="t">
+        <tr><th style="width:30%">Thân</th><th>Hợp với · app làm gì</th></tr>
+        <tr><td><i class="num">1</i> <b>Giọng của mẫu</b> (Claude chọn lời)</td><td>Clip có người nói: livestream, review, phản ứng. App nghe lời (whisper), Claude chọn đoạn hay nối tiếp hook, <b>giữ tiếng thật</b>, nhạc nhỏ dưới lời.</td></tr>
+        <tr><td><i class="num">2</i> <b>Chỉ nhạc</b></td><td>Clip không cần lời. Tắt tiếng clip, hình cắt theo nhịp nhạc.</td></tr>
+        <tr><td><i class="num">3</i> <b>Nhạc + giọng AI</b></td><td>Gõ thêm lời cho giọng AI đọc tiếp, có phụ đề.</td></tr>
+      </table>
+      <ul class="lg tight">
+        <li><i>4</i><span><b>Tổng mục tiêu</b> 15–60 s. Với «Giọng của mẫu», video dài theo các đoạn lời được chọn.</span></li>
+        <li><i>5</i><span><b>Chữ tóm ý từng đoạn</b> — Claude viết, VD <i>NỒI CHIÊN KHÔNG DẦU / 199K RẺ ĐIÊNG</i>. <i class="num">6</i> <b>Phụ đề lời nói</b>.</span></li>
+        <li><i>7</i><span><b>Mood nhạc</b>: <i>Tự động</i> — Claude chọn theo hook (drama → hồi hộp, giá sốc → sôi động, cảm động → piano), hoặc chọn mood cụ thể.</span></li>
+        <li><i>8</i><span><b>Chọn bài cụ thể…</b> khi muốn tự chọn nhạc. <i class="num">9</i> <b>Chữ thêm</b> của bạn, rải đều trong thân.</span></li>
+        <li><i>10</i><span><b>CTA</b>: dùng dấu <code>|</code> để tách 2 dòng → dòng 1 trắng, dòng 2 đỏ. <i class="num">11</i> Tiếng chốt hạ (▶ nghe thử).</span></li>
+        <li><i>12</i><span><b>Tự xuất MP4</b>, <i class="num">13</i> chất lượng Nháp / Chuẩn / Cao, <i class="num">14</i> thư mục lưu.</span></li>
+        <li><i>15</i><span><b>Thanh ước lượng</b> Hook | Thân | CTA. Dòng chữ không đủ chỗ thì app báo trước.</span></li>
+      </ul>
+      <div class="tip"><b>BẤM DỰNG</b> Nút <b><i class="bolt"></i>Dựng N video + xuất MP4</b> ở góc dưới phải. Đóng hộp, làm việc khác được — tiến độ ở nút <b>Job</b>.</div>
+    </div>
+  </div>
+  <div class="foot"></div>
+</section>
+
+<!-- ═════════ 11 · JOB ═════════ -->
+<section class="page">
+  <div class="hd">HƯỚNG DẪN SỬ DỤNG NSV EDIT | 2026</div><div class="pn">11</div>
+  <h1>8. THEO DÕI JOB &amp; KẾT QUẢ</h1>
+  <p class="lead">Bấm <b>Job</b> trên thanh trên. Job dựng xong thì bảng Job tự mở; mỗi bản có nút mở timeline để sửa.</p>
+  <div class="row" style="gap:9mm">
+    <div class="col" style="width:112mm;gap:4mm">
+      <div class="shot"><img src="shots/30-jobs.png">
+        <i class="mk" style="left:3.6%;top:22.8%">1</i><i class="mk c" style="left:54%;top:22.8%">2</i><i class="mk" style="left:3.8%;top:30.9%">3</i><i class="mk c" style="left:22.2%;top:30.9%">4</i><i class="mk" style="left:67%;top:49.3%">5</i><i class="mk c" style="left:96.5%;top:49.3%">6</i>
+      </div>
+      <ul class="lg tight">
+        <li><i>1</i><span>Nhãn <b>Claude</b>: mẻ do Claude ra lệnh (trang 16).</span></li>
+        <li><i>2</i><span>Trạng thái: đang chạy (có % tiến độ) / <b>Xong</b> / lỗi.</span></li>
+        <li><i>3</i><span>Bản <b>v1 · 32s</b>; biểu tượng thư mục cạnh bên mở nơi chứa video.</span></li>
+        <li><i>4</i><span><b>Mở timeline</b> — sửa bản này rồi Xuất lại (trang 12).</span></li>
+        <li><i>5</i><span><b>Mở thư mục</b> của cả mẻ. <i class="num">6</i> Xoá job khỏi danh sách.</span></li>
+      </ul>
+    </div>
+    <div class="col" style="flex:1;gap:4mm">
+      <div>
+        <h3>Rê chuột lên «v1» để xem Claude đã chọn gì</h3>
+        <div class="tooltip"><b>Nhạc:</b> Suspense and Tension-stem-10-30sec — Suspense độ sáng thấp, biến thiên vừa, 33s vừa khít video ~30s, có đoạn kết — hợp drama bị bom hàng, nền đều dưới lời nói.<br><b>Lời mẫu (5 đoạn):</b> «Hôm trước xả 99 ngàn đồng vẫn bị bom…» · «Những cái đồ cao cấp này rách vỏ là không ai mua liền» · «Con này là 2 triệu 3 này…»</div>
+      </div>
+      <div>
+        <h3>Video nằm ở đâu?</h3>
+        <div class="tree">
+          <div class="d">~/Movies/NSV Edit/Xả kho móp vỏ-202612041033/</div>
+          <div><code>Xả kho móp vỏ_v1.mp4</code><span>video bản 1</span></div>
+          <div><code>Xả kho móp vỏ_v1.jpg</code><span>ảnh xem trước</span></div>
+          <div><code>Xả kho móp vỏ_v2.mp4</code><span>video bản 2 …</span></div>
+          <div><code>report.json</code><span>bài nhạc, clip đã dùng, chữ, thời gian từng bước</span></div>
+          <div><code>attribution.txt</code><span>ghi nguồn nhạc online — chép vào mô tả khi đăng</span></div>
+        </div>
+        <p class="cap">Đổi thư mục lưu: Cài đặt → Kho nhạc theo mood → <b>Video Mẫu nhanh</b>.</p>
+      </div>
+      <div class="note"><b>TIẾT KIỆM</b> Dựng lại cùng thư mục, cùng lời → app dùng lại kết quả nghe clip và lựa chọn của Claude, không gọi lại.</div>
+    </div>
+  </div>
+  <div class="foot"></div>
+</section>
+
+<!-- ═════════ 12 · TIMELINE ═════════ -->
+<section class="page">
+  <div class="hd">HƯỚNG DẪN SỬ DỤNG NSV EDIT | 2026</div><div class="pn">12</div>
+  <h1>9. SỬA NHANH TRÊN TIMELINE</h1>
+  <p class="lead">Sai chính tả, nhạc to / nhỏ, muốn cắt thêm? Bảng Job → <b>Mở timeline</b> ở bản cần sửa → sửa → <b>Xuất</b> lại.</p>
+  <div class="row" style="gap:8mm">
+    <div class="shot" style="width:186mm"><img src="shots/40-editor.png">
+      <i class="mk" style="left:62.8%;top:2.3%">1</i><i class="mk c" style="left:101.6%;top:2.3%">2</i><i class="mk" style="left:1.2%;top:6.3%">3</i><i class="mk" style="left:43.8%;top:32%">4</i><i class="mk" style="left:78.5%;top:6.6%">5</i>
+      <i class="mk" style="left:29.3%;top:69.4%">6</i><i class="mk" style="left:10.4%;top:72.9%">7</i><i class="mk" style="left:29.3%;top:84.3%">8</i><i class="mk" style="left:10.4%;top:90.3%">9</i><i class="mk" style="left:10.5%;top:95%">10</i><i class="mk" style="left:21%;top:98.6%">11</i><i class="mk" style="left:1.2%;top:62.5%">12</i>
+    </div>
+    <ul class="lg tight" style="flex:1">
+      <li><i>1</i><span><b>Sửa chữ</b> — tìm &amp; thay chính tả mọi phụ đề, tít (trang 13).</span></li>
+      <li><i>2</i><span><b>Xuất</b> lại MP4 (trang 15).</span></li>
+      <li><i>3</i><span>Thư viện: Media, Âm thanh, SFX, Văn bản, Màu, Sticker, Template.</span></li>
+      <li><i>4</i><span><b>Trình phát</b> — xem thử, có khung tít như video thật.</span></li>
+      <li><i>5</i><span><b>Thuộc tính</b> — bấm một clip để chỉnh (trang 14).</span></li>
+      <li><i>6</i><span><b>Phụ đề</b> (từng cụm chữ).</span></li>
+      <li><i>7</i><span><b>Đồ hoạ chữ</b>: khung tít hook, chữ tóm ý, CTA.</span></li>
+      <li><i>8</i><span><b>Video</b>: <i>Host</i> = đoạn lời gốc Claude chọn; <i>B-roll</i> = cảnh minh hoạ.</span></li>
+      <li><i>9</i><span><b>Voice AI</b> đọc hook.</span></li>
+      <li><i>10</i><span><b>Hiệu ứng âm</b>: tiếng mở màn hook, tiếng chốt CTA.</span></li>
+      <li><i>11</i><span><b>Nhạc nền</b> — tự nhỏ khi có lời.</span></li>
+      <li><i>12</i><span><b>Hoàn tác</b> ⌘Z · Làm lại ⌘⇧Z (Windows: Ctrl).</span></li>
+    </ul>
+  </div>
+  <div class="foot"></div>
+</section>
+
+<!-- ═════════ 13 · SỬA CHỮ ═════════ -->
+<section class="page">
+  <div class="hd">HƯỚNG DẪN SỬ DỤNG NSV EDIT | 2026</div><div class="pn">13</div>
+  <h1>9. SỬA NHANH <small>— chính tả phụ đề, tít</small></h1>
+  <p class="lead">Phụ đề lấy từ lời nói trong clip, đôi khi nghe chưa chuẩn — VD người nói «ngàn», bạn muốn ghi «nghìn». Sửa một lần cho cả video.</p>
+  <div class="row" style="gap:9mm;align-items:flex-start">
+    <figure class="fig-phone" style="width:46mm"><div class="phone"><img src="frames/r-sub.jpg"></div><figcaption>Phụ đề: <b>99 NGÀN ĐỒNG</b></figcaption></figure>
+    <div class="col" style="width:118mm;gap:3mm">
+      <div class="shot"><div class="crop" style="aspect-ratio:1440/440"><img src="shots/41-fix-text.png"></div>
+        <i class="mk" style="left:2.6%;top:40%">2</i><i class="mk" style="left:41.7%;top:40%">3</i><i class="mk" style="left:80.6%;top:40%">6</i><i class="mk" style="left:2.6%;top:54%">4</i><i class="mk" style="left:4.2%;top:71%">5</i>
+      </div>
+      <div class="cap">Hộp <b>Sửa chữ (chính tả, phụ đề, tít)</b>.</div>
+      <div class="tip"><b>GIỮ NHỊP</b> Số từ không đổi thì app giữ nguyên mốc karaoke — chữ vẫn chạy đúng lúc người nói.</div>
+    </div>
+    <div style="flex:1">
+      <ol class="steps">
+        <li>Bấm <b>Sửa chữ</b> trên thanh trên.</li>
+        <li>Ô trái: gõ chữ sai (VD <code>NGÀN</code>).</li>
+        <li>Ô phải: gõ chữ đúng (<code>NGHÌN</code>).</li>
+        <li><b>Nguyên từ</b> (nên bật): không thay nhầm trong từ khác. <b>Phân biệt hoa / thường</b> khi cần.</li>
+        <li>Danh sách hiện các dòng có chữ đó (Phụ đề, Tít, Chữ) — bấm mốc giờ để nhảy tới; sửa tay từng dòng cũng được.</li>
+        <li>Bấm <b>Thay tất cả (2)</b> → <b>Xong</b>. Sai thì ⌘Z để hoàn tác.</li>
+      </ol>
+    </div>
+  </div>
+  <div class="foot"></div>
+</section>
+
+<!-- ═════════ 14 · INSPECTOR ═════════ -->
+<section class="page">
+  <div class="hd">HƯỚNG DẪN SỬ DỤNG NSV EDIT | 2026</div><div class="pn">14</div>
+  <h1>9. SỬA NHANH <small>— kiểu chữ &amp; âm lượng nhạc</small></h1>
+  <p class="lead">Bấm một clip trên timeline, cột <b>Thuộc tính</b> bên phải hiện các ô chỉnh của clip đó.</p>
+  <div class="row" style="gap:8mm">
+    <div class="shot" style="width:64mm"><img src="shots/44-text-insp.png">
+      <i class="mk o" style="top:17.6%">1</i><i class="mk o" style="top:24.3%">2</i><i class="mk o" style="top:38.2%">3</i><i class="mk o" style="top:52%">4</i><i class="mk o" style="top:71.8%">5</i><i class="mk o" style="top:78.6%">6</i><i class="mk o" style="top:85.4%">7</i><i class="mk o" style="top:92.3%">8</i>
+    </div>
+    <div class="col" style="width:58mm;gap:2.5mm">
+      <h3>Chữ, khung tít</h3>
+      <p class="cap" style="margin:0 0 1mm">Bấm clip ở dòng <b>Đồ hoạ chữ</b> hoặc <b>Phụ đề</b>.</p>
+      <ul class="lg tight">
+        <li><i>1</i><span><b>Phông</b> chữ.</span></li>
+        <li><i>2</i><span><b>Cỡ chữ</b>.</span></li>
+        <li><i>3</i><span><b>Màu chữ</b>.</span></li>
+        <li><i>4</i><span><b>Nghiêng</b>, <b>IN HOA</b>.</span></li>
+        <li><i>5</i><span><b>Nền chữ</b> (hộp nền).</span></li>
+        <li><i>6</i><span><b>Màu nền</b> — VD đỏ của nhãn.</span></li>
+        <li><i>7</i><span><b>Viền hộp</b> <span class="pill" style="font-size:5.6pt;padding:.7mm 1.6mm .5mm">MỚI 0.7</span></span></li>
+        <li><i>8</i><span><b>Màu</b> và <b>độ dày</b> viền hộp.</span></li>
+      </ul>
+      <p class="cap">Kéo xuống còn: Khung hình &amp; keyframe, Hoạt ảnh xuất hiện / biến mất (pop, trượt, đánh máy), <b>Lưu kiểu chữ này</b>.</p>
+    </div>
+    <div class="shot" style="width:64mm;margin-left:2mm"><img src="shots/42-music-insp.png">
+      <i class="mk o" style="top:16.9%">1</i><i class="mk o" style="top:23.3%">2</i><i class="mk o" style="top:36%">3</i><i class="mk o" style="top:54%">4</i><i class="mk o" style="top:60.7%">5</i><i class="mk o" style="top:67.3%">6</i><i class="mk o" style="top:77.5%">7</i>
+    </div>
+    <div class="col" style="flex:1;gap:2.5mm">
+      <h3>Nhạc nền</h3>
+      <p class="cap" style="margin:0 0 1mm">Bấm clip nhạc (dòng dưới cùng timeline).</p>
+      <ul class="lg tight">
+        <li><i>1</i><span><b>Âm lượng</b> tại đầu phát. <b style="color:#d4b106">◆</b> = có mốc âm lượng (chỗ nhạc tự nhỏ dưới lời).</span></li>
+        <li><i>2</i><span>Nhảy <b>Trước / Sau</b> giữa các mốc, <b>Mượt</b>, <b>Xoá hết</b>.</span></li>
+        <li><i>3</i><span><b>Cả track</b> <span class="pill" style="font-size:5.6pt;padding:.7mm 1.6mm .5mm">MỚI 0.7</span> — to / nhỏ cả bài mà vẫn giữ chỗ nhạc nhỏ dưới lời. <span class="red">Dùng cái này khi nhạc to quá.</span></span></li>
+        <li><i>4</i><span><b>Tắt tiếng</b>.</span></li>
+        <li><i>5</i><span><b>Fade vào</b> và <i class="num">6</i> <b>Fade ra</b>.</span></li>
+        <li><i>7</i><span><b>Hiệu ứng âm thanh</b>: đổi giọng, không gian, màu âm, sửa tiếng (Giọng rõ, Khử ồn, Đều tiếng).</span></li>
+      </ul>
+    </div>
+  </div>
+  <div class="foot"></div>
+</section>
+
+<!-- ═════════ 15 · XUẤT ═════════ -->
+<section class="page">
+  <div class="hd">HƯỚNG DẪN SỬ DỤNG NSV EDIT | 2026</div><div class="pn">15</div>
+  <h1>10. XUẤT VIDEO</h1>
+  <p class="lead">Video Mẫu nhanh đã tự xuất sẵn. Chỉ cần xuất lại khi đã sửa trên timeline: bấm <b>Xuất</b> ở góc trên phải.</p>
+  <div class="row" style="gap:10mm">
+    <div class="shot" style="width:146mm;margin-left:4mm"><img src="shots/50-export.png">
+      <i class="mk o" style="top:27.1%">1</i><i class="mk o" style="top:36.8%">2</i><i class="mk o" style="top:46.4%">3</i><i class="mk o" style="top:57%">4</i><i class="mk o" style="top:73.9%">5</i><i class="mk c" style="left:102%;top:92.2%">6</i>
+    </div>
+    <div class="col" style="flex:1;gap:3.5mm">
+      <ul class="lg">
+        <li><i>1</i><span><b>Lưu tại</b>: thư mục và tên file. Bấm <b>Chọn…</b> để đổi.</span></li>
+        <li><i>2</i><span><b>Định dạng</b> theo dự án: Dọc 9:16 · 1080×1920 · 30fps · MP4.</span></li>
+        <li><i>3</i><span><b>Chất lượng</b>: <i>Nháp</i> (nhanh, để duyệt) · <i>Chuẩn</i> (đăng mạng xã hội) · <i>Cao</i> (lưu trữ, chạy quảng cáo).</span></li>
+        <li><i>4</i><span><b>Tăng tốc</b> bằng GPU (Mac: Apple VideoToolbox). GPU lỗi giữa chừng → app tự chuyển sang mã hoá phần mềm.</span></li>
+        <li><i>5</i><span><b>Hai định dạng</b>: xuất thêm bản Ngang 16:9 cho YouTube.</span></li>
+        <li><i>6</i><span>Bấm <b>Xuất</b>.</span></li>
+      </ul>
+      <div class="warn"><b>BẢN QUYỀN</b> Video dùng nhạc online CC BY: chép dòng trong <code>attribution.txt</code> vào mô tả khi đăng.</div>
+      <div class="tip"><b>MẸO</b> Duyệt nội bộ bằng <i>Nháp</i> cho nhanh; bản đăng chính thức dùng <i>Chuẩn</i>.</div>
+    </div>
+  </div>
+  <div class="foot"></div>
+</section>
+
+<!-- ═════════ 16 · MCP ═════════ -->
+<section class="page">
+  <div class="hd">HƯỚNG DẪN SỬ DỤNG NSV EDIT | 2026</div><div class="pn">16</div>
+  <h1>11. RA LỆNH TỪ CLAUDE (MCP)</h1>
+  <p class="lead">Nói với Claude Desktop bằng tiếng Việt — Claude tự xem clip, viết hook, gọi NSV Edit dựng và trả về file MP4. Không cần ngồi máy.</p>
+  <div class="row" style="gap:9mm">
+    <div class="col" style="width:138mm;gap:3.5mm">
+      <div class="shot pad" style="margin-left:6mm"><img src="shots/s-mcp.png"><i class="mk o" style="top:20.5%">1</i><i class="mk o" style="top:46.7%">2</i><i class="mk o" style="top:62.7%">3</i></div>
+      <h3 style="margin-top:1.5mm">Cài một lần</h3>
+      <ol class="steps">
+        <li><b>Cài đặt → Kết nối Claude (MCP)</b> → bật <b>Cổng điều khiển</b> <i class="num">1</i>. Cổng chỉ nhận lệnh trong máy này, có mã bảo vệ.</li>
+        <li>Bấm <b>Cài vào Claude Desktop</b> <i class="num">2</i> → khởi động lại Claude Desktop. Hiện <i>đã cài ✓</i> là xong. App chỉ thêm mục <code>nsv-edit</code>, giữ nguyên các mục khác.</li>
+        <li>Dùng Claude Code: bấm copy lệnh <code>claude mcp add nsv-edit …</code> <i class="num">3</i> rồi dán vào Terminal.</li>
+      </ol>
+    </div>
+    <div class="col" style="flex:1;gap:3mm">
+      <h3>Nói với Claude, ví dụ</h3>
+      <div class="chat">
+        <div class="me">Tôi vừa chép clip vào thư mục ~/Footage/Bao-lu, dựng 3 video thời sự 30 giây, nhạc kịch tính, có CTA.</div>
+        <div class="me">Dựng 2 video kiểu hóng biến từ thư mục Phạm Thoại, giữ giọng anh ấy, nhạc hợp hook.</div>
+        <div class="ai"><b>Claude tự làm:</b> kiểm tra app → quét thư mục (xem ảnh ghép khung hình, đọc lời trong clip) → viết hook, nhãn, CTA → gọi app dựng → chờ xong → báo đường dẫn từng MP4.</div>
+      </div>
+      <ul class="dots">
+        <li>App <b>không cần mở cửa sổ</b>: Claude gọi thì app tự chạy nền, rảnh 10 phút tự tắt.</li>
+        <li>Mẻ do Claude ra lệnh hiện trong bảng <b>Job</b> với nhãn <i>Claude</i>.</li>
+        <li>Claude làm được: xem trạng thái, quét source, xem giọng và nhạc theo mood, tạo mẻ video, theo dõi / huỷ job, mở dự án trong app.</li>
+      </ul>
+    </div>
+  </div>
+  <div class="foot"></div>
+</section>
+
+<!-- ═════════ 17 · KHO NHẠC ═════════ -->
+<section class="page">
+  <div class="hd">HƯỚNG DẪN SỬ DỤNG NSV EDIT | 2026</div><div class="pn">17</div>
+  <h1>12. KHO NHẠC &amp; BẢN QUYỀN</h1>
+  <p class="lead">Mẫu nhanh lấy nhạc từ kho của app và các thư mục nhạc bạn thêm. Mở ở <b>Cài đặt → Kho nhạc theo mood</b>.</p>
+  <div class="row" style="gap:10mm">
+    <div class="col" style="width:150mm;gap:3mm">
+      <div class="shot pad" style="margin-left:6mm"><img src="shots/s-music.png">
+        <i class="mk" style="left:88.4%;top:8.2%">1</i><i class="mk o" style="top:28%">2</i><i class="mk o" style="top:39%">3</i><i class="mk o" style="top:51.7%">4</i><i class="mk o" style="top:64%">5</i><i class="mk" style="left:78.8%;top:74.6%">6</i><i class="mk o" style="top:87.1%">7</i>
+      </div>
+      <ul class="lg tight" style="margin-left:4mm">
+        <li><i>1</i><span><b>Quét lại</b> sau khi thêm thư mục (bấm <b>Lưu</b> trước).</span></li>
+        <li><i>2</i><span>Các <b>thư mục nhạc</b> đang dùng. <i class="num">3</i> <b>Thêm thư mục</b> nhạc của bạn.</span></li>
+        <li><i>4</i><span><b>Tìm online</b>: mood thiếu bài → tìm trên Openverse, tải 2 bài vào kho.</span></li>
+        <li><i>5</i><span>Số bài theo mood (app tự chấm theo nhịp, năng lượng, tên bài). <i class="num">6</i> <b>Xem / sửa mood từng bài</b> khi chấm sai.</span></li>
+        <li><i>7</i><span>Thư mục lưu <b>Video Mẫu nhanh</b> (trống = <code>~/Movies/NSV Edit</code>).</span></li>
+      </ul>
+    </div>
+    <div class="col" style="flex:1;gap:3.5mm">
+      <h3>Quy tắc bản quyền app tự áp</h3>
+      <table class="t">
+        <tr><th>Giấy phép</th><th>App xử lý</th></tr>
+        <tr><td><b>CC0 / PDM</b></td><td>Tự chọn, không cần ghi nguồn.</td></tr>
+        <tr><td><b>CC BY</b></td><td>Tự chọn; <b>phải ghi nguồn</b> — app ghi sẵn vào <code>attribution.txt</code>.</td></tr>
+        <tr><td><b>CC BY-SA</b></td><td><span class="red"><b>Không tự chọn</b></span>: ghép vào thì cả video phải chia sẻ theo BY-SA. Muốn dùng thì chọn tay và tự cân nhắc.</td></tr>
+      </table>
+      <div class="tip"><b>MẸO</b> Đặt tên file nhạc có từ gợi ý mood: <i>trailer tension</i>, <i>happy</i>, <i>chill</i>, <i>epic</i> — app chấm đúng hơn.</div>
+      <div class="note"><b>CLAUDE CHỌN NHẠC</b> Mood <i>Tự động</i>: Claude xếp hạng bài trong kho theo hook; kho thiếu bài hợp thì tìm thêm online. Mỗi bản một bài khác nhau.</div>
+    </div>
+  </div>
+  <div class="foot"></div>
+</section>
+
+<!-- ═════════ 18 · NÂNG CAO ═════════ -->
+<section class="page">
+  <div class="hd">HƯỚNG DẪN SỬ DỤNG NSV EDIT | 2026</div><div class="pn">18</div>
+  <h1>13. DỰNG NÂNG CAO</h1>
+  <p class="lead">Khi có kịch bản và quay theo mẫu NSV (host nói trước máy, voice đọc phủ B-roll), dùng hai cách sau để AI dựng trọn video.</p>
+  <div class="row" style="gap:9mm">
+    <div class="col" style="width:128mm;gap:3mm">
+      <div class="shot"><img src="shots/60-script.png"></div>
+      <h3 style="margin-top:2mm">Kịch bản &amp; Voice</h3>
+      <ol class="steps">
+        <li>Thanh trên → <b>Kịch bản &amp; Voice</b>. Điền sản phẩm, mã, giá, ưu đãi, ngày live, điểm nổi bật, kênh, độ dài, kiểu video.</li>
+        <li>Bấm <b>Viết kịch bản</b>: Claude viết đúng mẫu NSV — câu host, câu voice, chữ giá / mã / ngày / CTA. Dán sale kit vào ô tài liệu để Claude không bịa.</li>
+        <li>Sửa trên bảng → tạo voice từng câu → dựng.</li>
+      </ol>
+    </div>
+    <div class="col" style="flex:1;gap:3mm">
+      <div class="shot" style="width:96mm"><img src="shots/61-aibuild.png"></div>
+      <h3 style="margin-top:2mm">Dựng bằng AI → Thư mục dự án</h3>
+      <ol class="steps">
+        <li>Chọn một thư mục chứa kịch bản (<code>.xlsx</code>/<code>.docx</code>), file quay host, B-roll, ảnh, nhạc. Chưa có cấu trúc: bấm <b>Tạo dự án chuẩn…</b></li>
+        <li>AI đọc kịch bản, nghe từng lần quay, nhìn hình và dựng 100%. <b>Dặn AI cách edit</b> nếu cần.</li>
+      </ol>
+      <p class="cap">Chi tiết quy trình quay &amp; đặt tên file: tài liệu <b>QUY-TRINH-NSV</b>.</p>
+    </div>
+  </div>
+  <div class="foot"></div>
+</section>
+
+<!-- ═════════ 19 · LỖI & MẸO ═════════ -->
+<section class="page">
+  <div class="hd">HƯỚNG DẪN SỬ DỤNG NSV EDIT | 2026</div><div class="pn">19</div>
+  <h1>14. LỖI THƯỜNG GẶP &amp; MẸO</h1>
+  <div class="row" style="gap:9mm;margin-top:4mm">
+    <table class="t" style="width:178mm">
+      <tr><th style="width:42%">Gặp gì</th><th>Làm gì</th></tr>
+      <tr><td>Mac báo <i>«không xác minh được»</i> khi mở app</td><td>Cài đặt hệ thống → Quyền riêng tư &amp; Bảo mật → <b>Vẫn mở</b>.</td></tr>
+      <tr><td>Mẫu nhanh báo thân «Giọng của mẫu» cần nhận lời nói</td><td>Cài whisper.cpp; <b>Cài đặt → Nhận dạng giọng nói</b> → <b>whisper.cpp (local)</b> → Lưu.</td></tr>
+      <tr><td><i>«Không kết nối được máy chủ giọng đọc»</i></td><td>Kiểm tra mạng. App đã tự thử lại; bấm dựng lại khi mạng ổn.</td></tr>
+      <tr><td>Danh sách giọng Vbee trống / báo lỗi</td><td>Kiểm tra Token và App ID → <b>Lưu</b> → bấm <b>↻</b>.</td></tr>
+      <tr><td>Chưa kết nối Claude</td><td>Vẫn dựng được: app chọn lời theo luật, đoán mood theo từ khoá hook, nhãn <i>CHẤN ĐỘNG</i>, tít = lời hook. Kết nối Claude để video hay hơn.</td></tr>
+      <tr><td>Phụ đề / tít sai chính tả</td><td><b>Mở timeline → Sửa chữ</b> → tìm &amp; thay → <b>Xuất</b> lại.</td></tr>
+      <tr><td>Nhạc to át lời hoặc quá nhỏ</td><td>Bấm clip nhạc → kéo <b>Cả track</b>.</td></tr>
+      <tr><td>Thanh ước lượng báo dòng chữ không đủ chỗ</td><td>Bớt dòng chữ hoặc tăng thời lượng.</td></tr>
+      <tr><td>Job báo các bản dùng chung bài nhạc</td><td>Kho thiếu bài hợp mood: thêm thư mục nhạc hoặc bật <b>Tìm online</b>.</td></tr>
+    </table>
+    <div class="col" style="flex:1;gap:3mm">
+      <h3>Mẹo làm nhanh, làm hay</h3>
+      <ul class="dots">
+        <li><b>Chép đủ clip rồi mới dựng.</b> App nhớ clip đã phân tích — lần sau, hay thêm bản, chỉ phân tích clip mới.</li>
+        <li><b>Hook 1–2 câu</b>, có con số, giá, cảm xúc mạnh: <i>«Xả 99 nghìn mà vẫn bị bom hàng!»</i></li>
+        <li>Clip có người nói rõ (livestream, review) → thân <b>Giọng của mẫu</b>.</li>
+        <li>Đăng nhiều kênh → <b>Số video</b> 2–3: mỗi bản mở đầu và nhạc khác nhau.</li>
+        <li>Nghe mẫu giọng ▶ miễn phí; chỉ <b>Nghe thử</b> mới trừ ký tự Vbee.</li>
+        <li>Cần hỗ trợ: gửi <b>phiên bản</b> (Cài đặt → Cập nhật ứng dụng) và mô tả lỗi cho người phụ trách app.</li>
+      </ul>
+    </div>
+  </div>
+  <div class="foot"></div>
+</section>
+
+<!-- ═════════ 20 · BÌA SAU ═════════ -->
+<section class="page back">
+  <div class="diag"></div>
+  <svg class="sym" viewBox="0 0 200 200">
+    <rect x="45" y="45" width="110" height="110" fill="none" stroke="rgba(255,255,255,.9)" stroke-width="3"/>
+    <polygon points="100,12 188,100 100,188 12,100" fill="none" stroke="rgba(255,255,255,.9)" stroke-width="3"/>
+    <text x="100" y="127" text-anchor="middle" font-family="Gilroy" font-weight="900" font-size="78" fill="#fff">M</text>
+  </svg>
+  <img class="logo" src="assets/magic-white.png" alt="MAGIC">
+  <div class="slogan"><b>SMART COOKING</b><span>HEALTHY LIVING</span></div>
+  <div class="contact"><span class="hot">HOTLINE: 1800 8379</span><span>www.magic.com.vn</span></div>
+  <div class="note2">NSV Edit 0.7 · Hướng dẫn sử dụng · Tài liệu nội bộ</div>
+</section>
+
+</body>
+</html>

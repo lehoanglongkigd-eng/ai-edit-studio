@@ -1,0 +1,765 @@
+@font-face {
+  font-family: 'Gilroy';
+  src: local('SVN-Gilroy Black'), url('file:///Users/mac/Library/Fonts/SVN-Gilroy%20Black.otf') format('opentype');
+  font-weight: 900;
+}
+:root {
+  --red: #cc293d;
+  --red-d: #a8202f;
+  --green: #06974c;
+  --ink: #262626;
+  --txt: #444;
+  --mut: #8a8a8a;
+  --line: #e4e2e3;
+  --bg: #f2f1f2;
+  --sf: -apple-system, 'SF Pro Display', 'SF Pro Text', system-ui, 'Helvetica Neue', sans-serif;
+}
+@page {
+  size: 297mm 210mm;
+  margin: 0;
+}
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+html,
+body {
+  background: #777;
+}
+body {
+  font-family: var(--sf);
+  color: var(--txt);
+  font-size: 8.6pt;
+  line-height: 1.5;
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+}
+.page {
+  position: relative;
+  width: 297mm;
+  height: 210mm;
+  overflow: hidden;
+  background: #fff;
+  page-break-after: always;
+  break-after: page;
+  padding: 23mm 16mm 12mm;
+}
+@media screen {
+  .page {
+    margin: 8mm auto;
+    box-shadow: 0 2mm 8mm rgba(0, 0, 0, 0.35);
+  }
+}
+.hd {
+  position: absolute;
+  top: 8.6mm;
+  left: 16mm;
+  font: 500 7.2pt/1 var(--sf);
+  letter-spacing: 0.06em;
+  color: #9a9a9a;
+}
+.pn {
+  position: absolute;
+  top: 7mm;
+  right: 0;
+  background: var(--red);
+  color: #fff;
+  font: 900 8pt/1 'Gilroy', var(--sf);
+  padding: 1.7mm 9mm 1.5mm 6.5mm;
+  border-radius: 4mm 0 0 4mm;
+  letter-spacing: 0.04em;
+}
+.foot {
+  position: absolute;
+  bottom: 7mm;
+  left: 16mm;
+  width: 14mm;
+  height: 0.5mm;
+  background: var(--red);
+}
+h1 {
+  font: 900 21pt/1.05 'Gilroy', var(--sf);
+  color: var(--red);
+  letter-spacing: 0.005em;
+  margin-bottom: 1.5mm;
+}
+h1 small {
+  font: 300 13pt/1 var(--sf);
+  color: var(--red);
+  letter-spacing: 0;
+}
+.lead {
+  font-size: 9.4pt;
+  color: #555;
+  max-width: 200mm;
+  margin-bottom: 5mm;
+}
+h2 {
+  font: 700 11.5pt/1.25 var(--sf);
+  color: var(--ink);
+  margin: 0 0 2mm;
+}
+h3 {
+  font: 900 9pt/1.2 'Gilroy', var(--sf);
+  color: var(--red);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  margin: 0 0 1.8mm;
+}
+b,
+strong {
+  color: var(--ink);
+  font-weight: 650;
+}
+p + p {
+  margin-top: 1.6mm;
+}
+code,
+.k {
+  font-family: 'SF Mono', Menlo, monospace;
+  font-size: 0.92em;
+  background: #f1eff0;
+  color: #333;
+  border-radius: 0.8mm;
+  padding: 0.1mm 1mm;
+}
+.ui {
+  font-weight: 650;
+  color: var(--ink);
+}
+.red {
+  color: var(--red);
+}
+
+/* ảnh chụp app */
+.shot {
+  position: relative;
+}
+.shot > img,
+.crop {
+  display: block;
+  width: 100%;
+  border-radius: 2mm;
+  box-shadow: 0 0 0 0.25mm #c9c7c8;
+}
+.crop {
+  overflow: hidden;
+  position: relative;
+}
+.crop img {
+  display: block;
+  width: 100%;
+}
+.cap {
+  font-size: 7.4pt;
+  color: var(--mut);
+  margin-top: 1.6mm;
+}
+/* chấm số: mặc định nằm BÊN TRÁI điểm đo (mép trái nhãn) để không che chữ */
+.mk {
+  position: absolute;
+  z-index: 3;
+  width: 4.8mm;
+  height: 4.8mm;
+  margin: -2.4mm 0 0 -5.2mm;
+  border-radius: 50%;
+  border: 0.5mm solid #fff;
+  background: var(--red);
+  color: #fff;
+  font: 900 6.9pt/3.8mm 'Gilroy', var(--sf);
+  text-align: center;
+  font-style: normal;
+}
+.mk.c {
+  /* tâm đúng điểm */
+  margin: -2.4mm 0 0 -2.4mm;
+}
+.mk.t {
+  /* nằm trên góc trái nhãn */
+  margin: -5.9mm 0 0 -1.6mm;
+}
+.mk.o {
+  /* chấm bên lề trái ảnh */
+  left: 0 !important;
+}
+
+/* chú thích đánh số */
+.lg {
+  list-style: none;
+  display: grid;
+  gap: 1.7mm;
+}
+.lg li {
+  display: grid;
+  grid-template-columns: 6.2mm 1fr;
+  align-items: start;
+  font-size: 8.2pt;
+  line-height: 1.42;
+}
+.lg li > i,
+.num {
+  display: inline-block;
+  width: 4.6mm;
+  height: 4.6mm;
+  border-radius: 50%;
+  background: var(--red);
+  color: #fff;
+  font: 900 6.8pt/4.6mm 'Gilroy', var(--sf);
+  text-align: center;
+  font-style: normal;
+  margin-top: 0.2mm;
+}
+.lg.tight {
+  gap: 1.2mm;
+}
+.lg.tight li {
+  font-size: 7.9pt;
+  line-height: 1.36;
+}
+
+/* các bước */
+.steps {
+  list-style: none;
+  counter-reset: s;
+  display: grid;
+  gap: 2.2mm;
+}
+.steps li {
+  counter-increment: s;
+  position: relative;
+  padding-left: 8.5mm;
+  font-size: 8.6pt;
+}
+.steps li::before {
+  content: counter(s);
+  position: absolute;
+  z-index: 2;
+  left: 0;
+  top: 0.1mm;
+  width: 5.6mm;
+  height: 5.6mm;
+  color: #fff;
+  font: 900 7pt/5.6mm 'Gilroy', var(--sf);
+  text-align: center;
+}
+.steps li::after {
+  content: '';
+  position: absolute;
+  z-index: 1;
+  left: 0.85mm;
+  top: 0.95mm;
+  width: 3.9mm;
+  height: 3.9mm;
+  background: var(--red);
+  border-radius: 0.6mm;
+  transform: rotate(45deg);
+}
+
+/* hộp */
+.tip,
+.warn,
+.note {
+  border-radius: 0 2mm 2mm 0;
+  padding: 2.6mm 3.6mm 2.6mm 4mm;
+  font-size: 8.1pt;
+  line-height: 1.45;
+  background: var(--bg);
+  border-left: 1.1mm solid var(--red);
+}
+.warn {
+  background: #fdf0f2;
+}
+.note {
+  border-left-color: var(--green);
+  background: #eef7f2;
+}
+.tip > b:first-child,
+.warn > b:first-child,
+.note > b:first-child {
+  font: 900 7.4pt/1 'Gilroy', var(--sf);
+  letter-spacing: 0.08em;
+  color: var(--red);
+  margin-right: 1.5mm;
+}
+.note > b:first-child {
+  color: var(--green);
+}
+
+.card {
+  background: var(--bg);
+  border-radius: 2.5mm;
+  padding: 4mm 4.5mm;
+}
+.card.line {
+  background: #fff;
+  border: 0.3mm solid var(--line);
+}
+.pill {
+  display: inline-block;
+  background: var(--red);
+  color: #fff;
+  font: 900 7pt/1 'Gilroy', var(--sf);
+  letter-spacing: 0.06em;
+  border-radius: 3mm;
+  padding: 1.2mm 2.6mm 1mm;
+}
+.pill.g {
+  background: var(--green);
+}
+.pill.k {
+  background: #262626;
+}
+
+table.t {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 8.1pt;
+}
+table.t th {
+  text-align: left;
+  font: 900 7.6pt/1.2 'Gilroy', var(--sf);
+  letter-spacing: 0.05em;
+  color: #fff;
+  background: var(--red);
+  padding: 2mm 2.6mm;
+}
+table.t td {
+  padding: 1.9mm 2.6mm;
+  border-bottom: 0.25mm solid var(--line);
+  vertical-align: top;
+  line-height: 1.42;
+}
+table.t tr:nth-child(even) td {
+  background: #faf9fa;
+}
+
+.row {
+  display: flex;
+  gap: 8mm;
+}
+.col {
+  display: flex;
+  flex-direction: column;
+  gap: 4mm;
+}
+
+/* khung điện thoại */
+.phone {
+  position: relative;
+  border-radius: 4.5mm;
+  background: #111;
+  padding: 1.6mm;
+}
+.phone img {
+  display: block;
+  width: 100%;
+  border-radius: 3.2mm;
+}
+
+/* bìa */
+.cover {
+  background: var(--bg);
+  padding: 0;
+}
+.cover .deco {
+  position: absolute;
+  left: 142mm;
+  top: 19mm;
+  width: 172mm;
+  height: 172mm;
+}
+.cover .logo {
+  position: absolute;
+  left: 16mm;
+  top: 13mm;
+  height: 7.5mm;
+}
+.cover .tt {
+  position: absolute;
+  left: 16mm;
+  top: 78mm;
+}
+.cover .tt .k1 {
+  font: 300 15pt/1 var(--sf);
+  letter-spacing: 0.04em;
+  color: #333;
+  text-transform: uppercase;
+}
+.cover .tt .k2 {
+  font: 900 44pt/1 'Gilroy', var(--sf);
+  color: var(--red);
+  margin-top: 3.5mm;
+  white-space: nowrap;
+}
+.cover .tt .k2 span {
+  font: 200 44pt/1 var(--sf);
+}
+.cover .tt .k3 {
+  margin-top: 6mm;
+  font-size: 10.5pt;
+  color: #666;
+  max-width: 125mm;
+}
+.cover .tt .chips {
+  margin-top: 7mm;
+  display: flex;
+  gap: 2mm;
+  flex-wrap: wrap;
+  max-width: 130mm;
+}
+.cover .tt .chips span {
+  border: 0.3mm solid #cfcccd;
+  border-radius: 3mm;
+  padding: 1mm 2.8mm;
+  font-size: 7.6pt;
+  color: #555;
+  background: rgba(255, 255, 255, 0.6);
+}
+.cover .bl {
+  position: absolute;
+  left: 16mm;
+  bottom: 12mm;
+  width: 22mm;
+  height: 0.5mm;
+  background: var(--red);
+}
+.cover .ver {
+  position: absolute;
+  left: 42mm;
+  bottom: 10.4mm;
+  font-size: 7.4pt;
+  color: #999;
+  letter-spacing: 0.05em;
+}
+
+/* mục lục */
+.toc {
+  display: grid;
+  gap: 2.1mm;
+  width: 92mm;
+  margin-top: 3mm;
+}
+.toc div {
+  display: flex;
+  align-items: baseline;
+  gap: 2mm;
+  font-size: 9pt;
+  color: #3a3a3a;
+}
+.toc div::after {
+  content: '';
+  order: 1;
+  flex: 1;
+  border-bottom: 0.3mm dotted #bbb;
+  transform: translateY(-0.8mm);
+}
+.toc i {
+  order: 2;
+  font: 900 8.5pt/1 'Gilroy', var(--sf);
+  color: var(--red);
+  font-style: normal;
+}
+
+/* dòng quy trình */
+.flow {
+  display: flex;
+  gap: 0;
+  margin-top: 1mm;
+}
+.flow div {
+  flex: 1;
+  position: relative;
+  background: var(--bg);
+  padding: 3.4mm 6mm 3.4mm 8mm;
+  clip-path: polygon(0 0, calc(100% - 5mm) 0, 100% 50%, calc(100% - 5mm) 100%, 0 100%, 5mm 50%);
+  margin-right: -3mm;
+  font-size: 8pt;
+  line-height: 1.38;
+  display: flex;
+  gap: 2.6mm;
+  align-items: center;
+}
+.flow div:first-child {
+  clip-path: polygon(0 0, calc(100% - 5mm) 0, 100% 50%, calc(100% - 5mm) 100%, 0 100%);
+  padding-left: 4mm;
+}
+.flow div:nth-child(odd) {
+  background: #e9e7e8;
+}
+.flow div:nth-child(3) {
+  background: var(--red);
+  color: #fff;
+}
+.flow div:nth-child(3) b {
+  color: #fff;
+}
+.flow div > b:first-child {
+  font: 900 15pt/1 'Gilroy', var(--sf);
+  color: var(--red);
+}
+.flow div:nth-child(3) > b:first-child {
+  color: #fff;
+}
+
+/* thẻ chuẩn bị */
+.prep {
+  flex: 1;
+  position: relative;
+  border-top: 0.9mm solid var(--red);
+  background: var(--bg);
+  padding: 3.6mm 4mm 7mm;
+  font-size: 8pt;
+  line-height: 1.45;
+}
+.prep h2 {
+  margin: 2mm 0 1.2mm;
+  font-size: 10.5pt;
+}
+.prep em {
+  position: absolute;
+  right: 4mm;
+  bottom: 2.4mm;
+  font: 900 7pt/1 'Gilroy', var(--sf);
+  color: var(--red);
+  font-style: normal;
+}
+
+/* trang trưng bày */
+.showcase {
+  padding: 0;
+}
+.showcase .band {
+  position: absolute;
+  inset: 0 auto auto 0;
+  width: 100%;
+  height: 78mm;
+  background: var(--red);
+  clip-path: polygon(0 0, 100% 0, 100% 38%, 0 100%);
+}
+.sc-title {
+  position: absolute;
+  left: 16mm;
+  top: 19mm;
+  color: #fff;
+  width: 120mm;
+}
+.sc-title .k1 {
+  font: 300 13pt/1 var(--sf);
+  letter-spacing: 0.06em;
+}
+.sc-title .k2 {
+  font: 900 34pt/1.05 'Gilroy', var(--sf);
+  margin-top: 1.5mm;
+}
+.sc-title p {
+  margin-top: 3mm;
+  font-size: 9pt;
+  color: rgba(255, 255, 255, 0.92);
+  max-width: 105mm;
+}
+.showcase .phones {
+  position: absolute;
+  left: 16mm;
+  right: 16mm;
+  top: 62mm;
+  display: flex;
+  justify-content: space-between;
+}
+.showcase .phones figure {
+  width: 58mm;
+}
+figcaption {
+  font-size: 7.8pt;
+  line-height: 1.4;
+  color: #555;
+  margin-top: 3mm;
+}
+figcaption b {
+  display: block;
+  font: 900 8pt/1.2 'Gilroy', var(--sf);
+  color: var(--red);
+  letter-spacing: 0.05em;
+  margin-bottom: 1mm;
+}
+/* tooltip, cây thư mục */
+.tooltip {
+  background: #1c1c1f;
+  color: #ddd;
+  border-radius: 2mm;
+  padding: 3mm 3.6mm;
+  font-size: 7.8pt;
+  line-height: 1.5;
+}
+.tooltip b {
+  color: #fff;
+}
+.tree {
+  border: 0.3mm solid var(--line);
+  border-radius: 2mm;
+  padding: 2.6mm 3.4mm;
+  display: grid;
+  gap: 1.3mm;
+  font-size: 7.8pt;
+}
+.tree .d {
+  font-family: 'SF Mono', Menlo, monospace;
+  font-size: 7.6pt;
+  color: var(--ink);
+  font-weight: 600;
+}
+.tree div:not(.d) {
+  padding-left: 4mm;
+  display: flex;
+  gap: 3mm;
+  align-items: baseline;
+}
+.tree div:not(.d) code {
+  min-width: 37mm;
+}
+.tree span {
+  color: #666;
+}
+
+.fig-phone figcaption {
+  text-align: center;
+}
+
+/* chat */
+.chat {
+  display: grid;
+  gap: 2.2mm;
+}
+.chat .me {
+  justify-self: end;
+  max-width: 88%;
+  background: var(--bg);
+  border-radius: 3mm 3mm 0.8mm 3mm;
+  padding: 2.4mm 3.4mm;
+  font-size: 8.2pt;
+  color: #333;
+}
+.chat .ai {
+  max-width: 94%;
+  border: 0.3mm solid #e9c6cb;
+  background: #fff;
+  border-radius: 3mm 3mm 3mm 0.8mm;
+  padding: 2.4mm 3.4mm;
+  font-size: 8.2pt;
+}
+.chat .ai b {
+  color: var(--red);
+}
+ul.dots {
+  list-style: none;
+  display: grid;
+  gap: 1.8mm;
+}
+ul.dots li {
+  position: relative;
+  padding-left: 4.5mm;
+  font-size: 8.2pt;
+  line-height: 1.45;
+}
+ul.dots li::before {
+  content: '';
+  position: absolute;
+  left: 0.6mm;
+  top: 1.6mm;
+  width: 1.6mm;
+  height: 1.6mm;
+  background: var(--red);
+  transform: rotate(45deg);
+}
+
+/* bìa sau */
+.back {
+  background: var(--red);
+  padding: 0;
+  color: #fff;
+}
+.back .diag {
+  position: absolute;
+  inset: 0;
+  background: rgba(255, 255, 255, 0.07);
+  clip-path: polygon(58% 0, 100% 0, 100% 100%, 36% 100%);
+}
+.back .sym {
+  position: absolute;
+  right: 26mm;
+  top: 50%;
+  width: 92mm;
+  height: 92mm;
+  margin-top: -46mm;
+}
+.back .logo {
+  position: absolute;
+  left: 20mm;
+  top: 62mm;
+  height: 15mm;
+}
+.back .slogan {
+  position: absolute;
+  left: 20mm;
+  top: 86mm;
+  font: 900 22pt/1.1 'Gilroy', var(--sf);
+}
+.back .slogan span {
+  display: block;
+  font: 200 22pt/1.1 var(--sf);
+  letter-spacing: 0.02em;
+}
+.back .contact {
+  position: absolute;
+  left: 20mm;
+  top: 122mm;
+  display: flex;
+  gap: 5mm;
+  align-items: center;
+  font-size: 10pt;
+}
+.back .hot {
+  background: #fff;
+  color: var(--red);
+  border-radius: 5mm;
+  padding: 1.6mm 5mm;
+  font: 900 9.5pt/1.2 'Gilroy', var(--sf);
+}
+.back .note2 {
+  position: absolute;
+  left: 20mm;
+  bottom: 12mm;
+  font-size: 7.6pt;
+  letter-spacing: 0.06em;
+  color: rgba(255, 255, 255, 0.75);
+  text-transform: uppercase;
+}
+
+/* tia sét thay emoji ⚡ */
+.bolt {
+  display: inline-block;
+  width: 0.55em;
+  height: 0.9em;
+  vertical-align: -0.08em;
+  margin: 0 0.06em;
+  background: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 11 18'><path d='M7 0 0 10h4.6L3.6 18 11 7H6.4z' fill='%23cc293d'/></svg>") no-repeat center / contain;
+}
+.bolt.w {
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 11 18'><path d='M7 0 0 10h4.6L3.6 18 11 7H6.4z' fill='%23ffffff'/></svg>");
+}
+.lg.grid4 {
+  grid-template-columns: repeat(4, 1fr);
+  column-gap: 7mm;
+  row-gap: 2mm;
+}
+/* ảnh cắt sát chữ: thêm lề trái cùng màu nền app */
+.shot.pad {
+  background: #16161a;
+  border-radius: 2mm;
+  padding-left: 2.6mm;
+  box-shadow: 0 0 0 0.25mm #c9c7c8;
+}
+.shot.pad > img {
+  border-radius: 0 2mm 2mm 0;
+  box-shadow: none;
+}
