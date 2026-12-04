@@ -3,6 +3,10 @@
 Mỗi lần phát hành, thêm một mục `## [x.y.z] — ngày` ở trên cùng. Nội dung mục đó được đăng làm
 ghi chú phát hành trên GitHub và hiện trong app của người dùng ("Có gì mới").
 
+## [0.6.1] — chưa phát hành
+- **Nhạc tìm online chỉ còn CC0 / PDM / CC BY.** Bỏ bài CC BY-SA, vì ghép nhạc BY-SA vào video thì cả video phải chia sẻ lại theo BY-SA.
+- Bài CC BY-SA đã có trong kho vẫn giữ nguyên, nhưng app **không tự chọn** nữa. Kho nhạc ghi rõ *không tự chọn*. Muốn dùng thì chọn tay.
+
 ## [0.6.0] — 2026-12-03
 **Mẫu nhanh ⚡: từ một thư mục clip ra hàng loạt video thời sự MP4, tự động hoàn toàn. Ra lệnh được từ Claude.**
 

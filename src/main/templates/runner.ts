@@ -12,7 +12,7 @@ import { mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promise
 import { basename, join } from 'node:path'
 import type { MediaEntry } from '@shared/brain/media-index'
 import type { BrandKit } from '@shared/library'
-import { chooseMusicWindow, pickTrack, type LibTrack, type MusicFeatures, type MusicMood } from '@shared/music-mood'
+import { autoPickable, chooseMusicWindow, pickTrack, type LibTrack, type MusicFeatures, type MusicMood } from '@shared/music-mood'
 import type { RecentProject } from '@shared/ipc'
 import type { Project } from '@shared/schema/project'
 import type { TtsProvider } from '@shared/schema/settings'
@@ -338,7 +338,8 @@ export class JobQueue {
     }
     if (!tracks.length) {
       const lib = await this.deps.music.library().catch(() => [] as LibTrack[])
-      tracks = lib.filter((t) => t.mood === p.mood)
+      // bài BY-SA không tính là có sẵn (app không tự chọn) → thiếu thì vẫn tìm online
+      tracks = lib.filter((t) => t.mood === p.mood && autoPickable(t))
       if (tracks.length < Math.min(job.count, 2) && this.deps.music.online) {
         say(0.37, 'music', 'Kho nhạc thiếu mood này — đang tìm nhạc cho phép dùng thương mại…')
         const got = await this.deps.music.online(p.mood, needSec0, signal).catch((e: Error) => {
@@ -347,7 +348,7 @@ export class JobQueue {
         })
         tracks = [...tracks, ...got]
       }
-      if (!tracks.length) tracks = lib
+      if (!tracks.length) tracks = lib.filter(autoPickable)
     }
     lap('music')
 

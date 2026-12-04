@@ -252,9 +252,15 @@ function mulberry32(seed: number): () => number {
  * Chọn bài cho mood: ưu tiên mood gán tay / mood chính, đủ dài (hoặc lặp được), tự kết. Bài trong `exclude` chỉ dùng khi
  * không còn bài nào hợp. Cùng seed → cùng bài; nhiều bài tốt ngang nhau thì seed khác cho bài khác. null = kho thiếu mood.
  */
+/**
+ * Bài app được TỰ chọn: không lấy bài CC BY-SA (chia sẻ tương tự) — ghép nhạc vào video là tác phẩm phái sinh, cả video
+ * phải chia sẻ theo BY-SA. Bài này vẫn nằm trong kho, người dùng chọn tay (musicPath) được.
+ */
+export const autoPickable = (t: Pick<LibTrack, 'license'>): boolean => t.license?.code !== 'by-sa'
+
 export function pickTrack(tracks: LibTrack[], mood: MusicMood, needSec: number, opts: { exclude?: Iterable<string>; seed?: number } = {}): LibTrack | null {
   const excl = new Set(opts.exclude ?? [])
-  const fits = tracks.map((t) => ({ t, s: trackFit(t, mood, needSec) })).filter((x) => x.s > 0)
+  const fits = tracks.filter(autoPickable).map((t) => ({ t, s: trackFit(t, mood, needSec) })).filter((x) => x.s > 0)
   if (!fits.length) return null
   const fresh = fits.filter((x) => !excl.has(x.t.path))
   const pool = (fresh.length ? fresh : fits).sort((a, b) => b.s - a.s || (a.t.path < b.t.path ? -1 : a.t.path > b.t.path ? 1 : 0))

@@ -227,7 +227,7 @@ Dùng khi có một thư mục clip / ảnh (**không cần kịch bản**) và 
 
 - App quét kho nhạc của app và các thư mục bạn thêm, tự chấm mood từng bài (nhịp, năng lượng, tên bài). Thêm thư mục xong thì bấm *Lưu* rồi **Quét lại**.
 - Chấm sai thì bấm *Xem / sửa mood từng bài* và đổi tay. App nhớ, quét lại không mất.
-- Bật *Tìm online*: mood nào thiếu bài thì app tìm trên Openverse, **chỉ lấy bài cho phép dùng thương mại** (CC0 / CC-BY) và tải 2 bài vào kho.
+- Bật *Tìm online*: mood nào thiếu bài thì app tìm trên Openverse, **chỉ lấy bài cho phép dùng thương mại** (CC0 / CC-BY) và tải 2 bài vào kho. Bài CC BY-SA có sẵn trong kho app không tự chọn, vì ghép vào thì cả video phải chia sẻ theo BY-SA. Muốn dùng thì chọn tay.
 - Đặt tên file nhạc có từ gợi ý mood (vd *"trailer tension"*, *"happy"*, *"chill"*, *"epic"*) thì app chấm đúng hơn.
 
 **Giọng ElevenLabs:** Cài đặt → giọng đọc chọn **ElevenLabs** và nhập API key.

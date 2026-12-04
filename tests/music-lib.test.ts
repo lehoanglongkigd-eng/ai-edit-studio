@@ -246,7 +246,7 @@ function jsonResponse(results: Record<string, unknown>[]): Response {
 }
 
 describe('Openverse', () => {
-  it('chỉ giữ CC0/PDM/BY/BY-SA, ưu tiên attribution của API, lọc độ dài, gửi đúng tham số + UA chung', async () => {
+  it('chỉ giữ CC0/PDM/BY (bỏ BY-SA), ưu tiên attribution của API, lọc độ dài, gửi đúng tham số + UA chung', async () => {
     const calls: { url: string; init?: RequestInit }[] = []
     const fetchImpl = (async (url: string | URL | Request, init?: RequestInit) => {
       calls.push({ url: String(url), init })
@@ -262,13 +262,15 @@ describe('Openverse', () => {
         ovResult({ id: 'a9', license: 'by', mature: true }),
         ovResult({ id: 'a10', license: 'by', url: null }),
         ovResult({ id: 'a11', license: 'by', duration: 12000 }), // quá ngắn
+        ovResult({ id: 'a12', license: 'by', license_version: '4.0', license_url: 'https://creativecommons.org/licenses/by/4.0/', attribution: '' }),
       ])
     }) as typeof fetch
     const res = await searchOpenverse('dramatic', { fetchImpl, minSec: 30, pageSize: 20 })
-    expect(res.map((t) => t.id)).toEqual(['a1', 'a3', 'a5', 'a6'])
-    expect(res.map((t) => t.license.code)).toEqual(['cc0', 'by-sa', 'pdm', 'by'])
+    expect(res.map((t) => t.id)).toEqual(['a1', 'a5', 'a6', 'a12'])
+    expect(res.map((t) => t.license.code)).toEqual(['cc0', 'pdm', 'by', 'by'])
     const u = new URL(calls[0].url)
     expect(u.origin + u.pathname).toBe('https://api.openverse.org/v1/audio/')
+    expect(u.searchParams.get('license')).toBe('cc0,pdm,by')
     expect(u.searchParams.get('license_type')).toBe('commercial')
     expect(u.searchParams.get('category')).toBe('music')
     expect(u.searchParams.get('page_size')).toBe('20')
@@ -279,7 +281,7 @@ describe('Openverse', () => {
     expect(a6.license.attribution).toContain('is licensed under CC BY 3.0')
     expect(a6.durationSec).toBe(185)
     expect(a6.landingUrl).toBe('https://www.jamendo.com/track/a6')
-    expect(res.find((t) => t.id === 'a3')!.license.attribution).toBe('"Track a3" by Some Artist is licensed under CC BY-SA 4.0. https://creativecommons.org/licenses/by-sa/4.0/')
+    expect(res.find((t) => t.id === 'a12')!.license.attribution).toBe('"Track a12" by Some Artist is licensed under CC BY 4.0. https://creativecommons.org/licenses/by/4.0/')
     expect(res.find((t) => t.id === 'a1')!.license.attribution).toContain('is marked with CC0')
   })
 

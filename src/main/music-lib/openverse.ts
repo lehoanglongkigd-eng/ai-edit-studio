@@ -1,6 +1,7 @@
 /**
  * NHẠC ONLINE khi kho thiếu mood: tìm trên Openverse (api.openverse.org) bài được dùng THƯƠNG MẠI và được CHỈNH SỬA
- * (chỉ giữ CC0, Public Domain Mark, CC BY, CC BY-SA — bỏ NC/ND/sampling…), tải về kho nhạc kèm file giấy phép
+ * (chỉ giữ CC0, Public Domain Mark, CC BY — bỏ NC/ND/sampling… và cả BY-SA: ghép nhạc vào video bị tính là tác phẩm
+ * phái sinh nên cả video phải chia sẻ theo BY-SA, không hợp video quảng cáo), tải về kho nhạc kèm file giấy phép
  * `<file>.license.json` để ghi công (attribution.txt) khi xuất video.
  */
 import { existsSync } from 'node:fs'
@@ -11,7 +12,8 @@ import { MOOD_QUERIES, type LibTrack, type MusicMood, type TrackLicense } from '
 const API = 'https://api.openverse.org/v1/audio/'
 /** UA chung, không kèm thông tin cá nhân */
 const UA = 'NSV-Edit/0.6'
-const KEEP = new Set<TrackLicense['code']>(['cc0', 'pdm', 'by', 'by-sa'])
+/** giấy phép nhận khi tìm online (hỏi thẳng API bằng tham số `license`, lọc lại lần nữa ở đây) */
+const KEEP = new Set<TrackLicense['code']>(['cc0', 'pdm', 'by'])
 const LABEL: Record<TrackLicense['code'], string> = { cc0: 'CC0', pdm: 'Public Domain Mark', by: 'CC BY', 'by-sa': 'CC BY-SA' }
 const AUDIO_EXT = new Set(['.mp3', '.m4a', '.wav', '.aac', '.flac', '.ogg'])
 
@@ -73,7 +75,7 @@ function withTimeout(signal: AbortSignal | undefined, ms: number): AbortSignal {
 }
 
 /**
- * Tìm nhạc theo mood (thử lần lượt các câu trong MOOD_QUERIES tới khi đủ). Chỉ giữ CC0/PDM/BY/BY-SA, bỏ bài ngắn hơn minSec.
+ * Tìm nhạc theo mood (thử lần lượt các câu trong MOOD_QUERIES tới khi đủ). Chỉ giữ CC0/PDM/BY, bỏ bài ngắn hơn minSec.
  */
 export async function searchOpenverse(
   mood: MusicMood,
@@ -85,7 +87,7 @@ export async function searchOpenverse(
   const out: OpenverseTrack[] = []
   const seen = new Set<string>()
   for (const q of MOOD_QUERIES[mood].slice(0, 2)) {
-    const url = `${API}?${new URLSearchParams({ q, license_type: 'commercial', category: 'music', page_size: String(pageSize) })}`
+    const url = `${API}?${new URLSearchParams({ q, license: [...KEEP].join(','), license_type: 'commercial', category: 'music', page_size: String(pageSize) })}`
     const res = await doFetch(url, { headers: { 'User-Agent': UA, Accept: 'application/json' }, signal: withTimeout(opts.signal, 20000) })
     if (res.status === 429) throw new Error('Openverse đang giới hạn lượt tìm — thử lại sau ít phút')
     if (!res.ok) throw new Error(`Openverse lỗi HTTP ${res.status}`)

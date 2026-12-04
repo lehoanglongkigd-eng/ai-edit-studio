@@ -2,7 +2,7 @@
  * Kiểm thử 0.6 — kho nhạc theo mood (phần thuần): chấm mood (từ khoá + đặc trưng), chọn bài, khớp nhạc vào độ dài video.
  */
 import { describe, expect, it } from 'vitest'
-import { chooseMusicWindow, MOOD_KEYWORDS, MOOD_QUERIES, MOODS, pickTrack, scoreMoods, topMood, type LibTrack, type MusicFeatures, type MusicMood, type MusicWindow } from '@shared/music-mood'
+import { autoPickable, chooseMusicWindow, MOOD_KEYWORDS, MOOD_QUERIES, MOODS, pickTrack, scoreMoods, topMood, type LibTrack, type MusicFeatures, type MusicMood, type MusicWindow } from '@shared/music-mood'
 
 const MOOD_IDS = MOODS.map((m) => m.id)
 
@@ -159,6 +159,16 @@ describe('pickTrack', () => {
     for (let seed = 0; seed < 10; seed++) expect(pickTrack(lib, 'news', 30, { seed })?.path).toBe('/manual.mp3')
     const wrong = [tr('/x.mp3', 'calm', { manual: true, scores: sc('news', 0.95) })]
     expect(pickTrack(wrong, 'news', 30)).toBeNull()
+  })
+
+  it('không tự chọn bài CC BY-SA (kể cả khi là bài duy nhất hợp mood); CC0/BY vẫn chọn', () => {
+    const lic = (code: 'cc0' | 'by' | 'by-sa') => ({ code, attribution: `x ${code}` })
+    const sa = tr('/sa.mp3', 'epic', { source: 'openverse', license: lic('by-sa'), scores: sc('epic', 0.95) })
+    const by = tr('/by.mp3', 'epic', { source: 'openverse', license: lic('by') })
+    for (let seed = 0; seed < 10; seed++) expect(pickTrack([sa, by], 'epic', 30, { seed })?.path).toBe('/by.mp3')
+    expect(pickTrack([sa], 'epic', 30)).toBeNull()
+    expect(pickTrack([tr('/cc0.mp3', 'epic', { license: lic('cc0') })], 'epic', 30)?.path).toBe('/cc0.mp3')
+    expect([sa, by, tr('/own.mp3', 'epic')].map(autoPickable)).toEqual([false, true, true])
   })
 
   it('exclude: tránh bài đã dùng, chỉ dùng lại khi hết bài hợp', () => {

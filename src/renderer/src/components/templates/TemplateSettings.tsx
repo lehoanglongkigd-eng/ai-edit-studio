@@ -2,7 +2,7 @@
 import { Bot, Copy, FolderOpen, FolderPlus, Music2, RefreshCw, Trash2, X } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import type { ControlInfo, MusicLibInfo } from '@shared/ipc'
-import { MOODS, moodLabel, type LibTrack, type MusicMood } from '@shared/music-mood'
+import { autoPickable, MOODS, moodLabel, type LibTrack, type MusicMood } from '@shared/music-mood'
 import type { AppSettings } from '@shared/schema/settings'
 import { api, cleanError } from '../../api'
 import { editor } from '../../store/editor'
@@ -197,6 +197,7 @@ export function MusicLibrarySection({ s, edit }: { s: AppSettings; edit: Edit })
                   </span>
                   <span className="hint" style={{ margin: 0 }}>
                     {fmtSec(t.durationSec)} · {Math.round(t.bpm)} BPM{t.license ? ` · ${t.license.code.toUpperCase()}` : ''}
+                    {!autoPickable(t) && ' · không tự chọn'}
                   </span>
                   <select className="input" style={{ width: 120, height: 26, padding: '0 6px' }} value={t.mood} title={t.manual ? 'Bạn đã gán tay' : 'App tự chấm — đổi nếu chưa đúng'} onChange={(e) => void setMood(t, e.target.value as MusicMood)}>
                     {MOODS.map((m) => (

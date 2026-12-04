@@ -266,7 +266,8 @@ export const TOOLS: ToolDef[] = [
     docs: { mood: MOOD_DOC },
     description:
       `Kho nhạc của app (đã gắn mood), lọc theo mood: ${MOOD_DOC}. Trả đường dẫn, tên bài, thời lượng, BPM, giấy phép. ` +
-      'Thường KHÔNG cần: nsv_create_videos tự chọn bài theo mood. Chỉ dùng khi người dùng muốn một bài cụ thể — truyền path vào template.params.musicPath.',
+      'Thường KHÔNG cần: nsv_create_videos tự chọn bài theo mood. Chỉ dùng khi người dùng muốn một bài cụ thể — truyền path vào template.params.musicPath. ' +
+      'Bài license "by-sa" app không tự chọn (ghép vào video thì cả video phải chia sẻ theo CC BY-SA) — đừng truyền vào musicPath trừ khi người dùng đã biết và đồng ý.',
     format: (list: MusicInfo[]) => [text(`${list.length} bài:\n${json(list)}`)],
   }),
   tool({
