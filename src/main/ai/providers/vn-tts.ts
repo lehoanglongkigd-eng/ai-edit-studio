@@ -84,6 +84,41 @@ export class VnTtsError extends Error {
   }
 }
 
+/**
+ * Token / App ID dán từ trang web hay dính thứ lạ: dấu nháy, chữ «Bearer », khoảng trắng / xuống dòng giữa chừng, ký tự vô hình
+ * (zero-width, BOM — hay gặp khi copy trên Windows) → bỏ hết (cả hai chỉ gồm ký tự ASCII in được). Dán nhầm ô (App ID là JWT
+ * «eyJ…» còn token thì không) → đổi chỗ lại.
+ */
+export function cleanVbeeAuth(token: string, appId: string): { token: string; appId: string; swapped: boolean } {
+  const quotes = /^["'`«“]+|["'`»”]+$/g
+  const clean = (s: string): string =>
+    s
+      .replace(/[​-‏⁠﻿]/g, '')
+      .trim()
+      .replace(quotes, '')
+      .trim()
+      .replace(/^bearer\s+/i, '')
+      .replace(/[^\x21-\x7e]/g, '')
+      .replace(quotes, '')
+  let t = clean(token)
+  let a = clean(appId)
+  const jwt = /^eyJ[\w-]*\.[\w-]+\.[\w-]+$/
+  const swapped = jwt.test(a) && !jwt.test(t)
+  if (swapped) [t, a] = [a, t]
+  return { token: t, appId: a, swapped }
+}
+
+/** dấu hiệu trong thông điệp: Vbee trả 400 mà không nói lý do («Bad Request» trơn) */
+const VAGUE_MARK = 'Vbee không nói rõ lý do'
+const isVague = (e: unknown): boolean => e instanceof VnTtsError && e.status === 400 && e.message.includes(VAGUE_MARK)
+
+/** giọng realtime cùng người đọc (VD Thảo Trinh 44k Batch ↔ Thảo Trinh 48k Realtime) — dự phòng khi Batch lỗi không rõ lý do */
+export function vbeeRealtimeTwin(voice: string): string | undefined {
+  if (VBEE_REALTIME.has(voice)) return voice
+  const [region, gender, name] = voice.split('_')
+  return name ? [...VBEE_REALTIME].find((v) => v.startsWith(`${region}_${gender}_${name}_`)) : undefined
+}
+
 const defaultSleep = (ms: number, signal?: AbortSignal): Promise<void> =>
   new Promise((res, rej) => {
     const t = setTimeout(res, ms)
@@ -269,36 +304,68 @@ export function vbeeTts(cfg: VbeeCfg, auth: { token: string; appId: string }, bi
   const emphasis = cfg.emphasis && cfg.emphasis > 0 ? Math.min(100, Math.round(cfg.emphasis / 10) * 10) : 0
   const errorText = (status: number, j: Record<string, unknown> | null, raw: string): string => {
     const m = msg(j, raw)
-    if (status === 401) return `Vbee từ chối token / App ID (${m}) — kiểm tra lại ở Cài đặt AI → Giọng đọc (token Vbee có hạn dùng).`
+    // thân lỗi gốc vào nhật ký (không có token) — để chẩn đoán máy người dùng
+    log(`lỗi HTTP ${status}: ${raw.replace(/\s+/g, ' ').trim().slice(0, 300) || '(thân trống)'}`)
+    if (status === 401 || status === 403) return `Vbee từ chối token / App ID (${m}) — kiểm tra lại ở Cài đặt AI → Giọng đọc (token Vbee có hạn dùng; token và App ID phải lấy cùng một ứng dụng).`
     if (status === 429) return 'Vbee đang bận (quá số yêu cầu cùng lúc của gói) — thử lại sau ít phút.'
     if (/voice/i.test(m)) return `Vbee không nhận mã giọng «${cfg.voice}»: ${m}. Chọn lại giọng trong danh sách giọng Vbee.`
-    if (/credit|balance|số dư|ký tự|character/i.test(m)) return `Vbee báo hết ký tự / số dư: ${m}`
+    if (/credit|balance|số dư|ký tự|character|quota|insufficient|exceed/i.test(m)) return `Vbee báo hết ký tự / số dư: ${m}`
+    const code = j?.error && typeof j.error === 'object' ? String((j.error as Record<string, unknown>).code ?? '') : ''
+    if (status === 400 && /^\s*(bad[ _]?request|invalid request|error|không rõ lỗi)?\s*$/i.test(m))
+      return `Vbee báo lỗi (400): ${m}${code && !/^bad[ _]?request$/i.test(code) ? ` [${code}]` : ''} — ${VAGUE_MARK}. Hay gặp: tài khoản Vbee hết ký tự / hết hạn gói, giọng «${cfg.voice}» không có trong gói của tài khoản, hoặc token và App ID không cùng một ứng dụng. Mở Cài đặt AI → Giọng đọc, bấm Nghe thử để kiểm tra.`
     return `Vbee báo lỗi (${status}): ${m}`
   }
-  const realtime = async (t: string, speed: number, signal?: AbortSignal): Promise<Buffer> => {
+  const realtime = async (t: string, speed: number, signal?: AbortSignal, voice = cfg.voice): Promise<Buffer> => {
     const t0 = Date.now()
-    const b = await withRetry(() => postAudio(VBEE_URL, headers, { text: t, mode: 'sync', voiceCode: cfg.voice, outputFormat: 'mp3', bitrate: 128, speed }, errorText, fetchImpl, signal), sleep, signal)
-    log(`realtime ${cfg.voice} ${t.length} ký tự → ${b.length} byte, ${Date.now() - t0} ms`)
-    return b
+    try {
+      const b = await withRetry(() => postAudio(VBEE_URL, headers, { text: t, mode: 'sync', voiceCode: voice, outputFormat: 'mp3', bitrate: 128, speed }, errorText, fetchImpl, signal), sleep, signal)
+      log(`realtime ${voice} ${t.length} ký tự → ${b.length} byte, ${Date.now() - t0} ms`)
+      return b
+    } catch (e) {
+      log(`realtime ${voice} tốc độ ${speed}, ${t.length} ký tự → lỗi: ${e instanceof Error ? e.message : String(e)}`)
+      throw e
+    }
   }
+  /** Batch lỗi 400 không rõ lý do mà bản gọn (bỏ nhịp ngắt / nhấn nhá / bitrate) chạy được → các câu sau gửi gọn luôn */
+  let lean = false
   const batch = async (t: string, speed: number, signal?: AbortSignal): Promise<Buffer> => {
-    const body: Record<string, unknown> = { text: t, mode: 'async', voiceCode: cfg.voice, outputFormat: 'mp3', bitrate: 128, speed, webhookUrl: VBEE_WEBHOOK }
-    if (pace !== 'natural') body.clientPause = VBEE_PACES[pace]
     let useEmphasis = emphasis > 0
+    let triedLean = lean
     let created: Record<string, unknown>
     const t0 = Date.now()
     for (;;) {
-      if (useEmphasis) body.emphasisIntensity = emphasis
-      else delete body.emphasisIntensity
+      const body: Record<string, unknown> = lean
+        ? { text: t, mode: 'async', voiceCode: cfg.voice, speed, webhookUrl: VBEE_WEBHOOK }
+        : {
+            text: t,
+            mode: 'async',
+            voiceCode: cfg.voice,
+            outputFormat: 'mp3',
+            bitrate: 128,
+            speed,
+            webhookUrl: VBEE_WEBHOOK,
+            ...(pace !== 'natural' ? { clientPause: VBEE_PACES[pace] } : {}),
+            ...(useEmphasis ? { emphasisIntensity: emphasis } : {}),
+          }
       try {
         created = await withRetry(() => callJson(VBEE_URL, { method: 'POST', headers, body }, errorText, fetchImpl, signal), sleep, signal)
         break
       } catch (e) {
+        const what = `batch ${cfg.voice} tốc độ ${speed}, nhịp ${lean ? 'mặc định (bản gọn)' : pace}, nhấn nhá ${useEmphasis ? emphasis : 0}, ${t.length} ký tự`
+        log(`${what} → lỗi: ${e instanceof Error ? e.message : String(e)}`)
         // giọng không hỗ trợ nhấn nhá → bỏ nhấn nhá, gửi lại
-        if (useEmphasis && e instanceof VnTtsError && /emphasis/i.test(e.message)) {
+        if (!lean && useEmphasis && e instanceof VnTtsError && /emphasis/i.test(e.message)) {
           useEmphasis = false
           continue
         }
+        // 400 trơn «Bad Request» → gửi lại một lần bản gọn nhất (chỉ trường bắt buộc + tốc độ)
+        if (!triedLean && isVague(e)) {
+          triedLean = true
+          lean = true
+          log('400 không rõ lý do → gửi lại bản gọn (bỏ nhịp ngắt, nhấn nhá, bitrate)')
+          continue
+        }
+        lean = false
         throw e
       }
     }
@@ -332,8 +399,10 @@ export function vbeeTts(cfg: VbeeCfg, auth: { token: string; appId: string }, bi
       if (status === 'FAILED' || status === 'FAILURE' || status === 'ERROR') throw new VnTtsError(`Vbee không đọc được câu này: ${String(pick(j, 'error_message', 'message') ?? status)}`, 400)
     }
   }
-  /** Batch bị từ chối vì webhook / chế độ (tài khoản chỉ có Realtime) → dùng Realtime nếu giọng hỗ trợ */
-  const batchRejected = (e: unknown): boolean => e instanceof VnTtsError && e.status === 400 && /webhook|mode|async/i.test(e.message)
+  /** Batch bị từ chối vì webhook / chế độ (tài khoản chỉ có Realtime) hoặc 400 không rõ lý do → thử Realtime */
+  const batchRejected = (e: unknown): boolean => (e instanceof VnTtsError && e.status === 400 && /webhook|mode|async/i.test(e.message)) || isVague(e)
+  /** giọng Realtime để dự phòng: chính giọng đó, hoặc giọng Realtime cùng người đọc */
+  const twin = vbeeRealtimeTwin(cfg.voice)
   return {
     id: 'vbee-tts',
     voice: cfg.voice,
@@ -345,14 +414,25 @@ export function vbeeTts(cfg: VbeeCfg, auth: { token: string; appId: string }, bi
       // câu ngắn, nhịp tự nhiên, giọng realtime → Realtime (nhanh nhất); còn lại Batch
       const preferRealtime = realtimeOk && pace === 'natural' && !emphasis && clean.length <= VBEE_MAX_CHARS
       let path: string
-      if (preferRealtime) path = await synthChunks(chunkText(clean, VBEE_MAX_CHARS), outBase, (t) => realtime(t, speed, signal), join)
-      else {
+      const viaBatch = (): Promise<string> => synthChunks(chunkText(clean, VBEE_BATCH_MAX_CHARS), outBase, (t) => batch(t, speed, signal), join)
+      const viaRealtime = (voice: string): Promise<string> => synthChunks(chunkText(clean, VBEE_MAX_CHARS), outBase, (t) => realtime(t, speed, signal, voice), join)
+      if (preferRealtime) {
         try {
-          path = await synthChunks(chunkText(clean, VBEE_BATCH_MAX_CHARS), outBase, (t) => batch(t, speed, signal), join)
+          path = await viaRealtime(cfg.voice)
         } catch (e) {
-          if (!realtimeOk || !batchRejected(e)) throw e
-          log(`batch bị từ chối (${e instanceof Error ? e.message : String(e)}) → dùng realtime`)
-          path = await synthChunks(chunkText(clean, VBEE_MAX_CHARS), outBase, (t) => realtime(t, speed, signal), join)
+          // Realtime 400 không rõ lý do → thử Batch (đọc được mọi giọng); Batch cũng lỗi thì báo lỗi gốc
+          if (!isVague(e)) throw e
+          log('realtime lỗi 400 không rõ lý do → thử batch')
+          path = await viaBatch().catch((e2: unknown) => Promise.reject(signal?.aborted ? e2 : e))
+        }
+      } else {
+        try {
+          path = await viaBatch()
+        } catch (e) {
+          if (!twin || !batchRejected(e)) throw e
+          log(`batch bị từ chối (${e instanceof Error ? e.message : String(e)}) → dùng realtime ${twin}`)
+          // Realtime cũng hỏng thì báo lỗi của Batch (có gợi ý cách xử lý)
+          path = await viaRealtime(twin).catch((e2: unknown) => Promise.reject(!signal?.aborted && isVague(e2) ? e : e2))
         }
       }
       const words = deps.align ? await deps.align(path, clean, signal).catch(() => undefined) : undefined

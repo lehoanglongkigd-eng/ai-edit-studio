@@ -7,16 +7,21 @@ import { APP_NAME } from '@shared/app'
 import { existsSync } from 'node:fs'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { rm } from 'node:fs/promises'
 import { app, BrowserWindow, dialog, ipcMain, Menu, shell } from 'electron'
 import { IPC } from '@shared/ipc'
-import { registerIpc } from './ipc'
+import { abortRuns, registerIpc } from './ipc'
 import { allowPath, handleMediaProtocol, registerMediaScheme } from './protocol'
 import { loadSettings, paths } from './store'
 import { checkForUpdatesFromMenu, initUpdater } from './updater'
 import { closeRender, isRasterWindow } from './render/service'
-import { closeTemplates, initTemplates, jobQueue, registerTemplateIpc, syncControlServer } from './templates/service'
+import { closeTemplates, initTemplates, jobQueue, registerTemplateIpc, stopJobs, syncControlServer } from './templates/service'
+import { initCrashGuard, openLogFolder, recoverWindow } from './crash'
+import { writeLog } from './log'
 
+// nhật ký ra file + bắt lỗi chưa bắt + tắt GPU nếu lần trước card đồ hoạ làm văng — phải chạy trước app ready
+initCrashGuard()
 registerMediaScheme()
 
 const argValue = (name: string): string | undefined => process.argv.find((a) => a.startsWith(`--${name}=`))?.slice(name.length + 3)
@@ -93,8 +98,16 @@ function createWindow(): BrowserWindow {
     if (/^https?:\/\//.test(url)) void shell.openExternal(url)
     return { action: 'deny' }
   })
+  // chỉ cho tải lại chính trang app — thả file (video/ảnh từ Explorer/Finder) ra ngoài vùng nhận thì Chromium mở file đó thay
+  // cả giao diện (mất dự án đang sửa) → chặn mọi điều hướng khác
   w.webContents.on('will-navigate', (ev, url) => {
-    if (!url.startsWith(process.env.ELECTRON_RENDERER_URL ?? 'file://')) ev.preventDefault()
+    const bare = url.split(/[?#]/)[0]
+    const dev = process.env.ELECTRON_RENDERER_URL
+    const ok = dev ? bare.startsWith(dev) : bare === pathToFileURL(join(__dirname, '../renderer/index.html')).href
+    if (!ok) {
+      ev.preventDefault()
+      writeLog('warn', `Chặn điều hướng cửa sổ chính tới ${bare.slice(0, 200)}`)
+    }
   })
   if (process.env.ELECTRON_RENDERER_URL) void w.loadURL(process.env.ELECTRON_RENDERER_URL)
   else void w.loadFile(join(__dirname, '../renderer/index.html'))
@@ -159,6 +172,9 @@ app.whenReady().then(async () => {
     forceClose = true
     mainWindow?.close()
   })
+  ipcMain.handle(IPC.appOpenLogs, () => openLogFolder())
+  // lỗi giao diện bắt được (ErrorBoundary / window.onerror) → nhật ký
+  ipcMain.on(IPC.appLogError, (_e, text: unknown) => writeLog('error', `[renderer] ${String(text).slice(0, 4000)}`, true))
   buildMenu()
   registerTemplateIpc()
   // hàng đợi Mẫu nhanh (khôi phục job dở) + cổng điều khiển cho Claude
@@ -175,9 +191,9 @@ app.whenReady().then(async () => {
       lastActivity = Date.now()
     },
     log: (m) => console.log(m),
-  })
-    .then(() => syncControlServer())
-    .catch((e: Error) => console.error('[templates]', e))
+  }).catch((e: Error) => console.error('[templates] khởi động hàng đợi lỗi:', e))
+  // cổng cho Claude bật độc lập: hàng đợi hỏng lúc mở app thì lệnh của Claude tự khởi động lại hàng đợi
+  void syncControlServer().catch((e: Error) => console.error('[control]', e))
   if (background) enterBackground()
   else mainWindow = openMainWindow()
   void initUpdater({
@@ -226,6 +242,11 @@ app.whenReady().then(async () => {
   setInterval(() => {
     if (background && (!mainWindow || mainWindow.isDestroyed()) && !jobsBusy() && Date.now() - lastActivity > 10 * 60_000) app.quit()
   }, 60_000).unref()
+}).catch((e: Error) => {
+  // khởi động hỏng: không để tiến trình treo không cửa sổ mà vẫn giữ khoá «một phiên bản» (mở lại app sẽ im lặng thoát)
+  writeLog('fatal', `Khởi động lỗi: ${e.stack ?? e.message}`, true)
+  if (!background) dialog.showErrorBox(APP_NAME, `Không khởi động được ${APP_NAME}:\n${e.message}\n\nGửi file nsv-edit.log (thư mục dữ liệu app → logs) cho người hỗ trợ.`)
+  app.exit(1)
 })
 
 /** cửa sổ chính + log renderer + chuyển sang chạy nền khi đóng mà job còn chạy */
@@ -233,7 +254,21 @@ function openMainWindow(): BrowserWindow {
   const w = createWindow()
   w.webContents.on('console-message', (details) => {
     if (smokeOut || !app.isPackaged) console.log(`[renderer:${details.level}] ${details.message}`)
+    else if (details.level === 'error' || details.level === 'warning') writeLog(details.level === 'error' ? 'error' : 'warn', `[renderer] ${details.message.slice(0, 2000)}`)
   })
+  // giao diện văng (lỗi / hết RAM) → ghi nhật ký rồi tải lại thay vì để cửa sổ trắng
+  w.webContents.on('render-process-gone', (_e, d) => {
+    if (d.reason === 'clean-exit') return
+    recoverWindow(w, d.reason, () => {
+      dirtyState = { dirty: false, projectId: null }
+    })
+  })
+  w.webContents.on('preload-error', (_e, path, error) => writeLog('error', `Preload lỗi (${path}): ${error.stack ?? error.message}`, true))
+  w.webContents.on('did-fail-load', (_e, code, desc, url, isMain) => {
+    if (isMain) writeLog('error', `Không tải được giao diện: ${desc} (${code}) ${url}`, true)
+  })
+  w.on('unresponsive', () => writeLog('warn', 'Cửa sổ chính không phản hồi (đang treo)', true))
+  w.on('responsive', () => writeLog('info', 'Cửa sổ chính phản hồi lại'))
   w.on('closed', () => {
     if (mainWindow === w) mainWindow = null
     if (smokeOut) return
@@ -248,6 +283,8 @@ function openMainWindow(): BrowserWindow {
 
 app.on('window-all-closed', () => {
   if (smokeOut) return app.quit()
+  // đang chạy nền (Claude mở app qua MCP): cửa sổ vẽ chữ ẩn tự đóng khi rảnh → không thoát; luật rảnh 10 phút lo việc thoát
+  if (background) return
   // còn job đang chạy → ở lại chạy nền cho xong (Claude/hàng đợi vẫn làm việc)
   if (jobsBusy()) {
     enterBackground()
@@ -259,6 +296,13 @@ app.on('window-all-closed', () => {
 app.on('before-quit', () => {
   closeRender()
   void closeTemplates()
+})
+
+// thoát thật (before-quit còn huỷ được khi người dùng bấm «Huỷ» ở hộp hỏi lưu): dừng job / việc đang chạy để ffmpeg, whisper con
+// dừng theo — Windows không tự giết tiến trình con khi app thoát
+app.on('will-quit', () => {
+  abortRuns()
+  stopJobs()
 })
 
 function jobsBusy(): boolean {

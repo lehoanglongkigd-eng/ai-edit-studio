@@ -3,6 +3,9 @@ import type { UpdateStatus } from '@shared/ipc'
 import { api, cleanError } from '../api'
 import { editor } from '../store/editor'
 
+/** Windows: bản mới chỉ cài khi bấm «Khởi động lại để cập nhật» (không tự cài lúc tắt app — xem updater.ts) */
+const isWindows = typeof navigator !== 'undefined' && /Windows/i.test(navigator.userAgent)
+
 /** Theo dõi trạng thái cập nhật; trả về hàm huỷ */
 export function watchUpdates(): () => void {
   let lastKey = ''
@@ -15,7 +18,7 @@ export function watchUpdates(): () => void {
     lastKey = key
     const n = editor().notify
     if (st.state === 'downloaded' && (changed || st.interactive)) {
-      n(`Bản ${st.version} đã tải xong — bấm "Khởi động lại để cập nhật" ở góc trên (dự án sẽ được hỏi lưu trước), hoặc để bản mới tự cài khi bạn tắt app.`, 'success')
+      n(`Bản ${st.version} đã tải xong — bấm "Khởi động lại để cập nhật" ở góc trên (dự án sẽ được hỏi lưu trước)${isWindows ? '' : ', hoặc để bản mới tự cài khi bạn tắt app'}.`, 'success')
     } else if (st.state === 'available' && !st.autoInstall && (changed || st.interactive)) {
       n(`Có bản mới ${st.version} — bấm "Tải bản mới" ở góc trên.`, 'info')
     } else if (st.interactive && st.state === 'latest') {
@@ -82,7 +85,7 @@ export function describeUpdate(u: UpdateStatus | null): string {
     case 'downloading':
       return `Đang tải bản ${u.version}: ${u.percent ?? 0}%`
     case 'downloaded':
-      return `Bản ${u.version} đã sẵn sàng — khởi động lại để cài (hoặc tự cài khi tắt app).`
+      return `Bản ${u.version} đã sẵn sàng — khởi động lại để cài${isWindows ? '' : ' (hoặc tự cài khi tắt app)'}.`
     case 'error':
       return u.message ?? 'Lỗi cập nhật.'
   }

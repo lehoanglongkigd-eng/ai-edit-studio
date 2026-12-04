@@ -178,6 +178,24 @@ export interface BatchTranscript {
   meanP: number | null
 }
 
+/** chia danh sách file thành các nhóm có tổng độ dài đường dẫn ≤ max ký tự (mỗi nhóm ít nhất 1 file) */
+export function argGroups(files: string[], max: number): string[][] {
+  const groups: string[][] = []
+  let cur: string[] = []
+  let len = 0
+  for (const f of files) {
+    if (cur.length && len + f.length + 4 > max) {
+      groups.push(cur)
+      cur = []
+      len = 0
+    }
+    cur.push(f)
+    len += f.length + 4
+  }
+  if (cur.length) groups.push(cur)
+  return groups
+}
+
 /**
  * Nhận lời NHIỀU đoạn âm thanh ngắn trong MỘT lần chạy whisper.cpp (nạp model một lần).
  * Đoạn ngắn có tiếng là cách chống "bịa" hiệu quả nhất: Whisper bịa câu khuôn mẫu khi gặp khoảng lặng dài
@@ -194,9 +212,9 @@ export async function whisperCppBatch(
   const lang = cfg.language || 'vi'
   const dtw = opts.dtw ? dtwPreset(cfg.modelPath) : null
   const args = ['-m', cfg.modelPath, '-l', lang, '-np', '-ojf', ...(dtw ? ['-nfa', '-dtw', dtw] : []), ...(opts.prompt ? ['--prompt', opts.prompt] : [])]
-  for (const w of wavs) args.push('-f', w)
   try {
-    await run(cfg.binaryPath, args, { signal: opts.signal, timeoutMs: 3_600_000 })
+    // Windows giới hạn dòng lệnh 32.767 ký tự: bản ghi rất dài (≈ 1 giờ lời = hàng trăm đoạn × ~95 ký tự đường dẫn) → chia nhiều lượt
+    for (const group of argGroups(wavs, 20_000)) await run(cfg.binaryPath, [...args, ...group.flatMap((w) => ['-f', w])], { signal: opts.signal, timeoutMs: 3_600_000 })
     const out: BatchTranscript[] = []
     for (const w of wavs) {
       const j = JSON.parse(await readFile(`${w}.json`, 'utf8')) as WhisperCppJson

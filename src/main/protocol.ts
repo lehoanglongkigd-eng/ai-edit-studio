@@ -12,12 +12,15 @@ import { MEDIA_SCHEME } from '@shared/ipc'
 
 const roots = new Set<string>()
 
+/** Windows không phân biệt hoa / thường (C:\Users ≡ c:\users — Claude gõ tay khác hộp chọn thư mục) → so chữ thường */
+const norm = (p: string): string => (process.platform === 'win32' ? resolve(p).toLowerCase() : resolve(p))
+
 export function allowPath(p: string): void {
-  if (p) roots.add(resolve(p))
+  if (p) roots.add(norm(p))
 }
 
 export function isAllowed(p: string): boolean {
-  const r = resolve(p)
+  const r = norm(p)
   for (const root of roots) {
     if (r === root || r.startsWith(root.endsWith(sep) ? root : root + sep)) return true
   }
@@ -56,7 +59,8 @@ export function handleMediaProtocol(): void {
   protocol.handle(MEDIA_SCHEME, async (request) => {
     const url = new URL(request.url)
     const filePath = decodeURIComponent(url.pathname.replace(/^\/+/, ''))
-    const abs = /^[A-Za-z]:[\\/]/.test(filePath) ? filePath : filePath.startsWith('/') ? filePath : `/${filePath}`
+    // ổ đĩa Windows (C:\…), ổ mạng UNC (\\NAS\share\…) hoặc đường dẫn POSIX
+    const abs = /^[A-Za-z]:[\\/]/.test(filePath) || /^\\\\[^\\]/.test(filePath) ? filePath : filePath.startsWith('/') ? filePath : `/${filePath}`
     if (!isAllowed(abs)) return new Response('Forbidden', { status: 403 })
     let size: number
     try {

@@ -7,7 +7,8 @@
  */
 import { randomBytes } from 'node:crypto'
 import { constants } from 'node:fs'
-import { copyFile, mkdir, readFile, rename, stat, unlink, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, readFile, stat, unlink, writeFile } from 'node:fs/promises'
+import { renameRetry } from '../fs-retry'
 import os from 'node:os'
 import path from 'node:path'
 
@@ -90,7 +91,7 @@ async function writeAtomic(file: string, data: Json, mode: number): Promise<void
   const tmp = `${file}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`
   await writeFile(tmp, `${JSON.stringify(data, null, 2)}\n`, { mode })
   try {
-    await rename(tmp, file)
+    await renameRetry(tmp, file)
   } catch (e) {
     await unlink(tmp).catch(() => undefined)
     throw e

@@ -51,7 +51,7 @@ import { resolveFfmpeg, type FfmpegBins } from './media/ffmpeg'
 import { runFfmpegCapture } from './media/ffmpeg'
 import { analyzeMotion, analyzeVideo, detectBeats, visionFrames, type MotionAnalysis, type VideoAnalysis } from './media/analyze'
 import { lookAt, type EyeServices } from './media/eye'
-import { computeWaveform, detectSceneCuts, kindFromExt, makeThumbnail, mapLimit, probeMedia, scanMediaFolder } from './media/probe'
+import { computeWaveform, detectSceneCuts, kindFromExt, limiter, makeThumbnail, mapLimit, probeMedia, scanMediaFolder } from './media/probe'
 import { inspectVoiceSource, prepareARoll, prepareVoice } from './media/voice-prep'
 import { resourcePath } from './resources'
 import { allowPath } from './protocol'
@@ -93,6 +93,13 @@ const win = (e: IpcMainInvokeEvent): BrowserWindow | undefined => BrowserWindow.
 const safeName = (s: string): string => s.replace(/[\\/:*?"<>|]+/g, '-').replace(/\s+/g, ' ').trim().slice(0, 60) || 'Du-an'
 const runs = new Map<string, AbortController>()
 let proxyQueue: ProxyQueue | null = null
+
+/** app tắt: huỷ mọi việc đang chạy (dựng AI, kịch bản, giọng, xuất…) để tiến trình con ffmpeg / whisper dừng theo */
+export function abortRuns(): void {
+  for (const c of runs.values()) c.abort()
+  runs.clear()
+  proxyQueue?.stop()
+}
 
 function allowProjectAssets(p: Project, file: string | null): void {
   if (file) allowPath(dirname(file))
@@ -178,6 +185,9 @@ interface RecoveryData {
 
 const brainHelpers: BrainIpcHelpers = { bins, cached, eyeLooker, allowProjectAssets, runs }
 
+/** thumbnail / sóng âm: giao diện gọi một lần mỗi ô media → mở thư mục hàng trăm clip đẻ hàng trăm ffmpeg cùng lúc (hết RAM trên máy 8 GB) — xếp hàng, tối đa 3 */
+const heavy = limiter(3)
+
 export function registerIpc(): void {
   registerLibraryIpc()
   registerBrainIpc(brainHelpers)
@@ -256,12 +266,17 @@ export function registerIpc(): void {
       const dir = join(paths.cache, 'thumbs')
       const out = join(dir, `${key}.jpg`)
       if (!existsSync(out)) {
-        await mkdir(dir, { recursive: true })
-        const b = await bins()
-        const pr = await probeMedia(b, src)
-        if (pr.kind === 'audio') return null
-        const at = atSec ?? Math.min(1, (pr.meta.duration ?? 0) / 2e6)
-        await makeThumbnail(b, src, out, pr.kind, at)
+        const ok = await heavy(async () => {
+          if (existsSync(out)) return true
+          await mkdir(dir, { recursive: true })
+          const b = await bins()
+          const pr = await probeMedia(b, src)
+          if (pr.kind === 'audio') return false
+          const at = atSec ?? Math.min(1, (pr.meta.duration ?? 0) / 2e6)
+          await makeThumbnail(b, src, out, pr.kind, at)
+          return true
+        })
+        if (!ok) return null
       }
       return out
     } catch {
@@ -275,7 +290,7 @@ export function registerIpc(): void {
       const dir = join(paths.cache, 'waves')
       const out = join(dir, `${key}.json`)
       if (existsSync(out)) return JSON.parse(await readFile(out, 'utf8')) as number[]
-      const peaks = await computeWaveform(await bins(), src)
+      const peaks = await heavy(async () => computeWaveform(await bins(), src))
       await mkdir(dir, { recursive: true })
       await writeFile(out, JSON.stringify(peaks))
       return peaks

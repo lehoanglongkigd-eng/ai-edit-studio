@@ -6,7 +6,8 @@
  */
 import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
-import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, unlink, writeFile } from 'node:fs/promises'
+import { renameRetry } from '../fs-retry'
 import type { AddressInfo } from 'node:net'
 import { join } from 'node:path'
 import { CONTROL_FILE, CONTROL_MAX_BODY, ControlParams, formatIssues, isControlMethod, parseVi, type ControlFile, type ControlHandlers } from '@shared/control'
@@ -83,7 +84,7 @@ async function writePrivateJson(file: string, data: unknown): Promise<void> {
   const tmp = `${file}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`
   await writeFile(tmp, JSON.stringify(data, null, 2), { mode: 0o600 })
   try {
-    await rename(tmp, file)
+    await renameRetry(tmp, file)
   } catch (e) {
     await unlink(tmp).catch(() => undefined)
     throw e

@@ -9,7 +9,8 @@
  */
 import { randomBytes } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { renameRetry } from '../fs-retry'
 import { basename, join } from 'node:path'
 import type { HookSfx } from '@shared/brain/edl'
 import type { MediaEntry, TranscriptChunk } from '@shared/brain/media-index'
@@ -127,6 +128,8 @@ export class JobQueue {
   private order: string[] = []
   private running: Running | null = null
   private runningId: string | null = null
+  /** app đang tắt: không lưu trạng thái huỷ dở, không chạy job tiếp */
+  private closing = false
   private waiters = new Map<string, Set<() => void>>()
   private lastSave = new Map<string, number>()
   /** source đã hiểu gần nhất (theo thư mục) — job sau cùng source dùng lại ngay */
@@ -191,6 +194,15 @@ export class JobQueue {
       .filter(Boolean)
   }
 
+  /**
+   * App tắt: dừng job đang chạy (tín hiệu huỷ giết ffmpeg / whisper con — Windows không tự giết tiến trình con khi app thoát,
+   * mở lại app thì hai bộ cùng chạy, tranh RAM và khoá file) nhưng giữ trên đĩa trạng thái «đang chạy» để lần mở sau chạy lại.
+   */
+  shutdown(): void {
+    this.closing = true
+    this.running?.ctrl.abort()
+  }
+
   /** Huỷ job (đang chạy → dừng ngay; đang chờ → bỏ) */
   cancel(id: string): boolean {
     const s = this.jobs.get(id)
@@ -248,6 +260,7 @@ export class JobQueue {
   }
 
   private async save(s: JobState, force = false): Promise<void> {
+    if (this.closing) return
     const now = Date.now()
     if (!force && now - (this.lastSave.get(s.id) ?? 0) < 1500) return
     this.lastSave.set(s.id, now)
@@ -257,7 +270,7 @@ export class JobQueue {
     // tên tạm riêng từng lần ghi: hai lần lưu chồng nhau không giật mất file tạm của nhau
     const tmp = `${f}.${process.pid}.${Math.random().toString(36).slice(2, 8)}.tmp`
     await writeFile(tmp, JSON.stringify(s, null, 2))
-    await rename(tmp, f)
+    await renameRetry(tmp, f)
   }
 
   private update(s: JobState, patch: Partial<JobState>, force = false): void {
@@ -272,7 +285,7 @@ export class JobQueue {
   }
 
   private pump(): void {
-    if (this.running) return
+    if (this.running || this.closing) return
     const next = this.order.map((id) => this.jobs.get(id)!).find((s) => s?.status === 'queued')
     if (!next) return
     const ctrl = new AbortController()
@@ -280,6 +293,7 @@ export class JobQueue {
     this.runningId = next.id
     void this.run(next, ctrl.signal)
       .catch((e: Error) => {
+        if (this.closing) return
         if (ctrl.signal.aborted) this.finishState(next, 'cancelled', 'Đã huỷ')
         else this.finishState(next, 'error', e.message.split('\n')[0].slice(0, 300), e.message.slice(0, 2000))
         this.deps.log?.(`[job ${next.id}] ${e.stack ?? e.message}`)

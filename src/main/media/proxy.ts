@@ -5,7 +5,8 @@
  */
 import { createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { mkdir, readdir, rename, rm, stat } from 'node:fs/promises'
+import { mkdir, readdir, rm, stat } from 'node:fs/promises'
+import { renameRetry } from '../fs-retry'
 import { join } from 'node:path'
 import { proxySize } from '@shared/proxy'
 import { runFfmpeg, type FfmpegBins } from './ffmpeg'
@@ -132,15 +133,17 @@ export class ProxyQueue {
   }
 
   private async make(it: ProxyRequest): Promise<void> {
-    const out = await proxyPathFor(this.dir, it.path)
-    const part = out.replace(/\.mp4$/, '.part.mp4')
+    let part = ''
     try {
+      // file gốc bị dời / xoá trước lượt của nó → stat lỗi: báo lỗi như mọi lỗi khác (không thành Promise lỗi chưa bắt)
+      const out = await proxyPathFor(this.dir, it.path)
+      part = out.replace(/\.mp4$/, '.part.mp4')
       const b = await this.bins()
       await runFfmpeg(b, proxyArgs(it.path, part, it.width, it.height), { signal: this.ctrl.signal })
-      await rename(part, out)
+      await renameRetry(part, out)
       this.onEvent({ path: it.path, proxy: out, queued: this.pending.size - 1 })
     } catch (e) {
-      await rm(part, { force: true }).catch(() => undefined)
+      if (part) await rm(part, { force: true }).catch(() => undefined)
       if (this.ctrl.signal.aborted) return
       this.failed.add(it.path)
       this.onEvent({ path: it.path, proxy: null, queued: this.pending.size - 1, error: e instanceof Error ? e.message : String(e) })

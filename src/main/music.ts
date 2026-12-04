@@ -96,7 +96,8 @@ export function openMusicLibrary(e: IpcMainInvokeEvent, sourceId: string): void 
     const cid = child.id
     child.on('closed', () => windows.delete(cid))
   })
-  void w.loadURL(src.url)
+  // trang chuyển hướng (Google / TikTok) → loadURL báo ERR_ABORTED: không phải lỗi
+  w.loadURL(src.url).catch(() => undefined)
 }
 
 /** Thẻ trong file nhạc (khoá viết thường) */

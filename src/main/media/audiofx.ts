@@ -4,7 +4,8 @@
  */
 import { createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { mkdir, rename, rm, stat } from 'node:fs/promises'
+import { mkdir, rm, stat } from 'node:fs/promises'
+import { renameRetry } from '../fs-retry'
 import { join } from 'node:path'
 import { audioFxFilters } from '@shared/audiofx'
 import type { AudioFxType } from '@shared/schema/project'
@@ -27,7 +28,7 @@ export async function bakeAudioFx(bins: FfmpegBins, cacheDir: string, src: strin
     const part = join(dir, `${key}.part.m4a`)
     try {
       await runFfmpeg(bins, ['-y', '-i', src, '-vn', '-af', [...filters, 'aformat=sample_rates=48000:channel_layouts=stereo'].join(','), '-c:a', 'aac', '-b:a', '160k', part])
-      await rename(part, out)
+      await renameRetry(part, out)
       return out
     } catch (e) {
       await rm(part, { force: true }).catch(() => undefined)

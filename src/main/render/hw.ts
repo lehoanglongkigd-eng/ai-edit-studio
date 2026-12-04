@@ -25,7 +25,7 @@ export const ENCODER_LABEL: Record<HwEncoder, string> = {
 
 const run = (bin: string, args: string[], timeoutMs = 15_000): Promise<{ code: number | null; out: string }> =>
   new Promise((resolve) => {
-    const child = spawn(bin, args, { stdio: ['ignore', 'pipe', 'pipe'] })
+    const child = spawn(bin, args, { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true })
     let out = ''
     child.stdout.on('data', (d: Buffer) => (out += d.toString()))
     child.stderr.on('data', (d: Buffer) => (out += d.toString()))

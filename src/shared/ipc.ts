@@ -584,6 +584,10 @@ export interface StudioApi {
     onSaveAndClose(cb: () => void): () => void
     /** Đóng cửa sổ ngay (sau khi đã lưu) */
     closeNow(): void
+    /** Mở thư mục nhật ký (nsv-edit.log) — gửi cho người hỗ trợ khi app lỗi / văng */
+    openLogs(): Promise<void>
+    /** Ghi lỗi giao diện vào nhật ký của main */
+    logError(text: string): void
   }
   update: {
     status(): Promise<UpdateStatus>
@@ -816,6 +820,8 @@ export const IPC = {
   appSetDirty: 'app:setDirty',
   appSaveAndClose: 'app:saveAndClose',
   appCloseNow: 'app:closeNow',
+  appOpenLogs: 'app:openLogs',
+  appLogError: 'app:logError',
   updateStatus: 'update:status',
   updateCheck: 'update:check',
   updateInstall: 'update:install',

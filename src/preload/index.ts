@@ -24,6 +24,8 @@ const api: StudioApi = {
     setDirty: (state) => ipcRenderer.send(IPC.appSetDirty, state),
     onSaveAndClose: sub<void>(IPC.appSaveAndClose) as (cb: () => void) => () => void,
     closeNow: () => ipcRenderer.send(IPC.appCloseNow),
+    openLogs: inv(IPC.appOpenLogs),
+    logError: (text) => ipcRenderer.send(IPC.appLogError, String(text).slice(0, 4000)),
   },
   update: {
     status: inv(IPC.updateStatus),

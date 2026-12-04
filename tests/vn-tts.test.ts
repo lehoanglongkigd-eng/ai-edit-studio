@@ -11,7 +11,7 @@ import { TtsProviderSchema, type SecretName } from '@shared/schema/settings'
 import { VBEE_PACES, VBEE_REALTIME } from '@shared/tts-voices'
 import { defaultTts, emotionSpeed, TTS_ENGINES, ttsIdentity, ttsLabel, ttsProblem, VBEE_DEFAULT_VOICE, VBEE_VOICES, vbeeSpeed, VIETTEL_DEFAULT_VOICE, VIETTEL_VOICES, viettelSpeed, type TtsKeys } from '@shared/tts-voices'
 import { buildTts, ttsKeys } from '../src/main/ai/providers/registry'
-import { chunkText, VBEE_MAX_CHARS, VBEE_REQ_URL, VBEE_URL, VBEE_WEBHOOK, vbeeTts, VIETTEL_URL, viettelTts } from '../src/main/ai/providers/vn-tts'
+import { chunkText, cleanVbeeAuth, VBEE_MAX_CHARS, VBEE_REQ_URL, VBEE_URL, VBEE_WEBHOOK, vbeeRealtimeTwin, vbeeTts, VIETTEL_URL, viettelTts } from '../src/main/ai/providers/vn-tts'
 import { resolveFfmpeg, runFfmpegCapture, type FfmpegBins } from '../src/main/media/ffmpeg'
 import { hookVoiceFor } from '../src/mcp/tools'
 
@@ -215,6 +215,60 @@ describe('Vbee (API realtime)', () => {
     } finally {
       Date.now = realNow
     }
+  })
+
+  it('400 «Bad Request» trơn (lỗi Windows): gửi lại bản gọn (bỏ nhịp ngắt / nhấn nhá / bitrate) → chạy; câu sau gửi gọn luôn; nhật ký có thân lỗi gốc', async () => {
+    const bad = json(400, { error: { code: 'BAD_REQUEST', message: 'Bad Request' } })
+    const done = (id: string) => json(200, { requestId: id, status: 'COMPLETED', audioLink: `https://cdn.vbee.vn/${id}.mp3` })
+    const audio = () => new Response(MP3, { status: 200, headers: { 'content-type': 'audio/mpeg' } })
+    const { fetchImpl, calls } = fakeFetch([bad, json(200, { requestId: 'r7' }), done('r7'), audio, json(200, { requestId: 'r8' }), done('r8'), audio])
+    const logs: string[] = []
+    const tts = vbeeTts({ voice: 'sg_female_thaotrinh_full_44k-phg', speed: 1, pace: 'snappy', emphasis: 40 }, { token: 't', appId: 'a' }, bins, { fetchImpl, sleep: noSleep, log: (m) => logs.push(m) })
+    await tts.synthesize('trời ơi, nhà magic sắp có sự kiện live cực', join(dir, 'vb7'))
+    expect(calls[0].body).toMatchObject({ clientPause: VBEE_PACES.snappy, emphasisIntensity: 40, bitrate: 128 })
+    expect(calls[1].body).toEqual({ text: 'trời ơi, nhà magic sắp có sự kiện live cực', mode: 'async', voiceCode: 'sg_female_thaotrinh_full_44k-phg', speed: 1, webhookUrl: VBEE_WEBHOOK })
+    await tts.synthesize('Câu thứ hai.', join(dir, 'vb7b'))
+    expect(calls[4].body).toEqual({ text: 'Câu thứ hai.', mode: 'async', voiceCode: 'sg_female_thaotrinh_full_44k-phg', speed: 1, webhookUrl: VBEE_WEBHOOK })
+    const log = logs.join('\n')
+    expect(log).toMatch(/lỗi HTTP 400: \{"error":\{"code":"BAD_REQUEST","message":"Bad Request"\}\}/)
+    expect(log).toMatch(/batch sg_female_thaotrinh_full_44k-phg tốc độ 1, nhịp snappy, nhấn nhá 40, \d+ ký tự → lỗi/)
+    expect(log).toMatch(/gửi lại bản gọn/)
+  })
+
+  it('400 trơn cả bản gọn → đọc bằng giọng Realtime cùng người (Thảo Trinh 44k → 48k); Realtime cũng lỗi → báo lỗi kèm gợi ý cách xử lý', async () => {
+    const bad = json(400, { error: { code: 'BAD_REQUEST', message: 'Bad Request' } })
+    const { fetchImpl, calls } = fakeFetch([bad, bad])
+    const r = await vbeeTts({ voice: 'sg_female_thaotrinh_full_44k-phg', speed: 1 }, { token: 't', appId: 'a' }, bins, { fetchImpl, sleep: noSleep, log: () => undefined }).synthesize('Chào cả nhà!', join(dir, 'vb8'))
+    expect((await readFile(r.path)).length).toBe(MP3.length)
+    expect(calls.map((c) => c.body.mode)).toEqual(['async', 'async', 'sync'])
+    expect(calls[2].body.voiceCode).toBe('sg_female_thaotrinh_full_48k-fhg')
+    expect(vbeeRealtimeTwin('sg_female_thaotrinh_full_44k-phg')).toBe('sg_female_thaotrinh_full_48k-fhg')
+    expect(vbeeRealtimeTwin(RT)).toBe(RT)
+    expect(vbeeRealtimeTwin('sg_male_chidat_ebook_48k-phg')).toBeUndefined()
+
+    const raw = () => new Response('Bad Request', { status: 400, headers: { 'content-type': 'text/plain' } })
+    const all = fakeFetch([bad, bad, raw]).fetchImpl
+    await expect(vbeeTts({ voice: 'sg_female_thaotrinh_full_44k-phg', speed: 1 }, { token: 't', appId: 'a' }, bins, { fetchImpl: all, sleep: noSleep, log: () => undefined }).synthesize('Chào!', join(dir, 'vb9'))).rejects.toThrow(
+      /Vbee báo lỗi \(400\): Bad Request — Vbee không nói rõ lý do\. Hay gặp: tài khoản Vbee hết ký tự .*giọng «sg_female_thaotrinh_full_44k-phg».*token và App ID.*Nghe thử/,
+    )
+    // giọng không có bản Realtime → báo lỗi có gợi ý, không gọi Realtime
+    const { fetchImpl: f2, calls: c2 } = fakeFetch([bad, bad])
+    await expect(vbeeTts({ voice: 'sg_male_chidat_ebook_48k-phg', speed: 1 }, { token: 't', appId: 'a' }, bins, { fetchImpl: f2, sleep: noSleep, log: () => undefined }).synthesize('Chào!', join(dir, 'vb10'))).rejects.toThrow(/không nói rõ lý do/)
+    expect(c2.map((c) => c.body.mode)).toEqual(['async', 'async'])
+  })
+
+  it('Realtime 400 trơn → thử Batch (đọc được mọi giọng)', async () => {
+    const { fetchImpl, calls } = fakeFetch([json(400, { message: 'Bad Request' }), json(200, { requestId: 'r11' }), json(200, { requestId: 'r11', status: 'COMPLETED', audioLink: 'https://cdn.vbee.vn/r11.mp3' })])
+    const r = await vbeeTts({ voice: RT, speed: 1 }, { token: 't', appId: 'a' }, bins, { fetchImpl, sleep: noSleep, log: () => undefined }).synthesize('Chào!', join(dir, 'vb11'))
+    expect((await readFile(r.path)).length).toBe(MP3.length)
+    expect(calls.map((c) => c.body.mode ?? c.method)).toEqual(['sync', 'async', 'GET', 'GET'])
+  })
+
+  it('token / App ID dán kèm dấu nháy, «Bearer », xuống dòng, ký tự vô hình → làm sạch; dán ngược ô → đổi lại', () => {
+    const jwt = 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjMifQ.abc_DEF-123'
+    expect(cleanVbeeAuth(` "Bearer ${jwt}"\n`, '​7f3c2a10-1b2c-4d5e-8f90-a1b2c3d4e5f6﻿ ')).toEqual({ token: jwt, appId: '7f3c2a10-1b2c-4d5e-8f90-a1b2c3d4e5f6', swapped: false })
+    expect(cleanVbeeAuth('7f3c2a10-1b2c-4d5e-8f90-a1b2c3d4e5f6', jwt)).toEqual({ token: jwt, appId: '7f3c2a10-1b2c-4d5e-8f90-a1b2c3d4e5f6', swapped: true })
+    expect(cleanVbeeAuth('tok', 'app')).toEqual({ token: 'tok', appId: 'app', swapped: false })
   })
 
   it('bận (429) → thử lại rồi thành công', async () => {

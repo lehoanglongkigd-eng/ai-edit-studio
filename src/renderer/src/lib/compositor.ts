@@ -15,6 +15,25 @@ import { isNeutralHsl } from '@shared/hsl'
 import { hslPass } from './lutGL'
 
 type Resolve = (a: Asset) => string
+
+/** ảnh không được vẽ quá 30 giây → nhả khỏi bộ nhớ (vẽ lại thì tải lại) */
+const IMAGE_IDLE_MS = 30_000
+
+/** dừng + tháo nguồn để trình duyệt nhả bộ giải mã & bộ đệm ngay (không chờ dọn rác) */
+function release(el: HTMLMediaElement): void {
+  el.pause()
+  el.removeAttribute('src')
+  el.load()
+}
+
+/** video không giải mã được (HEVC / ProRes trên máy thiếu codec…) → ghi nhật ký, preview chờ bản proxy */
+const reported = new Set<string>()
+function mediaError(el: HTMLMediaElement): void {
+  const src = el.dataset.src ?? el.currentSrc
+  if (!src || reported.has(src) || !el.getAttribute('src')) return
+  reported.add(src)
+  console.warn(`[preview] không phát được ${decodeURIComponent(src.split('/').pop() ?? src)}: mã lỗi ${el.error?.code ?? '?'} ${el.error?.message ?? ''}`)
+}
 /** URL file âm thanh đã áp hiệu ứng (null = chưa sẵn sàng → phát tiếng gốc) */
 type FxResolve = (a: Asset, fx: AudioFxType) => string | null
 
@@ -27,7 +46,8 @@ export class MediaPool {
   video(key: string, src: string): HTMLVideoElement {
     let v = this.videos.get(key)
     if (!v || v.dataset.src !== src) {
-      v?.pause()
+      // đổi nguồn (VD proxy vừa xong) → nhả hẳn phần tử cũ (bộ giải mã phần cứng trên Windows có hạn), không chỉ tạm dừng
+      if (v) release(v)
       v = document.createElement('video')
       v.crossOrigin = 'anonymous'
       v.preload = 'auto'
@@ -36,6 +56,7 @@ export class MediaPool {
       v.src = src
       v.addEventListener('loadeddata', () => this.onLoaded())
       v.addEventListener('seeked', () => this.onLoaded())
+      v.addEventListener('error', () => mediaError(v!))
       this.videos.set(key, v)
     }
     return v
@@ -44,7 +65,7 @@ export class MediaPool {
   audio(key: string, src: string): HTMLAudioElement {
     let a = this.audios.get(key)
     if (!a || a.dataset.src !== src) {
-      a?.pause()
+      if (a) release(a)
       a = document.createElement('audio')
       a.crossOrigin = 'anonymous'
       a.preload = 'auto'
@@ -65,23 +86,31 @@ export class MediaPool {
       img.src = src
       this.images.set(src, img)
     }
+    this.imageUsed.set(src, performance.now())
     return img
   }
+
+  /** lần cuối mỗi ảnh được vẽ — ảnh lâu không dùng thì bỏ (ảnh 12 MP giải mã ~48 MB RAM) */
+  private imageUsed = new Map<string, number>()
 
   /** Dừng & giải phóng các phần tử không còn dùng */
   prune(keep: Set<string>): void {
     for (const [k, v] of this.videos) if (!keep.has(k)) {
-      v.pause()
-      v.removeAttribute('src')
-      v.load()
+      release(v)
       this.videos.delete(k)
     }
     for (const [k, a] of this.audios) if (!keep.has(k)) {
-      a.pause()
-      a.removeAttribute('src')
-      a.load()
+      release(a)
       this.audios.delete(k)
     }
+    const now = performance.now()
+    for (const [src, img] of this.images)
+      if (now - (this.imageUsed.get(src) ?? 0) > IMAGE_IDLE_MS) {
+        img.onload = null
+        img.removeAttribute('src')
+        this.images.delete(src)
+        this.imageUsed.delete(src)
+      }
   }
 
   pauseAll(): void {
@@ -154,6 +183,8 @@ export function syncMedia(p: Project, t: number, playing: boolean, pool: MediaPo
 
 function syncElement(el: HTMLMediaElement, target: number, shouldPlay: boolean): void {
   if (!Number.isFinite(target)) return
+  // đích quá cuối file (đuôi chuyển cảnh đẩy / trượt) → trình duyệt kẹp về cuối, lệch mãi > 0,04 s → tua lặp vô hạn; kẹp trước
+  if (Number.isFinite(el.duration) && el.duration > 0) target = Math.min(target, Math.max(0, el.duration - 0.01))
   if (shouldPlay) {
     if (el.paused) {
       if (Math.abs(el.currentTime - target) > 0.05) el.currentTime = target

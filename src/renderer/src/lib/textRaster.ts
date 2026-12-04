@@ -369,12 +369,20 @@ export function rasterizeText(clip: TextClip, W: number, H: number, ar: AspectRa
 
 // ───────── Preview (có cache) ─────────
 const layoutCache = new Map<string, TextLayout>()
+/**
+ * Bitmap chữ đã vẽ (LRU) — giới hạn theo DUNG LƯỢNG chứ không theo số ảnh: tít to / hiệu ứng pop, karaoke, đánh máy… mỗi trạng thái
+ * một canvas cỡ khung hình (vài MB → vài chục MB). Giữ theo số lượng thì máy RAM ít / card onboard (Windows) dễ hết bộ nhớ rồi văng.
+ */
 const stateCache = new Map<string, RasterText>()
+const STATE_CACHE_BYTES = 160 * 2 ** 20
+let stateBytes = 0
+const rasterBytes = (r: RasterText): number => r.canvas.width * r.canvas.height * 4
 
 /** Xoá cache (khi phông vừa tải xong) */
 export function clearTextCache(): void {
   layoutCache.clear()
   stateCache.clear()
+  stateBytes = 0
 }
 
 function cachedLayout(clip: TextClip, W: number, H: number, ar: AspectRatio): { key: string; L: TextLayout } {
@@ -395,10 +403,20 @@ export function rasterizeAt(clip: TextClip, W: number, H: number, ar: AspectRati
   const params = textNeedsSequence(clip) ? textFrameParams(clip, local, L.totalChars, L.words, { lines: L.lines.length, items: L.items }) : { scale: 1, alpha: 1 }
   const sk = `${key}#${textParamsKey(params)}#${clip.words ? JSON.stringify(clip.words) : ''}`
   let r = stateCache.get(sk)
-  if (!r) {
-    r = drawTextState(L, params)
+  if (r) {
+    // dùng lại → đưa về cuối (mới dùng nhất)
+    stateCache.delete(sk)
     stateCache.set(sk, r)
-    if (stateCache.size > 600) stateCache.delete(stateCache.keys().next().value as string)
+    return r
+  }
+  r = drawTextState(L, params)
+  stateCache.set(sk, r)
+  stateBytes += rasterBytes(r)
+  // bỏ bớt ảnh lâu không dùng (luôn giữ ảnh vừa vẽ)
+  while ((stateBytes > STATE_CACHE_BYTES || stateCache.size > 600) && stateCache.size > 1) {
+    const k = stateCache.keys().next().value as string
+    stateBytes -= rasterBytes(stateCache.get(k)!)
+    stateCache.delete(k)
   }
   return r
 }

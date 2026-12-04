@@ -11,7 +11,8 @@
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { renameRetry } from '../fs-retry'
 import { basename, dirname, extname, join } from 'node:path'
 import type { VoiceSourceInfo } from '@shared/ipc'
 import type { FfmpegBins } from './ffmpeg'
@@ -239,7 +240,7 @@ export async function prepareVoice(
     } else {
       await runFfmpeg(bins, ['-i', clean, ...enc], { signal })
     }
-    await rename(part, out)
+    await renameRetry(part, out)
   } finally {
     for (const t of tmp) await rm(t, { recursive: true, force: true })
   }
@@ -377,7 +378,7 @@ export async function prepareARoll(
         steps.push(`cắt ${segments.length > 1 ? segments.length - 1 : 0} khoảng lặng (bớt ${cut.toFixed(1)}s) đồng bộ hình + tiếng`)
       }
       await runFfmpeg(bins, ['-i', clean, '-c:a', 'aac', '-b:a', '192k', `${out.audio}.part.m4a`], { signal })
-      await rename(`${out.audio}.part.m4a`, out.audio)
+      await renameRetry(`${out.audio}.part.m4a`, out.audio)
       await writeFile(out.meta, JSON.stringify({ segments, steps }))
     } finally {
       for (const t of tmp) await rm(t, { recursive: true, force: true })
@@ -395,7 +396,7 @@ export async function prepareARoll(
         await run(['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '19', '-pix_fmt', 'yuv420p'])
         steps.push('chuyển định dạng hình sang H.264')
       }
-      await rename(part, out.video)
+      await renameRetry(part, out.video)
     } finally {
       await rm(part, { force: true })
     }

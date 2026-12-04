@@ -1,5 +1,6 @@
-import { ArrowDownToLine, RefreshCw } from 'lucide-react'
+import { ArrowDownToLine, FileText, RefreshCw } from 'lucide-react'
 import { useState } from 'react'
+import { api } from '../api'
 import { checkForUpdates, describeUpdate, installUpdate, openUpdateDownload } from '../lib/update'
 import { useEditor } from '../store/editor'
 import { Toggle } from './ui'
@@ -70,6 +71,9 @@ export function UpdateSettings({ autoCheck, onAutoCheck, onSave }: { autoCheck: 
             <ArrowDownToLine size={13} /> Tải bản mới {u.version}
           </button>
         )}
+        <button className="btn sm ghost" title="Mở thư mục chứa nsv-edit.log — gửi file này cho người hỗ trợ khi app lỗi hoặc văng" onClick={() => void api.app.openLogs()}>
+          <FileText size={13} /> Mở thư mục nhật ký
+        </button>
         <span className="spacer" />
         <Toggle checked={autoCheck} onChange={onAutoCheck} label="Tự kiểm tra bản mới khi mở app" />
       </div>

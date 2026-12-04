@@ -4,7 +4,8 @@
  */
 import { createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { mkdir, mkdtemp, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { renameRetry } from '../fs-retry'
 import { homedir, tmpdir } from 'node:os'
 import { basename, dirname, extname, join, resolve } from 'node:path'
 import { app, ipcMain } from 'electron'
@@ -45,7 +46,7 @@ import { allowPath } from '../protocol'
 import { videoPreview } from '../render/preview'
 import { exportHeadless } from '../render/service'
 import { ensureSfx } from '../sfx'
-import { addRecent, getSecret, listStyles, loadSettings, paths, secretSnapshot, updateSettings } from '../store'
+import { addRecent, getSecret, listStyles, loadSettings, paths, safeGetPath, secretSnapshot, updateSettings } from '../store'
 import { speechExcerpt } from './editor'
 import { JobQueue, estimateJobSec } from './runner'
 
@@ -71,7 +72,7 @@ async function bins(): Promise<FfmpegBins> {
 
 const probe = async (b: FfmpegBins, p: string): Promise<ProbeResult> => cached<ProbeResult>('probe', p, 'v1', () => probeMedia(b, p))
 
-export const defaultOutDir = (): string => join(app.getPath('videos') || join(homedir(), 'Movies'), APP_NAME)
+export const defaultOutDir = (): string => join(safeGetPath('videos') || join(homedir(), process.platform === 'win32' ? 'Videos' : 'Movies'), APP_NAME)
 
 async function outDir(): Promise<string> {
   const s = await loadSettings()
@@ -216,7 +217,7 @@ export async function voiceDemo(url: string): Promise<string> {
   if (bytes.length < 500 || bytes.length > 30 * 1024 * 1024) throw new Error('File nghe mẫu không hợp lệ.')
   const tmp = `${f}.${process.pid}.tmp`
   await writeFile(tmp, bytes)
-  await rename(tmp, f)
+  await renameRetry(tmp, f)
   return f
 }
 
@@ -229,7 +230,7 @@ async function traitsStore(): Promise<Record<string, VoiceTraits>> {
 async function traitsSave(): Promise<void> {
   const tmp = `${traitsFile()}.${process.pid}.tmp`
   await writeFile(tmp, JSON.stringify(traitsMem ?? {}))
-  await rename(tmp, traitsFile())
+  await renameRetry(tmp, traitsFile())
 }
 
 /** đặc điểm giọng của một link nghe mẫu (tải + đo một lần, nhớ mãi) */
@@ -373,7 +374,7 @@ async function overviewSheet(b: FfmpegBins, items: ProbeResult[]): Promise<NonNu
     const seq = join(dir, 'seq')
     await mkdir(seq)
     for (const [i, f] of okFrames.entries()) {
-      await rename(f.out, join(seq, `${String(i).padStart(3, '0')}.jpg`))
+      await renameRetry(f.out, join(seq, `${String(i).padStart(3, '0')}.jpg`))
       legend.push(`${i + 1}. ${f.name}`)
     }
     const cols = Math.min(6, okFrames.length)
@@ -394,12 +395,30 @@ export function jobQueue(): JobQueue {
 }
 
 let ready: Promise<JobQueue> | null = null
-/** chờ hàng đợi khởi động xong (giao diện / Claude gọi ngay lúc app vừa mở) */
-const q = (): Promise<JobQueue> => ready ?? Promise.reject(new Error('Mẫu nhanh chưa khởi động.'))
+/** chờ hàng đợi khởi động xong (giao diện / Claude gọi ngay lúc app vừa mở); lần trước khởi động hỏng → thử lại */
+const q = (): Promise<JobQueue> => ready ?? (hooks ? initTemplates(hooks) : Promise.reject(new Error('Mẫu nhanh chưa khởi động.')))
 
 export function initTemplates(h: TemplateHooks): Promise<JobQueue> {
-  ready ??= startQueue(h)
+  hooks = h
+  // khởi động hỏng (VD tìm FFmpeg quá hạn lúc Defender quét file lần đầu) → không giữ lỗi mãi, lần gọi sau thử lại
+  ready ??= startQueue(h).catch((e: unknown) => {
+    ready = null
+    throw e
+  })
   return ready
+}
+
+/** tìm FFmpeg có thử lại: lần đầu trên Windows, Defender quét ffmpeg.exe (~80 MB, chưa ký số) có khi quá 15 giây */
+async function binsPatient(): Promise<FfmpegBins> {
+  for (let i = 0; ; i++) {
+    try {
+      return await bins()
+    } catch (e) {
+      if (i >= 2) throw e
+      hooks?.log?.(`[templates] chưa tìm được FFmpeg (${(e as Error).message}) — thử lại`)
+      await new Promise((r) => setTimeout(r, 3000))
+    }
+  }
 }
 
 async function startQueue(h: TemplateHooks): Promise<JobQueue> {
@@ -434,7 +453,7 @@ async function startQueue(h: TemplateHooks): Promise<JobQueue> {
   queue = new JobQueue({
     dataDir: join(paths.userData, 'jobs'),
     voiceDir: join(paths.userData, 'voice-ai'),
-    bins: await bins(),
+    bins: await binsPatient(),
     probe: async (p) => probe(await bins(), p),
     motion: motionOf,
     motionSheet,
@@ -609,6 +628,11 @@ export async function syncControlServer(): Promise<void> {
     server = null
     await s.close()
   }
+}
+
+/** app chắc chắn thoát (will-quit): dừng job đang chạy, giữ trạng thái để lần mở sau chạy lại */
+export function stopJobs(): void {
+  queue?.shutdown()
 }
 
 export async function closeTemplates(): Promise<void> {

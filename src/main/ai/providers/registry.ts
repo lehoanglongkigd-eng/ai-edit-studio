@@ -6,7 +6,7 @@ import { comfyFootage, commandFootage, openAiImageFootage, pexelsFootage, pixaba
 import { anthropicLlm, openAiCompatibleLlm } from './llm'
 import { elevenLabsTts, fptTts, openAiCompatibleAsr, openAiCompatibleTts, systemTts, whisperCppAsr } from './speech'
 import { anthropicVision, openAiCompatibleVision } from './vision'
-import { vbeeTts, viettelTts } from './vn-tts'
+import { cleanVbeeAuth, vbeeTts, viettelTts } from './vn-tts'
 import { asrAligner } from '../tts-align'
 import type { AsrClient, FootageClient, ProviderSet, TtsClient } from './types'
 
@@ -34,9 +34,11 @@ export async function buildTts(cfg: TtsProvider, secret: SecretGetter, bins: Ffm
   if (cfg.type === 'vbee') {
     const token = secret('vbee')
     const appId = secret('vbeeApp')
-    return token && appId && cfg.voice.trim()
-      ? vbeeTts({ voice: cfg.voice.trim(), speed: cfg.speed, ...(cfg.pace ? { pace: cfg.pace } : {}), ...(cfg.emphasis ? { emphasis: cfg.emphasis } : {}) }, { token: token.trim(), appId: appId.trim() }, bins, align ? { align } : {})
-      : null
+    if (!token || !appId || !cfg.voice.trim()) return null
+    // bỏ dấu nháy / «Bearer » / ký tự vô hình dính khi dán; dán nhầm ô thì đổi lại
+    const auth = cleanVbeeAuth(token, appId)
+    if (auth.swapped) console.log('[vbee] token và App ID bị dán ngược ô → tự đổi lại')
+    return vbeeTts({ voice: cfg.voice.trim(), speed: cfg.speed, ...(cfg.pace ? { pace: cfg.pace } : {}), ...(cfg.emphasis ? { emphasis: cfg.emphasis } : {}) }, { token: auth.token, appId: auth.appId }, bins, align ? { align } : {})
   }
   if (cfg.type === 'viettel') {
     const token = secret('viettel')

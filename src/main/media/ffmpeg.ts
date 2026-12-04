@@ -41,11 +41,11 @@ function bundledFfprobe(): string | null {
   }
 }
 
-function execText(bin: string, args: string[], timeoutMs = 15000): Promise<string> {
+function execText(bin: string, args: string[], timeoutMs = 15000, stdoutOnly = false): Promise<string> {
   return new Promise((resolve, reject) => {
     execFile(bin, args, { timeout: timeoutMs, maxBuffer: 32 * 1024 * 1024, windowsHide: true }, (err, stdout, stderr) => {
       if (err) reject(Object.assign(err, { stderr: String(stderr) }))
-      else resolve(String(stdout) + String(stderr))
+      else resolve(stdoutOnly ? String(stdout) : String(stdout) + String(stderr))
     })
   })
 }
@@ -157,7 +157,8 @@ export function runFfmpegCapture(bins: FfmpegBins, args: string[], signal?: Abor
 }
 
 export function runFfprobeJson(bins: FfmpegBins, args: string[]): Promise<unknown> {
-  return execText(bins.ffprobe, ['-v', 'error', '-print_format', 'json', ...args], 30000).then((out) => {
+  // chỉ đọc stdout: file hơi hỏng (quay điện thoại, livestream) làm ffprobe in dòng lỗi ra stderr → lẫn vào JSON thì không đọc được
+  return execText(bins.ffprobe, ['-v', 'error', '-print_format', 'json', ...args], 30000, true).then((out) => {
     const start = out.indexOf('{')
     return JSON.parse(start >= 0 ? out.slice(start) : out) as unknown
   })

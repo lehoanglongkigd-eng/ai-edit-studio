@@ -7,6 +7,7 @@
  */
 import { existsSync } from 'node:fs'
 import { mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { app, safeStorage } from 'electron'
 import type { RecentProject, StyleVersion } from '@shared/ipc'
@@ -14,6 +15,15 @@ import { AppSettingsSchema, DEFAULT_SETTINGS, SECRET_NAMES, type AppSettings, ty
 import { EditingStyleSchema, type EditingStyle } from '@shared/schema/style'
 import { BUILTIN_STYLES } from '@shared/styles/builtins'
 export { brainFile, parseBrainFile } from '@shared/styles/brain'
+
+/** app.getPath ném lỗi (không trả '') khi thư mục hệ thống bị chuyển hướng / mất (Documents trên OneDrive hỏng…) → '' */
+export function safeGetPath(name: Parameters<typeof app.getPath>[0]): string {
+  try {
+    return app.getPath(name)
+  } catch {
+    return ''
+  }
+}
 
 export const paths = {
   get userData(): string {
@@ -35,7 +45,7 @@ export const paths = {
     return join(app.getPath('userData'), 'recent.json')
   },
   projectsDir(settings: AppSettings): string {
-    return settings.projectsDir || join(app.getPath('documents'), 'AI Edit Studio')
+    return settings.projectsDir || join(safeGetPath('documents') || homedir(), 'AI Edit Studio')
   },
 }
 

@@ -88,6 +88,26 @@ export async function mapLimit<T, R>(items: T[], limit: number, fn: (x: T, i: nu
 }
 
 /**
+ * Hàng chờ dùng chung: tối đa `n` việc chạy cùng lúc, việc sau chờ tới lượt (chỗ trống chuyển thẳng cho việc đang chờ
+ * nên không bao giờ vượt `n`). Dùng cho việc nặng theo từng file mà giao diện gọi dồn dập (thumbnail, sóng âm).
+ */
+export function limiter(n: number): <T>(fn: () => Promise<T>) => Promise<T> {
+  let active = 0
+  const waiting: (() => void)[] = []
+  return async <T>(fn: () => Promise<T>): Promise<T> => {
+    if (active < n) active++
+    else await new Promise<void>((r) => waiting.push(r))
+    try {
+      return await fn()
+    } finally {
+      const next = waiting.shift()
+      if (next) next()
+      else active--
+    }
+  }
+}
+
+/**
  * Quét đệ quy thư mục media, sắp xếp tự nhiên 1,2,…,10. Bỏ rác: thư mục cache/auto-save của phần mềm dựng,
  * ảnh trong thư mục dự án Premiere/AE, ảnh chụp khung hình, bản dựng cũ của app, file trùng (xem scan-rules).
  */

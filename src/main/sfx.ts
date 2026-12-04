@@ -3,7 +3,8 @@
  * (file người dùng nhập hoặc tải từ Pixabay trong app) trong userData/library/sfx.
  */
 import { existsSync } from 'node:fs'
-import { copyFile, mkdir, readdir, rename, rm, stat } from 'node:fs/promises'
+import { copyFile, mkdir, readdir, rm, stat } from 'node:fs/promises'
+import { renameRetry } from './fs-retry'
 import { basename, extname, join } from 'node:path'
 import { BrowserWindow, dialog, ipcMain } from 'electron'
 import { IPC, type SfxFile } from '@shared/ipc'
@@ -43,7 +44,7 @@ export async function ensureSfx(bins: FfmpegBins, id: string): Promise<string> {
       await runFfmpeg(bins, ['-filter_complex', sfxGraph(def), '-map', '[out]', '-c:a', 'pcm_f32le', raw])
       const gain = Math.max(-12, Math.min(24, -1.5 - (await peakDb(bins, raw))))
       await runFfmpeg(bins, ['-i', raw, '-af', `volume=${gain.toFixed(2)}dB`, '-c:a', 'pcm_s16le', part])
-      await rename(part, out)
+      await renameRetry(part, out)
       return out
     } finally {
       await rm(raw, { force: true }).catch(() => undefined)

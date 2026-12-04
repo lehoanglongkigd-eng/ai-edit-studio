@@ -8,7 +8,8 @@
  */
 import { createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { renameRetry } from '../../fs-retry'
 import { basename, dirname, join, resolve } from 'node:path'
 import { spreadWords, VOICE_AI_MANIFEST, VoiceAiManifestSchema, voiceCacheKey, voiceKey, type VoiceAiItem, type VoiceAiManifest } from '@shared/brain/voice-ai'
 import type { TtsProvider } from '@shared/schema/settings'
@@ -38,7 +39,7 @@ export async function writeVoiceManifest(dir: string, m: VoiceAiManifest): Promi
   const tmp = join(dir, `.${VOICE_AI_MANIFEST}.${process.pid}.${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}.tmp`)
   try {
     await writeFile(tmp, JSON.stringify(m, null, 2), 'utf8')
-    await rename(tmp, join(dir, VOICE_AI_MANIFEST))
+    await renameRetry(tmp, join(dir, VOICE_AI_MANIFEST))
   } catch (e) {
     await rm(tmp, { force: true })
     throw e
@@ -299,7 +300,7 @@ export async function generateVoices(lines: VoiceLineIn[], o: GenerateVoicesOpts
           let final = r.path
           if (resolve(dirname(r.path)) === resolve(o.dir) && tmpName.startsWith('.tmp-')) {
             final = join(o.dir, tmpName.slice('.tmp-'.length))
-            await rename(r.path, final)
+            await renameRetry(r.path, final)
             renamed = final
           }
           const words = r.words?.length ? r.words.map((w) => ({ t: w.text, s: r3(w.start), e: r3(w.end) })) : spreadWords(ln.text, b.speech[0], b.speech[1])

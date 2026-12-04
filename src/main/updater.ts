@@ -273,7 +273,10 @@ export async function initUpdater(opts: { isDirty: () => boolean; beforeQuit: ()
   }
   const autoInstall = mode !== 'manual'
   autoUpdater.autoDownload = false
-  autoUpdater.autoInstallOnAppQuit = mode === 'auto'
+  // Windows: KHÔNG tự cài khi tắt app — trình cài chạy ngầm 5–20 giây và tắt cưỡng bức mọi tiến trình NSV Edit; người dùng mở lại
+  // app trong lúc đó (hoặc Claude gọi app chạy nền) → app biến mất, không tự mở lại (trông như văng). Chỉ cài khi bấm
+  // «Khởi động lại để cập nhật» (quitAndInstall: cài xong tự mở lại).
+  autoUpdater.autoInstallOnAppQuit = mode === 'auto' && process.platform !== 'win32'
   autoUpdater.allowPrerelease = false
   autoUpdater.allowDowngrade = false
   autoUpdater.logger = {

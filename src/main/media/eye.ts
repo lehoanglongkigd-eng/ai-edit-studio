@@ -22,7 +22,7 @@ export function runVisionNative(bin: string, items: EyeItem[], opts: { ocr?: 'fa
   return new Promise((resolve, reject) => {
     const out = new Map<string, EyeNativeResult>()
     if (!items.length) return resolve(out)
-    const child = spawn(bin, [], { stdio: ['pipe', 'pipe', 'pipe'] })
+    const child = spawn(bin, [], { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true })
     let buf = ''
     let err = ''
     const timer = setTimeout(() => child.kill('SIGKILL'), opts.timeoutMs ?? 90_000 + items.length * 8_000)

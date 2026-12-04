@@ -5,7 +5,8 @@
  * `<file>.license.json` để ghi công (attribution.txt) khi xuất video.
  */
 import { existsSync } from 'node:fs'
-import { mkdir, open, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdir, open, rm, stat, writeFile } from 'node:fs/promises'
+import { renameRetry } from '../fs-retry'
 import { extname, join } from 'node:path'
 import { MOOD_QUERIES, type LibTrack, type MusicMood, type TrackLicense } from '@shared/music-mood'
 
@@ -146,7 +147,7 @@ function extFor(t: OpenverseTrack, contentType: string): string {
 async function writeAtomic(file: string, data: string): Promise<void> {
   const tmp = `${file}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`
   await writeFile(tmp, data)
-  await rename(tmp, file)
+  await renameRetry(tmp, file)
 }
 
 /**
@@ -217,7 +218,7 @@ export async function downloadOpenverseTrack(
   // giấy phép ghi trước → file nhạc xuất hiện là đã có giấy phép kèm theo
   await writeAtomic(`${file}.license.json`, JSON.stringify(sidecar, null, 2))
   try {
-    await rename(tmp, file)
+    await renameRetry(tmp, file)
   } catch (e) {
     await rm(tmp, { force: true })
     throw e

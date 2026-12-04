@@ -3,6 +3,24 @@
 Mỗi lần phát hành, thêm một mục `## [x.y.z] — ngày` ở trên cùng. Nội dung mục đó được đăng làm
 ghi chú phát hành trên GitHub và hiện trong app của người dùng ("Có gì mới").
 
+## [0.7.1] — 2026-12-04
+**Sửa lỗi văng app trên Windows, lỗi giọng Vbee «400 Bad Request».**
+
+- **Giọng Vbee**:
+  - Vbee báo «Bad Request» không rõ lý do → app tự gửi lại bản gọn (bỏ nhịp ngắt, nhấn nhá). Vẫn lỗi thì đọc bằng giọng Realtime cùng người đọc (VD Thảo Trinh).
+  - Hết cách thì báo lỗi kèm việc cần kiểm tra: hết ký tự / hết hạn gói, giọng không có trong gói, token và App ID không cùng ứng dụng.
+  - Token / App ID dán kèm dấu nháy, chữ «Bearer », ký tự vô hình (hay gặp khi copy trên Windows) được tự làm sạch. Dán ngược hai ô cũng tự đổi lại.
+- **Không còn văng app trên Windows**:
+  - Bản mới tải xong không tự cài lúc tắt app nữa: trình cài chạy ngầm từng tắt luôn app khi bạn mở lại ngay. Bấm «Khởi động lại để cập nhật» để cài.
+  - Thả file video ra ngoài Timeline không còn làm mất cả giao diện.
+  - Giao diện bị lỗi / hết bộ nhớ thì tự tải lại (dự án có bản tự lưu), không còn cửa sổ trống.
+  - Card đồ hoạ làm văng app nhiều lần thì lần mở sau tự chạy không tăng tốc phần cứng.
+  - Mở thư mục hàng trăm clip: tạo ảnh thu nhỏ / sóng âm lần lượt, không mở hàng trăm FFmpeg cùng lúc.
+  - Bớt tốn RAM khi xem trước: bộ nhớ chữ giới hạn theo dung lượng, ảnh lâu không dùng được nhả ra.
+  - File bị Windows Defender giữ tạm không còn làm job lỗi. Job đang chạy dừng hẳn khi tắt app, mở lại thì chạy tiếp.
+  - Sửa thêm: ổ mạng (\\NAS\…), đường dẫn khác hoa / thường, file quay điện thoại hơi hỏng, bản ghi rất dài khi nghe lời.
+- **Nhật ký lỗi**: app ghi `nsv-edit.log`. Gặp lỗi thì vào Cài đặt → **Mở thư mục nhật ký**, gửi file này cho người hỗ trợ.
+
 ## [0.7.0] — 2026-12-04
 **Mẫu nhanh Thời sự kiểu «Hóng biến»: Claude làm bộ não — nghe lời người trong clip, chọn đoạn hay, chọn nhạc theo hook.**
 

@@ -96,6 +96,10 @@ export async function exportProject(o: ExportOptions): Promise<string> {
     // 2) Âm thanh — một lượt, chạy SONG SONG với phần hình
     const audioPath = join(o.tmpDir, 'audio.m4a')
     const aj = buildAudioJob(p, total, o.resolvePath, { ducking: true })
+    // tín hiệu riêng cho phần âm thanh: phần hình lỗi thì dừng luôn ffmpeg âm thanh (không thì nó còn ghi audio.m4a, Windows
+    // không xoá được thư mục tạm → rác trong %TEMP%)
+    const audioCtrl = new AbortController()
+    o.signal?.addEventListener('abort', () => audioCtrl.abort(), { once: true })
     const audioTask = (async (): Promise<void> => {
       if (aj.graph) {
         const script = join(o.tmpDir, 'audio.ffgraph')
@@ -103,13 +107,13 @@ export async function exportProject(o: ExportOptions): Promise<string> {
         await runFfmpeg(
           o.bins,
           [...aj.inputArgs, ...filterScriptArgs(o.bins, script), '-map', `[${aj.outLabel}]`, '-c:a', 'aac', '-b:a', '192k', '-ar', '48000', audioPath],
-          { signal: o.signal },
+          { signal: audioCtrl.signal },
         )
       } else {
         await runFfmpeg(
           o.bins,
           ['-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=stereo', '-t', (total / 1e6).toFixed(6), '-c:a', 'aac', '-b:a', '128k', audioPath],
-          { signal: o.signal },
+          { signal: audioCtrl.signal },
         )
       }
     })()
@@ -199,7 +203,11 @@ export async function exportProject(o: ExportOptions): Promise<string> {
         }
       }),
     )
-    if (failed) throw failed
+    if (failed) {
+      audioCtrl.abort()
+      await audioTask.catch(() => undefined)
+      throw failed
+    }
     report(0.95, 'Đang chờ trộn âm thanh…')
     await audioTask
 

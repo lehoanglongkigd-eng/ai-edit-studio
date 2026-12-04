@@ -37,6 +37,16 @@ function init(): boolean {
   if (gl) return true
   if (failed) return false
   canvas = document.createElement('canvas')
+  // driver card đồ hoạ reset / tiến trình GPU văng (hay gặp trên Windows) → bỏ ngữ cảnh cũ, lần vẽ sau dựng lại từ đầu
+  canvas.addEventListener('webglcontextlost', (ev) => {
+    ev.preventDefault()
+    console.warn('[preview] HSL: mất ngữ cảnh WebGL — sẽ dựng lại')
+    gl = null
+    prog = null
+    srcTex = null
+    luts.clear()
+    canvas = null
+  })
   gl = canvas.getContext('webgl2', { premultipliedAlpha: true, preserveDrawingBuffer: true, antialias: false })
   if (!gl) {
     failed = true
@@ -104,6 +114,7 @@ function lutTexture(adj: HslAdjust): WebGLTexture {
 export function hslPass(source: TexImageSource, sw: number, sh: number, adj: HslAdjust): HTMLCanvasElement | null {
   if (!init()) return null
   const g = gl!
+  if (g.isContextLost()) return null
   const k = Math.min(1, MAX_SIDE / Math.max(sw, sh))
   const w = Math.max(2, Math.round(sw * k))
   const h = Math.max(2, Math.round(sh * k))

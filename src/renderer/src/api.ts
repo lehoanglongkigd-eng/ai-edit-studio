@@ -52,6 +52,8 @@ function mockApi(): StudioApi {
       setDirty: () => undefined,
       onSaveAndClose: () => () => undefined,
       closeNow: () => undefined,
+      openLogs: async () => undefined,
+      logError: (text) => console.error(text),
     },
     // ?demo&brain: chọn thư mục → dự án mẫu (xem thử thẻ "AI hiểu được")
     dialog: { openFiles: async () => [], openFolder: async () => (demoBrain ? DEMO_ROOT : null), saveFile: async () => null },

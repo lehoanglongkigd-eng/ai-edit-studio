@@ -4,7 +4,8 @@
  * userData/library/music-moods.json. Bài tải từ Openverse có `<file>.license.json` đi kèm.
  */
 import { existsSync } from 'node:fs'
-import { mkdir, readdir, readFile, rename, stat, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises'
+import { renameRetry } from '../fs-retry'
 import { basename, dirname, extname, join, relative, resolve, sep } from 'node:path'
 import { MusicMoodSchema, scoreMoods, topMood, type LibTrack, type MusicMood, type TrackLicense } from '@shared/music-mood'
 import type { AppSettings } from '@shared/schema/settings'
@@ -113,7 +114,7 @@ export async function setTrackMood(path: string, mood: MusicMood | null): Promis
     await mkdir(dirname(f), { recursive: true })
     const tmp = `${f}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`
     await writeFile(tmp, JSON.stringify({ v: 1, moods: map }, null, 2))
-    await rename(tmp, f)
+    await renameRetry(tmp, f)
   }
   const p = moodChain.then(run, run)
   moodChain = p.catch(() => undefined)

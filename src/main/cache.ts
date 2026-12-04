@@ -4,8 +4,9 @@
  */
 import { createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { renameRetry } from './fs-retry'
+import { basename, join } from 'node:path'
 import { paths } from './store'
 
 /** việc đang chạy theo khoá — hai job cùng hỏi một file thì chỉ phân tích một lần */
@@ -34,10 +35,16 @@ export async function cachedByKey<T>(kind: string, key: string, make: () => Prom
   if (running) return running as Promise<T>
   const p = (async () => {
     const v = await make()
-    await mkdir(dir, { recursive: true })
+    // ghi cache hỏng (ổ đầy, file bị khoá trên Windows…) không được làm mất kết quả vừa tính (có khi là vài phút whisper)
     const tmp = `${f}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`
-    await writeFile(tmp, JSON.stringify(v))
-    await rename(tmp, f)
+    try {
+      await mkdir(dir, { recursive: true })
+      await writeFile(tmp, JSON.stringify(v))
+      await renameRetry(tmp, f)
+    } catch (e) {
+      console.warn(`[cache] không ghi được ${kind}/${basename(f)}: ${(e as Error).message}`)
+      await rm(tmp, { force: true }).catch(() => undefined)
+    }
     return v
   })()
   inflight.set(id, p)
@@ -64,7 +71,7 @@ export async function cacheSet<T>(kind: string, key: string, v: T): Promise<void
   const f = join(dir, `${key}.json`)
   const tmp = `${f}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`
   await writeFile(tmp, JSON.stringify(v))
-  await rename(tmp, f)
+  await renameRetry(tmp, f)
 }
 
 /** Khoá cache theo nội dung file (đường dẫn + dung lượng + thời gian sửa) */
