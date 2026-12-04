@@ -41,6 +41,8 @@ export function presetCss(st: TextStyle, px = 17): CSSProperties {
     background: st.background?.color,
     padding: st.background ? `${Math.max(2, st.background.padding * k)}px ${Math.max(4, st.background.padding * k * 1.4)}px` : undefined,
     borderRadius: st.background ? st.background.radius * k : undefined,
+    border: st.background?.border && st.background.border.width > 0 ? `${Math.max(1, st.background.border.width * k)}px solid ${st.background.border.color}` : undefined,
+    boxShadow: st.background?.shadow ? `${st.background.shadow.offsetX * k}px ${st.background.shadow.offsetY * k}px ${st.background.shadow.blur * k}px ${st.background.shadow.color}` : undefined,
     whiteSpace: 'nowrap',
     overflow: 'hidden',
     textOverflow: 'ellipsis',

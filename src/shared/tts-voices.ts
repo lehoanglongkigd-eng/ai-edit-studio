@@ -19,7 +19,135 @@ export const FPT_VOICES: { value: string; label: string }[] = [
   { value: 'linhsan', label: 'Linh San — nữ miền Nam' },
 ]
 
+export type VoiceRegion = 'bac' | 'trung' | 'nam'
+
+export const REGION_LABEL: Record<VoiceRegion, string> = { bac: 'Miền Bắc', trung: 'Miền Trung', nam: 'Miền Nam' }
+
+/** Một giọng Việt của dịch vụ đám mây (Vbee / Viettel AI): mã giọng + nhãn + vùng miền */
+export interface VnVoice {
+  value: string
+  label: string
+  region: VoiceRegion
+  gender: 'female' | 'male'
+}
+
+/**
+ * Viettel AI — 16 giọng (GET https://viettelai.vn/tts/voices). Xếp giọng nữ trẻ, nhiều năng lượng lên đầu:
+ * Phương Trang (mẫu quảng cáo của Viettel), Thanh Phương (review phim), Diễm My (podcast miền Nam).
+ */
+export const VIETTEL_VOICES: VnVoice[] = [
+  { value: 'hn-phuongtrang', label: 'Phương Trang — nữ miền Bắc · quảng cáo, tươi', region: 'bac', gender: 'female' },
+  { value: 'hn-thanhphuong', label: 'Thanh Phương — nữ miền Bắc · review, kể chuyện', region: 'bac', gender: 'female' },
+  { value: 'hcm-diemmy', label: 'Diễm My — nữ miền Nam · trẻ, gần gũi', region: 'nam', gender: 'female' },
+  { value: 'hn-quynhanh', label: 'Quỳnh Anh — nữ miền Bắc', region: 'bac', gender: 'female' },
+  { value: 'hn-thaochi', label: 'Thảo Chi — nữ miền Bắc', region: 'bac', gender: 'female' },
+  { value: 'hn-thanhha', label: 'Thanh Hà — nữ miền Bắc', region: 'bac', gender: 'female' },
+  { value: 'hcm-phuongly', label: 'Phương Ly — nữ miền Nam', region: 'nam', gender: 'female' },
+  { value: 'hcm-thuydung', label: 'Thùy Dung — nữ miền Nam', region: 'nam', gender: 'female' },
+  { value: 'hcm-thuyduyen', label: 'Thùy Duyên — nữ miền Nam', region: 'nam', gender: 'female' },
+  { value: 'hn-leyen', label: 'Lê Yến — nữ miền Nam', region: 'nam', gender: 'female' },
+  { value: 'hue-maingoc', label: 'Mai Ngọc — nữ miền Trung', region: 'trung', gender: 'female' },
+  { value: 'hn-namkhanh', label: 'Nam Khánh — nam miền Bắc', region: 'bac', gender: 'male' },
+  { value: 'hn-thanhtung', label: 'Thanh Tùng — nam miền Bắc', region: 'bac', gender: 'male' },
+  { value: 'hn-tienquan', label: 'Tiến Quân — nam miền Bắc', region: 'bac', gender: 'male' },
+  { value: 'hue-baoquoc', label: 'Bảo Quốc — nam miền Trung', region: 'trung', gender: 'male' },
+  { value: 'hcm-minhquan', label: 'Minh Quân — nam miền Nam', region: 'nam', gender: 'male' },
+]
+export const VIETTEL_DEFAULT_VOICE = 'hn-phuongtrang'
+
+// ---------------- Vbee ----------------
+
+/** một giọng Vbee (danh sách dựng sẵn hoặc lấy từ tài khoản qua API) */
+export interface VbeeVoice extends VnVoice {
+  /** link nghe mẫu (miễn phí, không tốn ký tự) */
+  demo?: string
+  /** có trong API Realtime (đọc nhanh nhất) */
+  realtime?: boolean
+  /** kiểu giọng đoán từ mã (kể chuyện, tin tức, tổng đài…) */
+  style?: string
+  /** VBEE = giọng của Vbee · PERSONAL = giọng riêng của bạn · COMMUNITY = cộng đồng */
+  ownership?: 'VBEE' | 'PERSONAL' | 'COMMUNITY'
+  /** hệ số trừ ký tự (1 = bình thường) */
+  creditFactor?: number
+}
+
+/** 5 giọng API Realtime nhận (tài liệu api-docs.vbee.vn) — giọng khác đọc bằng Batch */
+export const VBEE_REALTIME = new Set(['hn_female_ngochuyen_full_48k-fhg', 'sg_female_tuongvy_call_44k-fhg', 'hn_female_maiphuong_vdts_48k-fhg', 'sg_female_lantrinh_vdts_48k-fhg', 'sg_female_thaotrinh_full_48k-fhg'])
+
+export type VbeePace = 'snappy' | 'natural'
+/** ngắt nghỉ (giây) gửi Vbee Batch: snappy = gọn kiểu TikTok; natural = để Vbee tự (0.45 câu · 0.25 phẩy · 0.3 chấm phẩy · 0.6 xuống dòng) */
+export const VBEE_PACES: Record<Exclude<VbeePace, 'natural'>, { sentenceBreak: number; mediumBreak: number; majorBreak: number; paragraphBreak: number }> = {
+  snappy: { sentenceBreak: 0.22, mediumBreak: 0.12, majorBreak: 0.16, paragraphBreak: 0.35 },
+}
+
+/** vùng miền theo tiền tố mã giọng Vbee (hn_ / sg_ / hue_) */
+export function vbeeRegion(code: string): VoiceRegion | undefined {
+  return /^hn_/i.test(code) ? 'bac' : /^(sg|hcm)_/i.test(code) ? 'nam' : /^(hue|dn)_/i.test(code) ? 'trung' : undefined
+}
+
+/** giọng trẻ em (Ngân Hà, Việt Bách…) — không xếp vào «ngọt, trẻ» (cần giọng cô gái trẻ, không phải bé) */
+export const vbeeChild = (code: string): boolean => /child|kid/i.test(code)
+
+/** kiểu giọng đoán từ mã: …_stor_… kể chuyện, …_news_… tin tức, …_call_… tổng đài… */
+export function vbeeStyle(code: string): string | undefined {
+  const c = code.toLowerCase()
+  if (vbeeChild(c)) return 'giọng trẻ em'
+  if (/stor|story/.test(c)) return 'kể chuyện, mềm'
+  if (/call/.test(c)) return 'thân thiện, tư vấn'
+  if (/talk|podcast/.test(c)) return 'trò chuyện'
+  if (/book/.test(c)) return 'đọc sách'
+  if (/ads|promo|review/.test(c)) return 'quảng cáo, review'
+  if (/news/.test(c)) return 'tin tức, rõ'
+  return undefined
+}
+
+const vb = (value: string, name: string, gender: 'female' | 'male', demo: string, extra: Partial<VbeeVoice> = {}): VbeeVoice => {
+  const region = vbeeRegion(value) ?? 'bac'
+  const style = extra.style ?? vbeeStyle(value)
+  return { value, label: `${name} — ${gender === 'female' ? 'nữ' : 'nam'} ${REGION_LABEL[region].toLowerCase()}${style ? ` · ${style}` : ''}`, region, gender, demo: `https://vbee.s3.ap-southeast-1.amazonaws.com/audios/demo/vbee/${demo}`, realtime: VBEE_REALTIME.has(value), ...(style ? { style } : {}), ownership: 'VBEE', creditFactor: 1, ...extra }
+}
+
+/**
+ * Giọng Vbee dựng sẵn (ví dụ chính thức của API danh sách giọng) — dùng khi chưa tải được danh sách từ tài khoản.
+ * Giọng nữ đứng trước; tài khoản có thêm giọng thì bấm «Tải giọng từ Vbee».
+ */
+export const VBEE_VOICES: VbeeVoice[] = [
+  vb('sg_female_thaotrinh_full_44k-phg', 'Thảo Trinh (44k)', 'female', 'sg_female_thaotrinh_full_44k-phg.mp3'),
+  vb('hn_female_hermer_stor_48k-fhg', 'Ngọc Lan', 'female', 'hn_female_hermer_stor_48k-fhg.mp3'),
+  vb('hn_female_lenka_stor_48k-phg', 'Nguyệt Dương', 'female', 'hn_female_lenka_stor_48k-phg.wav'),
+  vb('sg_female_tuongvy_call_44k-fhg', 'Tường Vy', 'female', 'sg_female_tuongvy_call_44k-fhg.mp3'),
+  vb('hn_female_maiphuong_vdts_48k-fhg', 'Mai Phương', 'female', 'hn_female_maiphuong_vdts_48k_cs-thg.mp3'),
+  vb('sg_female_lantrinh_vdts_48k-fhg', 'Lan Trinh', 'female', 'sg_female_lantrinh_fast_vdts_48k_cs-thg.mp3'),
+  vb('hn_female_ngochuyen_full_48k-fhg', 'Ngọc Huyền', 'female', 'hn_female_ngochuyen_fast_news_48k-thg.mp3', { style: 'tin tức, rõ' }),
+  vb('sg_female_thaotrinh_full_48k-fhg', 'Thảo Trinh (48k)', 'female', 'sg_female_thaotrinh_fast_news_48k_cs-thg.mp3', { style: 'tin tức, rõ' }),
+  vb('hue_female_huonggiang_full_48k-fhg', 'Hương Giang', 'female', 'hue_female_huonggiang_news_48k_cs-thg.mp3', { style: 'tin tức, rõ' }),
+  vb('hn_female_hachi_book_22k-vc', 'Hà Chi', 'female', 'hn_female_hachi_book_22k-vc.mp3'),
+  vb('hn_male_thanhlong_talk_48k-fhg', 'Thanh Long', 'male', 'hn_male_thanhlong_talk_48k-fhg.mp3'),
+  vb('hn_male_manhdung_news_48k-fhg', 'Mạnh Dũng', 'male', 'hn_male_manhdung_news_48k_cs-thg.mp3'),
+  vb('hn_male_phuthang_news65dt_44k-fhg', 'Anh Khôi', 'male', 'hn_male_phuthang_news65dt_44k-fhg.mp3'),
+  vb('hn_male_phuthang_stor80dt_48k-fhg', 'Anh Khôi (kể chuyện)', 'male', 'hn_male_phuthang_stor80dt_48k-fhg.mp3'),
+  vb('sg_male_minhhoang_full_48k-fhg', 'Minh Hoàng', 'male', 'sg_male_minhhoang_fast_news_48k_cs-thg.mp3', { style: 'tin tức, rõ' }),
+  vb('sg_male_trungkien_vdts_48k-fhg', 'Trung Kiên', 'male', 'sg_male_trungkien_vdts_48k-fhg.mp3'),
+  vb('sg_male_chidat_ebook_48k-phg', 'Chí Đạt', 'male', 'sg_male_chidat_ebook_48k-phg.wav'),
+  vb('hue_male_duyphuong_full_48k-fhg', 'Duy Phương', 'male', 'sg_female_duyphuong_fast_news_48k_cs-thg.mp3'),
+  vb('hn_male_vietbach_child_22k-vc', 'Việt Bách', 'male', 'hn_male_vietbach_child_22k-vc.mp3'),
+]
+/** mặc định: Thảo Trinh (44k) — nữ miền Nam trẻ, ngọt, sáng (kiểu giọng review / TikTok); chọn sau khi nghe thử 16 giọng nữ (12/2026). Đọc qua Batch */
+export const VBEE_DEFAULT_VOICE = 'sg_female_thaotrinh_full_44k-phg'
+
+/** tên ngắn của một giọng trong danh sách ("Ngọc Huyền"); mã lạ → chính mã đó */
+export const vnVoiceName = (list: VnVoice[], code: string): string => list.find((v) => v.value === code)?.label.split(' — ')[0] ?? code
+
 export type TtsEngine = TtsProvider['type']
+
+/** engine nào đã lưu API key (Vbee cần cả token lẫn App ID) */
+export interface TtsKeys {
+  fpt: boolean
+  elevenlabs: boolean
+  tts: boolean
+  vbee: boolean
+  viettel: boolean
+}
 
 // ---------------- Cảm xúc giọng đọc ----------------
 
@@ -102,6 +230,17 @@ const EMOTION_SETTINGS: Record<Exclude<VoiceEmotion, 'auto'>, { stability: numbe
 
 const clamp = (v: number, lo: number, hi: number): number => Math.min(hi, Math.max(lo, v))
 
+/** hệ số tốc độ theo cảm xúc cho giọng không có thông số cảm xúc riêng (Vbee, Viettel): hào hứng / gấp gáp đọc nhanh hơn, kịch tích chậm lại */
+export function emotionSpeed(emotion: VoiceEmotion | undefined): number {
+  return !emotion || emotion === 'auto' ? 1 : EMOTION_SETTINGS[emotion].speed
+}
+
+/** tốc độ gửi Viettel AI: chỉ nhận 0.8 · 0.9 · 1.0 · 1.1 · 1.2 */
+export const viettelSpeed = (speed: number, emotion?: VoiceEmotion): number => Math.round(clamp((speed || 1) * emotionSpeed(emotion), 0.8, 1.2) * 10) / 10
+
+/** tốc độ gửi Vbee: 0.25..1.9, làm tròn 0.05 */
+export const vbeeSpeed = (speed: number, emotion?: VoiceEmotion): number => Math.round(clamp((speed || 1) * emotionSpeed(emotion), 0.25, 1.9) * 20) / 20
+
 /**
  * voice_settings gửi ElevenLabs theo cảm xúc ('auto' / không có = trung tính).
  * eleven_v3 chỉ nhận stability 0 (Creative) · 0.5 (Natural) · 1 (Robust) → làm tròn theo ngưỡng 0.3 / 0.7;
@@ -129,9 +268,7 @@ export function emotionTag(emotion: VoiceEmotion | undefined): string {
 
 // ---------------- ElevenLabs: giọng (của tôi / có sẵn / cộng đồng) ----------------
 
-export type VoiceRegion = 'bac' | 'trung' | 'nam'
 
-export const REGION_LABEL: Record<VoiceRegion, string> = { bac: 'Miền Bắc', trung: 'Miền Trung', nam: 'Miền Nam' }
 
 export interface ElevenVoice {
   id: string
@@ -153,7 +290,9 @@ export interface ElevenVoice {
 
 export const TTS_ENGINES: { value: TtsEngine; label: string }[] = [
   { value: 'system', label: 'Giọng của máy (offline, miễn phí)' },
+  { value: 'vbee', label: 'Vbee (giọng Việt, khuyên dùng)' },
   { value: 'fpt', label: 'FPT.AI (giọng Việt)' },
+  { value: 'viettel', label: 'Viettel AI (giọng Việt)' },
   { value: 'elevenlabs', label: 'ElevenLabs' },
   { value: 'openai-compatible', label: 'API tương thích OpenAI' },
 ]
@@ -166,6 +305,10 @@ export function defaultTts(type: TtsEngine, settings?: TtsProvider): TtsProvider
       return { type: 'system', voice: '', rate: 1 }
     case 'fpt':
       return { type: 'fpt', voice: 'banmai', speed: 0 }
+    case 'vbee':
+      return { type: 'vbee', voice: VBEE_DEFAULT_VOICE, speed: 1, pace: 'snappy' }
+    case 'viettel':
+      return { type: 'viettel', voice: VIETTEL_DEFAULT_VOICE, speed: 1 }
     case 'elevenlabs':
       return { type: 'elevenlabs', voiceId: '', model: ELEVEN_DEFAULT_MODEL }
     case 'openai-compatible':
@@ -183,6 +326,10 @@ export function ttsLabel(t: TtsProvider | null | undefined): string {
       return `Giọng máy · ${t.voice || 'tự chọn tiếng Việt'}${t.rate !== 1 ? ` · ${t.rate.toFixed(2)}×` : ''}`
     case 'fpt':
       return `FPT.AI · ${FPT_VOICES.find((v) => v.value === t.voice)?.label.split(' — ')[0] ?? t.voice}${t.speed ? ` · ${t.speed > 0 ? '+' : ''}${t.speed}` : ''}`
+    case 'vbee':
+      return `Vbee · ${t.name?.trim() || vnVoiceName(VBEE_VOICES, t.voice) || '(chưa chọn giọng)'}${t.speed !== 1 ? ` · ${t.speed.toFixed(2)}×` : ''}`
+    case 'viettel':
+      return `Viettel AI · ${vnVoiceName(VIETTEL_VOICES, t.voice) || '(chưa chọn giọng)'}${t.speed !== 1 ? ` · ${t.speed.toFixed(1)}×` : ''}`
     case 'elevenlabs':
       return `ElevenLabs · ${t.name?.trim() || t.voiceId || '(chưa chọn giọng)'}`
     case 'openai-compatible':
@@ -194,13 +341,17 @@ export function ttsLabel(t: TtsProvider | null | undefined): string {
  * Giọng này dùng được chưa (đủ key / thông tin)? Trả về lý do nếu chưa.
  * ElevenLabs: model không đọc được tiếng Việt KHÔNG coi là lỗi — lúc đọc câu tiếng Việt tự đổi sang ELEVEN_DEFAULT_MODEL.
  */
-export function ttsProblem(t: TtsProvider | null | undefined, keys: { fpt: boolean; elevenlabs: boolean; tts: boolean }, systemVoices = 1): string | null {
+export function ttsProblem(t: TtsProvider | null | undefined, keys: TtsKeys, systemVoices = 1): string | null {
   if (!t || t.type === 'none') return 'Chưa chọn giọng AI.'
   switch (t.type) {
     case 'system':
       return systemVoices > 0 ? null : 'Máy này không có giọng đọc của hệ điều hành.'
     case 'fpt':
       return keys.fpt ? null : 'Giọng FPT.AI cần API key — dán ở Cài đặt AI → Giọng đọc.'
+    case 'vbee':
+      return !t.voice.trim() ? 'Chọn giọng Vbee (hoặc dán mã giọng).' : keys.vbee ? null : 'Giọng Vbee cần token + App ID — dán ở Cài đặt AI → Giọng đọc.'
+    case 'viettel':
+      return !t.voice.trim() ? 'Chọn giọng Viettel AI.' : keys.viettel ? null : 'Giọng Viettel AI cần token — dán ở Cài đặt AI → Giọng đọc.'
     case 'elevenlabs':
       return !t.voiceId ? 'Chọn giọng ElevenLabs (hoặc nhập Voice ID).' : keys.elevenlabs ? null : 'Giọng ElevenLabs cần API key — dán ở Cài đặt AI → Giọng đọc.'
     case 'openai-compatible':
@@ -224,6 +375,10 @@ export function ttsIdentity(t: TtsProvider | null | undefined, systemVoices: { n
       return { engine: 'system-tts', voice: t.voice || systemVoices.find((v) => v.lang.startsWith('vi'))?.name || 'mặc định' }
     case 'fpt':
       return { engine: 'fpt-tts-v5', voice: t.voice || 'banmai' }
+    case 'vbee':
+      return { engine: 'vbee-tts', voice: t.voice }
+    case 'viettel':
+      return { engine: 'viettel-tts', voice: t.voice }
     case 'elevenlabs':
       return { engine: 'elevenlabs', voice: t.voiceId }
     case 'openai-compatible':

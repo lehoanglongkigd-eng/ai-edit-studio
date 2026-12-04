@@ -15,7 +15,8 @@ import type { VoiceAiItem } from './brain/voice-ai'
 import type { SourceScan } from './control'
 import type { LibTrack, MusicMood } from './music-mood'
 import type { JobState, TemplateJobInput } from './templates/job'
-import type { ElevenVoice, VoiceEmotion, VoiceRegion } from './tts-voices'
+import type { ElevenVoice, TtsKeys, VbeeVoice, VoiceEmotion, VoiceRegion } from './tts-voices'
+import type { VoiceTraits } from './voice-match'
 
 
 /** Giao thức nội bộ để renderer đọc file media cục bộ (hỗ trợ Range cho tua video) */
@@ -338,7 +339,7 @@ export interface VoiceOptions {
   /** giọng của hệ điều hành (macOS say / Windows SAPI) */
   system: { name: string; lang: string }[]
   /** đã lưu key cho engine nào */
-  keys: { fpt: boolean; elevenlabs: boolean; tts: boolean }
+  keys: TtsKeys
   /** giọng trong Cài đặt AI */
   settings: TtsProvider
 }
@@ -435,6 +436,13 @@ export interface ElevenListQuery {
 export interface ElevenListResult {
   voices: ElevenVoice[]
   /** lỗi (chưa có key, key sai…) — danh sách có thể rỗng */
+  error?: string
+}
+
+export interface VbeeListResult {
+  voices: VbeeVoice[]
+  /** true = lấy từ tài khoản Vbee; false = danh sách mẫu (chưa có key / lỗi) */
+  fromAccount: boolean
   error?: string
 }
 
@@ -716,6 +724,14 @@ export interface StudioApi {
     elevenList(q: ElevenListQuery): Promise<ElevenListResult>
     /** thêm giọng cộng đồng vào tài khoản → voice_id dùng được */
     elevenAdd(v: { ownerId: string; id: string; name: string }): Promise<string>
+    /** giọng Vbee của tài khoản (VBEE + giọng riêng); chưa có key → danh sách mẫu */
+    vbeeList(q?: { refresh?: boolean }): Promise<VbeeListResult>
+    /** tải file nghe mẫu (link trong danh sách giọng) → đường dẫn trên máy */
+    demo(url: string): Promise<string>
+    /** đo đặc điểm giọng (cao độ, sinh động, độ sáng) của link nghe mẫu — nhớ kết quả */
+    demoTraits(url: string): Promise<VoiceTraits>
+    /** đo đặc điểm giọng của file bạn chọn (giọng mình thích) */
+    fileTraits(path: string): Promise<VoiceTraits>
   }
   /** Mẫu nhanh: job dựng + xuất hàng loạt (cả job do Claude ra lệnh qua MCP) */
   jobs: {
@@ -903,6 +919,10 @@ export const IPC = {
   voiceGenerate: 'voice:generate',
   voiceElevenList: 'voice:eleven-list',
   voiceElevenAdd: 'voice:eleven-add',
+  voiceVbeeList: 'voice:vbee-list',
+  voiceDemo: 'voice:demo',
+  voiceDemoTraits: 'voice:demo-traits',
+  voiceFileTraits: 'voice:file-traits',
   jobsSubmit: 'jobs:submit',
   jobsList: 'jobs:list',
   jobsCancel: 'jobs:cancel',

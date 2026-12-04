@@ -125,6 +125,8 @@ export interface AssignOptions {
   used?: Map<string, number>
   /** clip đã dùng làm hook ở bản trước (mở đầu khác nhau) */
   hookUsed?: Set<string>
+  /** khoảng nguồn đã dùng chỗ khác trong bản này (VD đoạn lời của mẫu làm A-roll) — tránh lặp cảnh */
+  avoid?: Map<string, { from: number; to: number }[]>
 }
 
 export interface AssignResult {
@@ -145,7 +147,9 @@ export function assignClips(slots: GridSlot[], clips: ClipInfo[], o: AssignOptio
   const all = clips.flatMap(momentsOf)
   if (!all.length) throw new Error('Không có video/ảnh nào dùng được trong thư mục source.')
   const jitter = new Map(all.map((m) => [m.key, rng()]))
-  const base = (m: Moment): number => m.importance + (jitter.get(m.key) ?? 0) * 1.2 - 1.6 * (used.get(m.key) ?? 0) - 0.5 * (clipUse.get(m.clip.id) ?? 0) - (m.clip.kind === 'image' ? 0.8 : 0)
+  const avoided = (m: Moment): boolean => (o.avoid?.get(m.clip.id) ?? []).some((r) => Math.min(r.to, m.to) - Math.max(r.from, m.from) > Math.min(0.5, (m.to - m.from) / 2))
+  const base = (m: Moment): number =>
+    m.importance + (jitter.get(m.key) ?? 0) * 1.2 - 1.6 * (used.get(m.key) ?? 0) - 0.5 * (clipUse.get(m.clip.id) ?? 0) - (m.clip.kind === 'image' ? 0.8 : 0) - (avoided(m) ? 6 : 0)
   const taken = new Set<string>()
   const takenRanges = new Map<string, { from: number; to: number }[]>()
   const take = (m: Moment): Moment => {

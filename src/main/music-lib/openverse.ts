@@ -26,6 +26,8 @@ export interface OpenverseTrack {
   license: TrackLicense
   filetype?: string
   landingUrl?: string
+  /** thể loại + thẻ của Openverse (chữ thường, ≤ 12) — Claude đọc khi chọn nhạc */
+  tags?: string[]
 }
 
 /** một kết quả thô của API (chỉ các trường dùng tới) */
@@ -43,6 +45,8 @@ interface OvResult {
   filetype?: string | null
   mature?: boolean | null
   category?: string | null
+  genres?: string[] | null
+  tags?: { name?: string | null }[] | null
 }
 
 /** CC BY/BY-SA cần ghi công; CC0/PDM không bắt buộc */
@@ -66,7 +70,8 @@ export function toOpenverseTrack(r: OvResult): OpenverseTrack | null {
   const attribution = r.attribution?.trim() || buildAttribution(code, title, creator, r.license_version ?? undefined, r.license_url ?? undefined)
   const license: TrackLicense = { code, url: r.license_url || undefined, creator, title, sourceUrl: landingUrl, attribution }
   const durationSec = typeof r.duration === 'number' && r.duration > 0 ? Math.round(r.duration / 10) / 100 : undefined
-  return { id: r.id, title, creator, url: r.url, durationSec, license, filetype: r.filetype || undefined, landingUrl }
+  const tags = [...new Set([...(Array.isArray(r.genres) ? r.genres : []), ...(Array.isArray(r.tags) ? r.tags.map((x) => x?.name ?? '') : [])].map((x) => String(x).trim().toLowerCase()).filter((x) => x && x.length <= 40))].slice(0, 12)
+  return { id: r.id, title, creator, url: r.url, durationSec, license, filetype: r.filetype || undefined, landingUrl, ...(tags.length ? { tags } : {}) }
 }
 
 function withTimeout(signal: AbortSignal | undefined, ms: number): AbortSignal {
@@ -75,10 +80,11 @@ function withTimeout(signal: AbortSignal | undefined, ms: number): AbortSignal {
 }
 
 /**
- * Tìm nhạc theo mood (thử lần lượt các câu trong MOOD_QUERIES tới khi đủ). Chỉ giữ CC0/PDM/BY, bỏ bài ngắn hơn minSec.
+ * Tìm nhạc theo mood (thử lần lượt các câu trong MOOD_QUERIES tới khi đủ) hoặc theo câu tìm cho sẵn (Claude viết từ
+ * hook). Chỉ giữ CC0/PDM/BY, bỏ bài ngắn hơn minSec.
  */
 export async function searchOpenverse(
-  mood: MusicMood,
+  what: MusicMood | { queries: string[] },
   opts: { fetchImpl?: typeof fetch; minSec?: number; pageSize?: number; signal?: AbortSignal } = {},
 ): Promise<OpenverseTrack[]> {
   const doFetch = opts.fetchImpl ?? fetch
@@ -86,7 +92,8 @@ export async function searchOpenverse(
   const minSec = opts.minSec ?? 0
   const out: OpenverseTrack[] = []
   const seen = new Set<string>()
-  for (const q of MOOD_QUERIES[mood].slice(0, 2)) {
+  const queries = typeof what === 'string' ? MOOD_QUERIES[what].slice(0, 2) : what.queries.map((q) => q.trim()).filter(Boolean).slice(0, 3)
+  for (const q of queries) {
     const url = `${API}?${new URLSearchParams({ q, license: [...KEEP].join(','), license_type: 'commercial', category: 'music', page_size: String(pageSize) })}`
     const res = await doFetch(url, { headers: { 'User-Agent': UA, Accept: 'application/json' }, signal: withTimeout(opts.signal, 20000) })
     if (res.status === 429) throw new Error('Openverse đang giới hạn lượt tìm — thử lại sau ít phút')
@@ -204,6 +211,7 @@ export async function downloadOpenverseTrack(
     landingUrl: t.landingUrl,
     durationSec: t.durationSec,
     license: t.license,
+    ...(t.tags?.length ? { tags: t.tags } : {}),
     downloadedAt: new Date().toISOString(),
   }
   // giấy phép ghi trước → file nhạc xuất hiện là đã có giấy phép kèm theo

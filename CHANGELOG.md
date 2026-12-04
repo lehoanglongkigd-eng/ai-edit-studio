@@ -3,9 +3,49 @@
 Mỗi lần phát hành, thêm một mục `## [x.y.z] — ngày` ở trên cùng. Nội dung mục đó được đăng làm
 ghi chú phát hành trên GitHub và hiện trong app của người dùng ("Có gì mới").
 
-## [0.6.1] — chưa phát hành
+## [0.7.0] — 2026-12-04
+**Mẫu nhanh Thời sự kiểu «Hóng biến»: Claude làm bộ não — nghe lời người trong clip, chọn đoạn hay, chọn nhạc theo hook.**
+
+- **Kiểu chữ «Hóng biến»** (mặc định; chọn *Bản tin* để giữ kiểu cũ):
+  - **Khung tít** ở hook: nhãn đỏ (CHẤN ĐỘNG, NÓNG, TOANG THẬT RỒI, BIẾN CĂNG…) đè mép trên hộp trắng viền đậm, chữ đỏ in hoa. Đặt ở dưới hoặc trên.
+  - Nhãn *Claude chọn*, chọn sẵn, tự gõ, hoặc không nhãn. Để trống tít thì Claude viết từ lời hook (chưa kết nối Claude: dùng chính lời hook).
+  - **Chữ tóm ý 2 dòng** ở trên: dòng 1 trắng viền đen, dòng 2 đỏ to hơn, hiện trễ một nhịp. CTA cũng 2 dòng: gõ `SĂN NGAY TRÊN LIVE | 10H TỐI NAY`.
+  - **Phụ đề hiện từng cụm chữ** to, in hoa, viền đen, từ đang nói tô đỏ. Chỉ áp cho lần dựng mẫu, không đổi style của bạn.
+- **Thân «Giọng của mẫu (Claude chọn lời)»**:
+  - App nghe lời nói trong từng clip (whisper.cpp trên máy, nghe một lần rồi nhớ).
+  - Claude chọn các đoạn hay nhất nối tiếp hook: mở bằng câu phản ứng mạnh, bỏ câu ậm ừ, không bịa. Mỗi bản mở đầu bằng đoạn khác nhau.
+  - Giữ nguyên **tiếng thật**, có phụ đề. Claude viết chữ tóm ý từng đoạn (VD *NỒI CHIÊN KHÔNG DẦU / 199K RẺ ĐIÊNG*).
+  - Nhạc nền nhỏ dưới lời, hook không lặp cảnh đã dùng ở thân.
+  - App tự cắt đúng mép chữ, bỏ đoạn quá ngắn / trùng. Claude chép nguyên văn câu đã chọn để app căn đúng chữ đầu / chữ cuối, không dính chữ lửng. Thời lượng chọn là **mục tiêu**; video dài theo các đoạn lời được chọn.
+  - **Cân âm lượng lời gốc**: app đo độ to từng đoạn, đưa về ngang giọng AI ở hook (≈ −16 LUFS). Tiếng livestream thu rất to không còn vọt lên so với hook.
+  - Chưa kết nối Claude: app chọn đoạn lời rõ nhất theo luật.
+- **Claude chọn nhạc theo hook** (mood mặc định *Tự động*):
+  - Claude đọc hook, tít và lời thân, xếp hạng bài trong kho theo không khí kênh hóng biến: drama / bóc phốt → hồi hộp, giá sốc → sôi động, cảm động → piano…
+  - Kho thiếu bài hợp → tìm Openverse **bằng câu tìm Claude viết** (1–2 từ; không ra bài thì tìm theo mood), tải tối đa 3 bài rồi xếp hạng lại. Vẫn chỉ nhạc cho phép dùng thương mại.
+  - Mỗi bản một bài khác nhau. Không đủ bài thì job báo rõ các bản dùng chung bài. Claude chọn cả **tiếng mở màn hook** (thêm *Dừng băng, Nhịp tim, Trống dồn, Glitch, Whoosh trầm*).
+  - Chọn mood cụ thể thì Claude xếp hạng trong mood đó. Chưa kết nối Claude: app đoán mood theo từ khoá của hook.
+  - Bảng Job hiện bài đã dùng kèm lý do Claude chọn, và các đoạn lời đã dùng.
+- **Sửa nhanh sau khi dựng**:
+  - Job dựng xong thì bảng Job tự mở. Mỗi bản có nút **Mở timeline** để sửa rồi Xuất lại.
+  - Nút **Sửa chữ** trên thanh trên: tìm & thay chính tả trong mọi phụ đề, tít và chữ tóm ý (khớp nguyên từ tiếng Việt có dấu), hoặc sửa từng dòng. Bấm mốc giờ để nhảy tới. Số từ không đổi thì giữ nguyên mốc karaoke. Hoàn tác bằng ⌘Z.
+  - Inspector nhạc: thanh **Cả track** tăng / giảm cả track nhạc mà vẫn giữ chỗ nhạc tự nhỏ dưới lời.
+- **Giọng Vbee đầy đủ, khuyên dùng** (Cài đặt AI → Giọng đọc → Vbee, hoặc ô giọng ở Mẫu nhanh và Kịch bản & Voice). Dán **Token + App ID** (tạo ở studio.vbee.vn/apps):
+  - Đọc được **mọi giọng Vbee** (kể cả giọng riêng / giọng clone của bạn), không còn giới hạn 5 giọng. Câu dài tới 20.000 ký tự gửi một lần, app chờ Vbee đọc xong rồi tải về. 5 giọng có nhãn **nhanh** (*Ngọc Huyền*, *Tường Vy*, *Mai Phương*, *Lan Trinh*, *Thảo Trinh*) đọc câu ngắn gần như tức thì.
+  - **Danh sách giọng lấy thẳng từ tài khoản**: tìm theo tên, lọc Nữ / Nam, Bắc / Trung / Nam, bấm ▶ **nghe mẫu miễn phí** (không trừ ký tự), bấm tên để chọn.
+  - **Giọng mặc định: Thảo Trinh (44k)** — nữ miền Nam trẻ, ngọt, sáng, chọn sau khi nghe thử 16 giọng nữ. Hai giọng trùng tên được ghi thêm tần số mẫu để phân biệt: *Thảo Trinh (44k)* và *Thảo Trinh (48k)*.
+  - **Tìm giọng ngọt, trẻ**: app nghe file mẫu từng giọng nữ, đo cao độ, độ lên xuống, độ sáng rồi đưa giọng nữ trẻ, ngọt, sinh động (kiểu giọng review / TikTok) lên đầu, gắn nhãn *ngọt, trẻ*. Chỉ là gợi ý — tai bạn quyết định.
+  - **Giống giọng file…**: chọn một video / file âm thanh có giọng bạn thích → app xếp giọng Vbee giống nhất lên đầu.
+  - **Nhịp**: *Nhanh gọn (TikTok)* (mặc định — rút ngắn chỗ nghỉ giữa câu, dấu phẩy) hoặc *Tự nhiên*. **Nhấn nhá** 0–100 cho giọng hỗ trợ.
+  - **Phụ đề khớp từng chữ**: Vbee không trả mốc chữ, nên khi đã cài whisper (Nhận dạng giọng nói) app nghe lại giọng vừa tạo để phụ đề / tít chạy đúng nhịp. Chưa có whisper thì dùng mốc ước lượng như trước.
+  - Cảm xúc đổi nhẹ tốc độ đọc: *Hào hứng*, *Gấp gáp* nhanh hơn, *Kịch tích* chậm lại. Claude Desktop thấy các giọng này qua `nsv_list_voices`.
+  - Mạng chập chờn (lỗi DNS, rớt kết nối): app tự thử lại; mỗi lần gọi Vbee có giới hạn thời gian nên không treo. Log của app ghi từng bước (mã yêu cầu, thời gian) để dò lỗi.
+  - Vẫn còn **Viettel AI** (16 giọng, dán token) ở cuối danh sách giọng.
+- **Hộp chữ có viền và bóng đổ**: Inspector → nền chữ → *Viền hộp* (màu, độ dày).
+- **Claude Desktop (MCP)**: `nsv_scan_source` thêm `withSpeech` để đọc lời nói trong clip. `nsv_create_videos` nhận `look`, `hook.card`, `body.form: "speech"`, `mood: "auto"`.
+  - Thư mục lớn chưa nghe lần nào: `withSpeech` trả phần đã nghe được sau ~40 giây (không còn quá hạn 60 giây), app nghe tiếp trong nền; gọi lại sau 1–2 phút để có đủ.
 - **Nhạc tìm online chỉ còn CC0 / PDM / CC BY.** Bỏ bài CC BY-SA, vì ghép nhạc BY-SA vào video thì cả video phải chia sẻ lại theo BY-SA.
 - Bài CC BY-SA đã có trong kho vẫn giữ nguyên, nhưng app **không tự chọn** nữa. Kho nhạc ghi rõ *không tự chọn*. Muốn dùng thì chọn tay.
+- Sửa lỗi: hai lần lưu trạng thái job sát nhau có thể giật mất file tạm của nhau (lỗi ngầm trong log).
 
 ## [0.6.0] — 2026-12-03
 **Mẫu nhanh ⚡: từ một thư mục clip ra hàng loạt video thời sự MP4, tự động hoàn toàn. Ra lệnh được từ Claude.**

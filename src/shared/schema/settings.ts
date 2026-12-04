@@ -26,6 +26,20 @@ export const TtsProviderSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('fpt'), voice: z.string(), speed: z.number().int().min(-3).max(3) }),
   /** ElevenLabs — có mốc thời gian từng ký tự → karaoke chính xác; `name` chỉ để hiển thị */
   z.object({ type: z.literal('elevenlabs'), voiceId: z.string(), model: z.string(), name: z.string().optional() }),
+  /**
+   * Vbee AIVoice — voice = mã giọng (vd hn_female_hermer_stor_48k-fhg); key = token + App ID. Đọc mọi giọng (Batch), 5 giọng có Realtime.
+   * pace: snappy = ngắt nghỉ ngắn kiểu TikTok, natural = mặc định Vbee · emphasis: nhấn nhá 0..100 (vài giọng hỗ trợ) · name: chỉ để hiển thị
+   */
+  z.object({
+    type: z.literal('vbee'),
+    voice: z.string(),
+    speed: z.number().min(0.25).max(1.9),
+    pace: z.enum(['snappy', 'natural']).optional(),
+    emphasis: z.number().int().min(0).max(100).optional(),
+    name: z.string().optional(),
+  }),
+  /** Viettel AI TTS — 16 giọng Việt (hn-phuongtrang, hcm-diemmy…); speed 0.8..1.2 */
+  z.object({ type: z.literal('viettel'), voice: z.string(), speed: z.number().min(0.8).max(1.2) }),
 ])
 
 /** AI thị giác: mô tả nội dung media để khớp hình theo ngữ nghĩa */
@@ -115,7 +129,7 @@ export const AppSettingsSchema = z.object({
   templates: z.object({ outDir: z.string().optional() }).optional(),
 })
 
-export const SECRET_NAMES = ['anthropic', 'llm', 'asr', 'tts', 'pexels', 'image', 'vision', 'fpt', 'elevenlabs', 'pixabay', 'replicate', 'audd'] as const
+export const SECRET_NAMES = ['anthropic', 'llm', 'asr', 'tts', 'pexels', 'image', 'vision', 'fpt', 'elevenlabs', 'pixabay', 'replicate', 'audd', 'vbee', 'vbeeApp', 'viettel'] as const
 export type SecretName = (typeof SECRET_NAMES)[number]
 
 export type LlmProvider = z.infer<typeof LlmProviderSchema>

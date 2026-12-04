@@ -18,6 +18,7 @@ import { BUILTIN_STYLES } from '@shared/styles/builtins'
 import type { JobState, TemplateJobInput } from '@shared/templates/job'
 import type { LibTrack } from '@shared/music-mood'
 import { buildTts } from '../src/main/ai/providers/registry'
+import { transcribeHost } from '../src/main/brain/index/asr-v2'
 import { analyzeMotion } from '../src/main/media/analyze'
 import { resolveFfmpeg, runFfmpegCapture, type FfmpegBins } from '../src/main/media/ffmpeg'
 import { probeMedia } from '../src/main/media/probe'
@@ -51,6 +52,11 @@ const sh = promisify(execFile)
 const OUT = join(process.env.NSV_E2E_OUT ?? join(tmpdir(), 'nsv-e2e'), 'template')
 const SRC = join(OUT, 'source')
 const MUSIC = join(OUT, 'music')
+/** clip có người nói (giọng máy Linh) cho thân «giọng của mẫu» */
+const TALK = join(OUT, 'source-talk')
+/** whisper.cpp như e2e-asr — không có thì bỏ qua ca «giọng của mẫu» */
+const WHISPER = { binaryPath: '/opt/homebrew/bin/whisper-cli', modelPath: join(process.env.HOME ?? '', '.cache/whisper.cpp/ggml-large-v3-turbo.bin'), language: 'vi' }
+const hasWhisper = existsSync(WHISPER.binaryPath) && existsSync(WHISPER.modelPath)
 const hasLinh = ((): boolean => {
   if (process.platform !== 'darwin') return false
   try {
@@ -125,6 +131,20 @@ describe.skipIf(!run)('E2E Mẫu nhanh Thời sự (NSV_E2E=1)', () => {
       runFfmpegCapture(bins, ['-loglevel', 'error', '-f', 'lavfi', '-i', CLICK(70), '-c:a', 'libmp3lame', '-b:a', '128k', join(MUSIC, 'Kich tinh trailer tension 1.mp3')]),
       runFfmpegCapture(bins, ['-loglevel', 'error', '-f', 'lavfi', '-i', CLICK(70), '-af', 'volume=0.9', '-c:a', 'libmp3lame', '-b:a', '128k', join(MUSIC, 'Kich tinh trailer tension 2.mp3')]),
     ])
+    if (hasWhisper) {
+      await mkdir(TALK, { recursive: true })
+      const talks: [string, string, string][] = [
+        ['noi-1.mp4', 'testsrc2=s=1080x1920:r=30', 'Trời ơi, cả kho hàng ướt sũng hết rồi mọi người ơi. Tui buồn lắm luôn đó.'],
+        ['noi-2.mp4', 'smptehdbars=s=1080x1920:r=30', 'Nồi chiên không dầu này tui xả giá một trăm chín mươi chín nghìn thôi nha cả nhà.'],
+        ['noi-3.mp4', 'mandelbrot=s=1080x1920:r=30', 'Máy xay sinh tố giá sốc luôn, số lượng có hạn, mọi người nhanh tay nha.'],
+      ]
+      for (const [name, src, line] of talks) {
+        const aiff = join(TALK, `${name}.aiff`)
+        await sh('say', ['-v', 'Linh', '-o', aiff, line])
+        await runFfmpegCapture(bins, ['-loglevel', 'error', '-f', 'lavfi', '-i', src, '-i', aiff, '-filter_complex', '[1:a]adelay=500:all=1,apad=pad_dur=1[a]', '-map', '0:v', '-map', '[a]', '-shortest', '-c:v', 'libx264', '-preset', 'veryfast', '-pix_fmt', 'yuv420p', '-c:a', 'aac', join(TALK, name)])
+        await rm(aiff, { force: true })
+      }
+    }
     const hw = await detectHw(bins).catch(() => null)
     const lib: LibTrack[] = (await scanMusicLibrary(bins, [MUSIC])).map((t) => ({ ...t, mood: 'dramatic', manual: true }))
     queue = new JobQueue({
@@ -141,6 +161,7 @@ describe.skipIf(!run)('E2E Mẫu nhanh Thời sự (NSV_E2E=1)', () => {
         return { client, cfg }
       },
       music: { library: async () => lib, features: (p) => analyzeMusic(bins, p) },
+      ...(hasWhisper ? { asr: (p: string, signal: AbortSignal) => transcribeHost({ bins, whisper: WHISPER, asr: null, audioPath: p, sourcePath: p, tmpDir: join(OUT, 'tmp'), signal }) } : {}),
       sfx: (id) => ensureSfx(bins, id),
       style: async (id) => BUILTIN_STYLES.find((s) => s.id === id) ?? BUILTIN_STYLES.find((s) => s.id === 'style_news_explainer') ?? BUILTIN_STYLES[0],
       brand: async () => null,
@@ -261,6 +282,37 @@ describe.skipIf(!run)('E2E Mẫu nhanh Thời sự (NSV_E2E=1)', () => {
       const p = await loadProject(v.projectFile!)
       const voices = p.tracks.flatMap((t) => t.clips).filter((c) => c.type === 'audio' && p.assets.find((a) => a.id === (c as { assetId: string }).assetId)?.tags.includes('tts'))
       expect(voices.length).toBeGreaterThanOrEqual(2)
+    }
+  }, 900_000)
+
+  it.skipIf(!hasWhisper)('thân «giọng của mẫu» (không Claude): nghe lời trong clip, giữ tiếng thật, khung tít, CTA 2 dòng', async () => {
+    const s = await wait(
+      queue.submit(
+        base({ body: { form: 'speech' }, durationSec: 20, texts: { on: false, lines: [] }, cta: { on: true, text: 'SĂN NGAY TRÊN LIVE | 10H TỐI NAY', sfx: 'cine-hit' } }, { name: 'Hong bien', sourceFolders: [TALK], count: 2, seed: 5 }),
+      ).id,
+    )
+    expect(s.status, s.error ?? s.message).toBe('done')
+    for (const v of s.variants) {
+      expect(v.status, v.error).toBe('done')
+      expect(v.speech?.length, JSON.stringify(v)).toBeGreaterThan(0)
+      const pr = await ffprobe(v.videoFile!)
+      expect(Math.abs(pr.dur - (v.durationSec ?? 0))).toBeLessThan(0.1)
+      expect([pr.w, pr.h]).toEqual([1080, 1920])
+      // tiếng liên tục (lời mẫu nối sau hook, nhạc nền dưới lời)
+      const gaps = (await silences(v.videoFile!)).filter(([a]) => a < pr.dur - 1.5)
+      expect(gaps, JSON.stringify(gaps)).toEqual([])
+      const p = await loadProject(v.projectFile!)
+      const assets = new Map(p.assets.map((a) => [a.id, a]))
+      // A-roll: clip có lời trên track chính, KHÔNG tắt tiếng
+      const host = p.tracks.flatMap((t) => t.clips).filter((c) => c.type === 'video' && /noi-\d/.test(assets.get((c as { assetId: string }).assetId)?.path ?? '') && !(c as { muted?: boolean }).muted)
+      expect(host.length).toBeGreaterThan(0)
+      const texts = p.tracks.flatMap((t) => t.clips).filter((c): c is TextClip => c.type === 'text')
+      // khung tít: nhãn mặc định + tít = lời hook (chưa có Claude); CTA tách 2 dòng; có phụ đề lời mẫu
+      expect(texts.some((c) => c.text === 'CHẤN ĐỘNG')).toBe(true)
+      expect(texts.some((c) => c.text === 'SĂN NGAY TRÊN LIVE')).toBe(true)
+      expect(texts.some((c) => c.text === '10H TỐI NAY')).toBe(true)
+      expect(texts.some((c) => c.kind === 'subtitle' && c.sceneId === 'body')).toBe(true)
+      console.log(`[e2e-template] giọng của mẫu v${v.index}: ${v.durationSec}s · ${v.speech!.map((x) => `${x.clip} ${x.in}-${x.out}`).join(' + ')} · lưu ý: ${v.warnings.join(' | ') || 'không'}`)
     }
   }, 900_000)
 })

@@ -209,9 +209,10 @@ Dùng khi có một thư mục clip / ảnh (**không cần kịch bản**) và 
 | **Source** | thư mục chứa video / ảnh |
 | **Số video** | 1–20 bản. Mỗi bản chọn clip và cảnh mở đầu khác nhau |
 | **Khung hình, thời lượng** | mặc định 9:16; 15 / 20 / 30 / 45 / 60 giây hoặc tuỳ |
-| **Hook** | lời mở đầu, giọng AI đọc. Chọn giọng + cảm xúc (*Tự động* = theo mood nhạc) |
-| **Thân** | *Chỉ nhạc*: phần còn lại của thời lượng là nhạc + hình cắt theo beat · *Nhạc + voice đọc tiếp*: gõ thêm lời, có phụ đề |
-| **Mood nhạc** | Kịch tích, Tin tức, Vui vẻ, Review, Daily, Nhẹ nhàng, Hùng tráng. App tự chọn bài trong kho |
+| **Kiểu chữ** | *Hóng biến* (mặc định): khung tít, chữ tóm ý 2 dòng, phụ đề từng cụm chữ · *Bản tin*: tít chạy theo chữ, chữ dạng thanh tên |
+| **Hook** | lời mở đầu, giọng AI đọc. Chọn giọng + cảm xúc (*Tự động* = theo mood nhạc). Kiểu Hóng biến: thêm **nhãn**, **tít** (trống = Claude viết) và vị trí khung Dưới / Trên |
+| **Thân** | *Giọng của mẫu*: giữ lời nói thật trong clip, Claude chọn đoạn hay · *Chỉ nhạc*: phần còn lại là nhạc + hình cắt theo beat · *Nhạc + giọng AI đọc tiếp*: gõ thêm lời, có phụ đề |
+| **Mood nhạc** | *Tự động* (mặc định): Claude chọn nhạc theo hook · hoặc Kịch tích, Tin tức, Vui vẻ, Review, Daily, Nhẹ nhàng, Hùng tráng |
 | **Chữ** (tuỳ chọn) | mỗi dòng một câu. App rải đều trong thân, mỗi dòng hiện **đúng một lần**, theo thứ tự |
 | **CTA** (tuỳ chọn) | chữ chốt (vd *THEO DÕI NGAY*) + SFX chốt hạ |
 
@@ -222,6 +223,19 @@ Dùng khi có một thư mục clip / ảnh (**không cần kịch bản**) và 
   - `report.json`: bài nhạc, clip đã dùng, chữ, thời gian từng bước;
   - `attribution.txt` khi có bài nhạc online cần ghi nguồn. Đăng video thì chép dòng này vào mô tả.
 - Muốn chỉnh một bản: trong bảng Job bấm biểu tượng 🎬 cạnh bản đó để mở dự án, rồi chỉnh tay hoặc *Sửa bằng lời*.
+- Rê chuột lên từng bản trong bảng Job để xem bài nhạc (kèm lý do Claude chọn) và các đoạn lời mẫu đã dùng.
+
+**Kiểu «Hóng biến» — Claude làm bộ não:**
+
+- **Thân «Giọng của mẫu»** hợp với clip có người nói (review, livestream, phản ứng):
+  - Cần *Cài đặt → AI → Nhận lời nói* là **whisper.cpp**. Mỗi clip nghe một lần, lần sau dùng lại.
+  - Claude chọn đoạn lời hay nối tiếp hook, viết chữ tóm ý từng đoạn, viết tít và nhãn khi bạn để trống. Không bịa điều clip không nói.
+  - **Thời lượng là mục tiêu**: video dài theo các đoạn lời được chọn (thanh ước lượng ghi *Thân ≈ … (Claude chọn lời)*).
+  - Hook vẫn là giọng AI + khoảnh khắc mạnh nhất, và không lặp cảnh đã dùng ở thân.
+- **Nhạc *Tự động***: Claude đọc hook rồi chọn bài hợp không khí (drama, bóc phốt → hồi hộp; giá sốc, xả hàng → sôi động; cảm động → piano). Kho thiếu bài hợp thì app tìm thêm trên Openverse theo câu tìm Claude viết. Claude chọn luôn tiếng mở màn hook.
+- **CTA 2 dòng**: gõ `SĂN NGAY TRÊN LIVE | 10H TỐI NAY` → dòng 1 trắng, dòng 2 đỏ.
+- Chưa kết nối Claude vẫn dựng được: app chọn lời theo luật, đoán mood theo từ khoá của hook, nhãn mặc định *CHẤN ĐỘNG*, tít = lời hook.
+- Phần biên tập dùng model Claude trong *Cài đặt → AI* (mặc định Opus), mỗi mẻ 1–3 lượt: chọn lời, chọn nhạc, thêm một lượt khi phải tìm nhạc online. Dựng lại cùng source, cùng lời thì không gọi lại. Chi phí hiện trên bảng Job.
 
 **Kho nhạc** (Cài đặt → *Kho nhạc theo mood*):
 
@@ -250,6 +264,7 @@ Dùng khi có một thư mục clip / ảnh (**không cần kịch bản**) và 
 3. Nói với Claude, ví dụ:
    - *«Tôi vừa chép clip vào ~/Footage/Bao-lu, dựng 3 video thời sự 30 giây, nhạc kịch tính, có CTA»*
    - *«Làm 5 bản 20 giây từ thư mục này, hook: …, chữ: …»*
+   - *«Dựng 2 video kiểu hóng biến từ thư mục Phạm Thoại, giữ giọng anh ấy, nhạc hợp hook»* → Claude đọc lời trong clip (`withSpeech`), viết hook, chọn thân *Giọng của mẫu*; Claude trong app chọn đoạn lời và nhạc.
 
    Claude tự xem ảnh ghép khung hình của source, viết hook / chữ / CTA (nếu bạn chưa đưa), gọi app dựng, chờ xong rồi trả đường dẫn MP4.
 - App **không cần mở cửa sổ**: Claude gọi thì app tự bật chạy nền, rảnh 10 phút thì tự tắt.

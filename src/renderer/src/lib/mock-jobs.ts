@@ -69,6 +69,7 @@ export function mockTemplateApis(): Pick<StudioApi, 'jobs' | 'musicLib' | 'contr
             cur.variants.forEach((v) => {
               v.status = 'done'
               v.videoFile = `${cur.outDir}/${job.name}_v${v.index}.mp4`
+              v.projectFile = `~/Documents/AI Edit Studio/${job.name}/${job.name}_v${v.index}/project.json`
               v.durationSec = job.template.params.durationSec ?? 30
             })
             clearInterval(t)

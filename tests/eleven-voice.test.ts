@@ -102,7 +102,7 @@ describe('ElevenLabs: model & cảm xúc', () => {
   it('nhãn giọng ưu tiên tên; model không có tiếng Việt không bị coi là lỗi', () => {
     expect(ttsLabel({ type: 'elevenlabs', voiceId: 'pNInz6obpgDQGcFmaJgB', model: 'eleven_v3', name: 'Adam' })).toBe('ElevenLabs · Adam')
     expect(ttsLabel({ type: 'elevenlabs', voiceId: 'abc', model: 'eleven_v3' })).toBe('ElevenLabs · abc')
-    expect(ttsProblem({ type: 'elevenlabs', voiceId: 'abc', model: 'eleven_multilingual_v2' }, { fpt: false, elevenlabs: true, tts: false })).toBeNull()
+    expect(ttsProblem({ type: 'elevenlabs', voiceId: 'abc', model: 'eleven_multilingual_v2' }, { fpt: false, elevenlabs: true, tts: false, vbee: false, viettel: false })).toBeNull()
   })
 
   it('7 cảm xúc có nhãn Việt; thẻ cảm xúc rỗng với auto / trung tính', () => {

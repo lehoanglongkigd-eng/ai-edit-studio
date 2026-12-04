@@ -113,7 +113,7 @@ export const MOOD_QUERIES: Record<MusicMood, string[]> = {
 }
 
 /** bỏ dấu tiếng Việt, tách camelCase, gộp ký tự lạ thành khoảng trắng */
-function foldText(s: string): string {
+export function foldText(s: string): string {
   return s
     .replace(/([a-z])([A-Z])/g, '$1 $2')
     .toLowerCase()
@@ -214,6 +214,12 @@ export interface LibTrack {
   license?: TrackLicense
   naturalEnd: boolean
   energy: number
+  /** độ sáng âm (0..1) — để Claude đọc khi chọn nhạc */
+  brightness?: number
+  /** độ biến thiên âm lượng (0..1) */
+  dynamics?: number
+  /** thể loại / thẻ (Openverse) */
+  tags?: string[]
 }
 
 /** mức hợp của bài với mood + độ dài cần (0 = không hợp) */

@@ -2,25 +2,32 @@
  * MẪU NHANH trong main: hàng đợi job (JobQueue) + kho nhạc theo mood + giọng ElevenLabs + cổng điều khiển cho Claude (MCP).
  * Cửa sổ app và Claude dùng chung một hàng đợi → job Claude ra lệnh hiện ngay trong bảng job của app.
  */
+import { createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { mkdir, mkdtemp, readFile, rename, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { basename, dirname, extname, join, resolve } from 'node:path'
 import { app, ipcMain } from 'electron'
 import { APP_NAME } from '@shared/app'
 import type { ControlHandlers, MusicInfo, SourceScan, VoiceInfo } from '@shared/control'
-import { IPC, type ControlInfo, type ElevenListQuery, type ElevenListResult, type MusicLibInfo, type ProbeResult } from '@shared/ipc'
+import { IPC, type ControlInfo, type ElevenListQuery, type ElevenListResult, type MusicLibInfo, type ProbeResult, type VbeeListResult } from '@shared/ipc'
 import type { BrandKit } from '@shared/library'
 import { MOODS, topMood, type LibTrack, type MusicMood } from '@shared/music-mood'
 import { DEFAULT_DIRECTOR, type TtsProvider } from '@shared/schema/settings'
+import type { TranscriptChunk } from '@shared/brain/media-index'
 import type { JobState, TemplateJobInput } from '@shared/templates/job'
-import { ttsLabel, ttsProblem, type ElevenVoice } from '@shared/tts-voices'
+import { ttsLabel, ttsProblem, VBEE_VOICES, vbeeChild, VIETTEL_VOICES, type ElevenVoice, type VbeeVoice, type VnVoice } from '@shared/tts-voices'
+import { isSweet, type VoiceTraits } from '@shared/voice-match'
 import { addSharedVoice, listElevenVoices, listSharedVoices } from '../ai/providers/eleven-voices'
-import { buildTts } from '../ai/providers/registry'
-import type { TtsClient } from '../ai/providers/types'
+import { buildTts, localWhisper, ttsKeys } from '../ai/providers/registry'
+import { fetchBytes, type TtsClient } from '../ai/providers/types'
+import { listVbeeVoices } from '../ai/providers/vbee-voices'
+import { measureVoice } from '../media/voice-traits'
 import { listSystemVoices } from '../ai/providers/speech'
 import { ttsMissingReason } from '../brain/voice/ipc-voice'
-import { cached } from '../cache'
+import { DEFAULT_CLAUDE_MODEL } from '../ai/providers/llm'
+import { transcribeHost } from '../brain/index/asr-v2'
+import { cached, cacheGet, cacheSet } from '../cache'
 import { buildServerEntry, claudeCodeCommand, claudeDesktopConfigPath, claudeDesktopEntry, installClaudeDesktop, uninstallClaudeDesktop } from '../control/install'
 import { startControlServer, type ControlServer } from '../control/server'
 import { listLibrary } from '../library'
@@ -28,10 +35,10 @@ import { analyzeMotion, type MotionAnalysis } from '../media/analyze'
 import { contactSheet, type SheetGrid } from '../media/sheets'
 import { hwDecodable } from '../render/graph'
 import { gridFor } from '../ai/montage-plan'
-import { resolveFfmpeg, runFfmpeg, type FfmpegBins } from '../media/ffmpeg'
+import { resolveFfmpeg, runFfmpeg, runFfmpegCapture, type FfmpegBins } from '../media/ffmpeg'
 import { mapLimit, probeMedia, scanMediaFolderDetailed } from '../media/probe'
 import { musicDir } from '../music'
-import { analyzeMusic } from '../music-lib/features'
+import { analyzeMusic, parseLoudnessLog } from '../music-lib/features'
 import { moodCounts, musicLibraryFolders, scanMusicLibrary, setTrackMood } from '../music-lib/library'
 import { downloadOpenverseTrack, searchOpenverse } from '../music-lib/openverse'
 import { allowPath } from '../protocol'
@@ -39,6 +46,7 @@ import { videoPreview } from '../render/preview'
 import { exportHeadless } from '../render/service'
 import { ensureSfx } from '../sfx'
 import { addRecent, getSecret, listStyles, loadSettings, paths, secretSnapshot, updateSettings } from '../store'
+import { speechExcerpt } from './editor'
 import { JobQueue, estimateJobSec } from './runner'
 
 export interface TemplateHooks {
@@ -90,15 +98,22 @@ export async function musicLibrary(refresh = false): Promise<MusicLibInfo> {
   return libScan
 }
 
-/** Mood thiếu bài → tìm trên Openverse (chỉ giấy phép cho phép thương mại), tải 2 bài về kho */
-async function onlineMusic(mood: MusicMood, needSec: number, signal: AbortSignal): Promise<LibTrack[]> {
+/**
+ * Kho thiếu bài → tìm trên Openverse (chỉ giấy phép cho phép thương mại), tải về kho và gán mood.
+ * Tìm theo mood (không có Claude, tải 2 bài) hoặc theo câu tìm Claude viết từ hook (tải 3 bài).
+ */
+async function onlineMusic(mood: MusicMood, needSec: number, signal: AbortSignal, queries?: string[]): Promise<LibTrack[]> {
   const settings = await loadSettings()
   if (settings.musicLibrary?.online === false) return []
-  const found = await searchOpenverse(mood, { minSec: Math.min(needSec, 60), signal })
+  const minSec = Math.min(needSec, 60)
+  // câu tìm của Claude không ra bài (Openverse khớp mọi từ) → tìm lại theo mood
+  let found = queries?.length ? await searchOpenverse({ queries }, { minSec, signal }) : []
+  if (!found.length) found = await searchOpenverse(mood, { minSec, signal })
   const dest = join(musicDir(), 'openverse')
   const files: string[] = []
+  const max = queries?.length ? 3 : 2
   for (const t of found) {
-    if (files.length >= 2 || signal.aborted) break
+    if (files.length >= max || signal.aborted) break
     try {
       const f = await downloadOpenverseTrack(t, dest, { signal })
       files.push(resolve(f))
@@ -111,6 +126,26 @@ async function onlineMusic(mood: MusicMood, needSec: number, signal: AbortSignal
   if (!files.length) return []
   const info = await musicLibrary(true)
   return info.tracks.filter((x) => files.includes(resolve(x.path)))
+}
+
+// ───────── Nghe lời nói trong clip (whisper.cpp, cache chung với bộ não dựng) ─────────
+
+/** null = chưa cài whisper.cpp trong Cài đặt AI */
+async function hostAsr(p: string, signal?: AbortSignal): Promise<TranscriptChunk[] | null> {
+  const s = await loadSettings()
+  const a = s.providers.asr
+  const whisper = a.type === 'whisper-cpp' && a.binaryPath && a.modelPath ? { binaryPath: a.binaryPath, modelPath: a.modelPath, language: a.language || 'vi' } : null
+  if (!whisper) return null
+  const b = await bins()
+  const tmpDir = join(paths.cache, 'tmp')
+  await mkdir(tmpDir, { recursive: true })
+  return cached('asr2', p, `v1|${whisper.modelPath}`, () => transcribeHost({ bins: b, whisper, asr: null, audioPath: p, sourcePath: p, tmpDir, signal, log: (m) => hooks?.log?.(`[asr] ${m}`) }))
+}
+
+/** độ to (LUFS tích hợp) một đoạn tiếng trong file — để cân lời gốc ngang giọng AI */
+async function segLoudness(p: string, from: number, to: number, signal?: AbortSignal): Promise<number | null> {
+  const log = await runFfmpegCapture(await bins(), ['-nostats', '-ss', from.toFixed(3), '-t', Math.max(0.5, to - from).toFixed(3), '-i', p, '-vn', '-af', 'ebur128', '-f', 'null', '-'], signal)
+  return parseLoudnessLog(log).integrated
 }
 
 // ───────── Giọng ElevenLabs ─────────
@@ -141,6 +176,91 @@ export async function elevenList(q: ElevenListQuery): Promise<ElevenListResult> 
   }
 }
 
+// ───────── Giọng Vbee: danh sách từ tài khoản, nghe mẫu, đo đặc điểm giọng ─────────
+
+let vbeeCache: { at: number; voices: VbeeVoice[] } | null = null
+/** link nghe mẫu đã biết (chỉ tải link nằm trong danh sách giọng — không tải link tuỳ ý renderer gửi) */
+const knownDemos = new Set(VBEE_VOICES.map((v) => v.demo).filter((x): x is string => !!x))
+
+/** giọng Vbee của tài khoản (VBEE + PERSONAL, cache 6 giờ); chưa có key / lỗi → danh sách mẫu + lý do */
+export async function vbeeList(q: { refresh?: boolean } = {}): Promise<VbeeListResult> {
+  const secret = await secretSnapshot()
+  const token = secret('vbee')?.trim()
+  const appId = secret('vbeeApp')?.trim()
+  if (!token || !appId) return { voices: VBEE_VOICES, fromAccount: false, error: 'Chưa nhập token + App ID Vbee (Cài đặt AI → Giọng đọc) — đang hiện danh sách giọng mẫu.' }
+  try {
+    if (!vbeeCache || q.refresh || Date.now() - vbeeCache.at > 6 * 3600_000) {
+      const voices = await listVbeeVoices({ token, appId })
+      if (!voices.length) throw new Error('Tài khoản Vbee chưa có giọng tiếng Việt nào')
+      vbeeCache = { at: Date.now(), voices }
+    }
+    for (const v of vbeeCache.voices) if (v.demo) knownDemos.add(v.demo)
+    return { voices: vbeeCache.voices, fromAccount: true }
+  } catch (e) {
+    return { voices: VBEE_VOICES, fromAccount: false, error: `${(e as Error).message.replace(/\.$/, '')} — đang hiện danh sách giọng mẫu.` }
+  }
+}
+
+const demoDir = (): string => join(paths.cache, 'voice-demo')
+
+/** tải file nghe mẫu về máy (cache theo link) → đường dẫn để phát / đo */
+export async function voiceDemo(url: string): Promise<string> {
+  if (!knownDemos.has(url) || !/^https:\/\//i.test(url)) throw new Error('Link nghe mẫu không nằm trong danh sách giọng.')
+  const dir = demoDir()
+  await mkdir(dir, { recursive: true })
+  allowPath(dir)
+  const ext = (/\.(mp3|wav|m4a|ogg)(?:[?#]|$)/i.exec(url)?.[1] ?? 'mp3').toLowerCase()
+  const f = join(dir, `${createHash('sha1').update(url).digest('hex').slice(0, 16)}.${ext}`)
+  if (existsSync(f)) return f
+  const bytes = await fetchBytes(url, { timeoutMs: 60_000 })
+  if (bytes.length < 500 || bytes.length > 30 * 1024 * 1024) throw new Error('File nghe mẫu không hợp lệ.')
+  const tmp = `${f}.${process.pid}.tmp`
+  await writeFile(tmp, bytes)
+  await rename(tmp, f)
+  return f
+}
+
+const traitsFile = (): string => join(paths.cache, 'voice-traits.json')
+let traitsMem: Record<string, VoiceTraits> | null = null
+async function traitsStore(): Promise<Record<string, VoiceTraits>> {
+  if (!traitsMem) traitsMem = await readFile(traitsFile(), 'utf8').then((t) => JSON.parse(t) as Record<string, VoiceTraits>, () => ({}))
+  return traitsMem
+}
+async function traitsSave(): Promise<void> {
+  const tmp = `${traitsFile()}.${process.pid}.tmp`
+  await writeFile(tmp, JSON.stringify(traitsMem ?? {}))
+  await rename(tmp, traitsFile())
+}
+
+/** đặc điểm giọng của một link nghe mẫu (tải + đo một lần, nhớ mãi) */
+export async function demoTraits(url: string): Promise<VoiceTraits> {
+  const store = await traitsStore()
+  if (store[url]) return store[url]
+  const t = await measureVoice(await bins(), await voiceDemo(url))
+  store[url] = t
+  await traitsSave().catch(() => undefined)
+  return t
+}
+
+/** đặc điểm giọng của một file bạn chọn (giọng mình thích — để tìm giọng Vbee giống) */
+export async function fileTraits(path: string): Promise<VoiceTraits> {
+  const st = await stat(path)
+  const key = `file:${resolve(path)}:${st.size}:${Math.round(st.mtimeMs)}`
+  const store = await traitsStore()
+  if (store[key]) return store[key]
+  const t = await measureVoice(await bins(), path, 60)
+  if (t.voiced < 0.05) throw new Error('File này gần như không có tiếng nói rõ — chọn đoạn có giọng đọc.')
+  store[key] = t
+  await traitsSave().catch(() => undefined)
+  return t
+}
+
+/** nhãn «ngọt, trẻ» cho giọng đã đo (để Claude / danh sách thấy) */
+export async function sweetMark(v: VbeeVoice): Promise<boolean> {
+  const t = v.demo ? (await traitsStore())[v.demo] : undefined
+  return v.gender === 'female' && !vbeeChild(v.value) && !!t && isSweet(t)
+}
+
 export async function elevenAdd(v: { ownerId: string; id: string; name: string }): Promise<string> {
   const key = await getSecret('elevenlabs')
   if (!key) throw new Error('Chưa nhập ElevenLabs API key.')
@@ -162,14 +282,21 @@ async function jobTts(voice?: TtsProvider): Promise<{ client: TtsClient; cfg: Tt
       if (!mine.some((v) => v.id === el.voiceId || v.name === shared.name)) cfg = { ...el, voiceId: await addSharedVoice(key, { ...shared, id: el.voiceId }) }
     }
   }
-  const client = await buildTts(cfg, await secretSnapshot(), await bins()).catch(() => null)
+  const b = await bins()
+  const client = await buildTts(cfg, await secretSnapshot(), b, { asr: localWhisper(settings, b) }).catch(() => null)
   if (!client) throw new Error(ttsMissingReason(cfg))
   return { client, cfg }
 }
 
 // ───────── Quét source (form + Claude) ─────────
 
-export async function scanSource(folder: string, sheet: boolean): Promise<SourceScan> {
+/** số clip tối đa nghe lời khi quét (lần đầu mỗi clip tốn vài giây; lần sau lấy cache) */
+const SCAN_SPEECH_MAX = 30
+/** quét có hạn ~38 giây (lệnh MCP tự huỷ sau 60 giây) — quá hạn thì trả phần đã nghe, whisper nghe tiếp trong nền rồi cache */
+const SCAN_BUDGET_MS = 38_000
+
+export async function scanSource(folder: string, sheet: boolean, withSpeech = false): Promise<SourceScan> {
+  const deadline = Date.now() + SCAN_BUDGET_MS
   const root = resolve(folder.replace(/^~(?=$|\/)/, homedir()))
   if (!existsSync(root)) throw new Error(`Không thấy thư mục ${root}`)
   allowPath(root)
@@ -193,6 +320,35 @@ export async function scanSource(folder: string, sheet: boolean): Promise<Source
     durationSec: Math.round(files.filter((f) => f.kind === 'video').reduce((a, f) => a + (f.durationSec ?? 0), 0) * 10) / 10,
   }
   if (!totals.video && !totals.image) warnings.push('Không có video/ảnh nào để dựng.')
+  if (withSpeech) {
+    const talk = ok.map((x, i) => ({ x, f: files[i] })).filter(({ x }) => x.kind === 'video' && x.meta.hasAudio)
+    if (talk.length > SCAN_SPEECH_MAX) warnings.push(`Chỉ nghe lời ${SCAN_SPEECH_MAX}/${talk.length} clip có tiếng đầu tiên.`)
+    const todo = talk.slice(0, SCAN_SPEECH_MAX)
+    let closed = false
+    let heard = 0
+    // nghe tuần tự; quá hạn thì vòng này vẫn chạy tiếp trong nền (chỉ ghi cache), lần quét sau lấy ngay
+    const all = (async () => {
+      for (const { x, f } of todo) {
+        const tr = await hostAsr(x.path).catch((e: Error) => {
+          if (!closed) warnings.push(`Không nghe được lời ở ${f.name}: ${e.message.split('\n')[0].slice(0, 100)}`)
+          return [] as TranscriptChunk[]
+        })
+        if (tr === null) {
+          if (!closed) warnings.push('Chưa cài nhận lời nói (whisper.cpp) trong Cài đặt AI → không trích được lời trong clip.')
+          return
+        }
+        if (closed) continue
+        f.speech = speechExcerpt(tr)
+        heard++
+      }
+    })().catch(() => undefined)
+    let timer: NodeJS.Timeout | undefined
+    await Promise.race([all, new Promise<void>((r) => (timer = setTimeout(r, Math.max(0, deadline - Date.now()))))])
+    clearTimeout(timer)
+    closed = true
+    if (heard < todo.length && !warnings.some((w) => w.startsWith('Chưa cài')))
+      warnings.push(`Mới nghe lời ${heard}/${todo.length} clip (lần đầu whisper nghe chậm) — app đang nghe tiếp trong nền; gọi lại nsv_scan_source withSpeech sau 1–2 phút để có đủ. Job body "speech" tự nghe, không cần chờ.`)
+  }
   const out: SourceScan = { folder: root, files, totals, warnings }
   if (sheet && (totals.video || totals.image)) out.sheet = await overviewSheet(b, ok.filter((x) => x.kind !== 'audio')).catch(() => undefined)
   return out
@@ -288,11 +444,23 @@ async function startQueue(h: TemplateHooks): Promise<JobQueue> {
       const s = await loadSettings()
       return { apiKey: key, model: s.director?.shotModel ?? DEFAULT_DIRECTOR.shotModel }
     },
+    // bộ não biên tập (chọn lời mẫu, chọn nhạc theo hook): model Claude chính trong Cài đặt AI
+    brain: async () => {
+      const key = await getSecret('anthropic')
+      if (!key) return null
+      const s = await loadSettings()
+      return { apiKey: key, model: s.providers.llm.type === 'anthropic' && s.providers.llm.model ? s.providers.llm.model : DEFAULT_CLAUDE_MODEL }
+    },
+    brainCache: { get: (k) => cacheGet('tplbrain', k), set: (k, v) => cacheSet('tplbrain', k, v) },
+    // nghe lời nói trong clip: whisper.cpp trong Cài đặt AI, cache chung với bộ não dựng ('asr2')
+    asr: hostAsr,
+    loudness: segLoudness,
     tts: jobTts,
     music: {
       library: async () => (await musicLibrary()).tracks,
       features: async (p) => analyzeMusic(await bins(), p),
       online: onlineMusic,
+      search: (queries, needSec, mood, signal) => onlineMusic(mood, needSec, signal, queries),
     },
     sfx: async (id) => ensureSfx(await bins(), id),
     style: async (id) => {
@@ -332,18 +500,19 @@ const handlers: ControlHandlers = {
     const [settings, secret, info] = await Promise.all([loadSettings(), secretSnapshot(), musicLibrary().catch(() => null)])
     const tts = settings.providers.tts
     const system = tts.type === 'system' ? await listSystemVoices().catch(() => []) : []
-    const problem = ttsProblem(tts, { fpt: !!secret('fpt'), elevenlabs: !!secret('elevenlabs'), tts: !!secret('tts') }, system.length || 1)
+    const problem = ttsProblem(tts, ttsKeys(secret), system.length || 1)
     return {
       app: APP_NAME,
       version: app.getVersion(),
       claude: !!secret('anthropic'),
+      speech: settings.providers.asr.type === 'whisper-cpp' && !!settings.providers.asr.binaryPath && !!settings.providers.asr.modelPath,
       tts: { engine: tts.type, voice: ttsLabel(tts), ok: !problem, ...(problem ? { problem } : {}) },
       music: { tracks: info?.tracks.length ?? 0, byMood: info?.byMood ?? (Object.fromEntries(MOODS.map((m) => [m.id, 0])) as Record<MusicMood, number>), online: settings.musicLibrary?.online ?? true },
       jobs: (await q()).busy,
       outDir: await outDir(),
     }
   },
-  scanSource: (p) => scanSource(p.folder, p.sheet),
+  scanSource: (p) => scanSource(p.folder, p.sheet, p.withSpeech),
   async listVoices(p) {
     const out: VoiceInfo[] = []
     const el = await elevenList({ shared: true, search: p.search, region: p.region })
@@ -360,6 +529,25 @@ const handlers: ControlHandlers = {
         ['linhsan', 'Linh San', 'nam', 'female'],
       ]
       for (const [id, name, region, gender] of fpt) if ((!p.region || p.region === region) && (!p.search || name.toLowerCase().includes(p.search.toLowerCase()))) out.push({ engine: 'fpt', id, name, region, gender, source: 'fpt' })
+    }
+    const keys = ttsKeys(secret)
+    const vn = (engine: 'viettel' | 'vbee', list: VnVoice[]): void => {
+      for (const v of list) {
+        const style = v.label.split(' · ')[1]
+        const name = `${v.label.split(' — ')[0]}${style ? ` (${style})` : ''}`
+        if ((!p.region || p.region === v.region) && (!p.search || v.label.toLowerCase().includes(p.search.toLowerCase()))) out.push({ engine, id: v.value, name, region: v.region, gender: v.gender, source: engine })
+      }
+    }
+    if (keys.viettel) vn('viettel', VIETTEL_VOICES)
+    if (keys.vbee) {
+      const list = (await vbeeList()).voices
+      for (const v of list) {
+        const sweet = await sweetMark(v)
+        const style = [sweet ? 'ngọt, trẻ' : '', v.style ?? ''].filter(Boolean).join(', ')
+        const name = `${v.label.split(' — ')[0]}${style ? ` (${style})` : ''}`
+        if ((!p.region || p.region === v.region) && (!p.search || `${v.label} ${sweet ? 'ngọt trẻ' : ''}`.toLowerCase().includes(p.search.toLowerCase())))
+          out.push({ engine: 'vbee', id: v.value, name, region: v.region, gender: v.gender, source: v.ownership === 'PERSONAL' ? 'vbee-personal' : 'vbee', ...(v.demo ? { previewUrl: v.demo } : {}) })
+      }
     }
     if (!p.region) for (const v of (await listSystemVoices().catch(() => [])).filter((x) => /^vi/i.test(x.lang))) if (!p.search || v.name.toLowerCase().includes(p.search.toLowerCase())) out.push({ engine: 'system', id: v.name, name: v.name, source: 'system' })
     return out
@@ -453,6 +641,10 @@ export function registerTemplateIpc(): void {
   ipcMain.handle(IPC.jobsRemove, async (_e, id: string) => (await q()).remove(id))
   ipcMain.handle(IPC.jobsScanSource, (_e, folder: string) => scanSource(folder, false))
   ipcMain.handle(IPC.voiceElevenList, (_e, q: ElevenListQuery) => elevenList(q ?? {}))
+  ipcMain.handle(IPC.voiceVbeeList, (_e, q?: { refresh?: boolean }) => vbeeList(q ?? {}))
+  ipcMain.handle(IPC.voiceDemo, (_e, url: string) => voiceDemo(String(url)))
+  ipcMain.handle(IPC.voiceDemoTraits, (_e, url: string) => demoTraits(String(url)))
+  ipcMain.handle(IPC.voiceFileTraits, (_e, path: string) => fileTraits(String(path)))
   ipcMain.handle(IPC.voiceElevenAdd, (_e, v: { ownerId: string; id: string; name: string }) => elevenAdd(v))
   ipcMain.handle(IPC.musicLibList, (_e, refresh?: boolean) => musicLibrary(!!refresh))
   ipcMain.handle(IPC.musicLibSetMood, async (_e, path: string, mood: MusicMood | null) => {

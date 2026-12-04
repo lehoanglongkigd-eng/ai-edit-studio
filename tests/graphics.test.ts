@@ -144,6 +144,10 @@ const ALL: Graphic[] = [
   { kind: 'keyword', text: 'Đẹp', reveal: 'none' },
   { kind: 'endcard', text: 'Cảm ơn đã xem', logo: true },
   { kind: 'endcard', logo: true },
+  { kind: 'newscard', kicker: 'Chấn động', headline: 'Vừa nhận hộp quà cho sinh nhật tiền tỉ, Phạm Thoại đứng hình về thứ bốc khói bên trong' },
+  { kind: 'newscard', headline: 'Toang thật rồi' },
+  { kind: 'punch', line1: 'Nồi chiên không dầu', line2: '199 rẻ điêng' },
+  { kind: 'punch', line1: 'Săn ngay trên live | 10h - 26.11' },
 ]
 
 describe('buildGraphic — đồ hoạ EDL → clip chữ', () => {
@@ -242,6 +246,50 @@ describe('buildGraphic — đồ hoạ EDL → clip chữ', () => {
     const [e] = buildGraphic({ kind: 'endcard', logo: true }, ctx)
     expect(e.text).toBe('Sống khoẻ mỗi ngày')
     expect(buildGraphic({ kind: 'endcard', logo: true }, { ...ctx, brand: null })).toEqual([])
+  })
+
+  it('khung tít: nhãn màu chính đè lên mép trên hộp trắng viền đậm chữ màu chính; không nhãn thì chỉ hộp', () => {
+    const g: Graphic = { kind: 'newscard', kicker: 'Chấn động', headline: 'Vừa nhận hộp quà cho sinh nhật tiền tỉ, Phạm Thoại đứng hình' }
+    for (const slot of ['top', 'lower'] as const) {
+      const clips = buildGraphic(g, { start: 0, duration: sec(4), aspect: '9:16', slot, brand: BRAND, idPrefix: 'nc' })
+      expect(clips).toHaveLength(2)
+      const [head, kicker] = clips
+      // hộp tít vẽ trước, nhãn vẽ sau (đè lên viền)
+      expect(head.text).toContain('Phạm Thoại')
+      expect(kicker.text).toBe('Chấn động')
+      expect(head.style.background?.color).toBe('#FFFFFF')
+      expect(head.style.background?.border?.width).toBeGreaterThan(4)
+      expect(head.style.background?.shadow).toBeDefined()
+      expect(head.style.color).toBe(BRAND.primary)
+      expect(head.style.uppercase).toBe(true)
+      expect(kicker.style.background?.color).toBe(BRAND.primary)
+      expect(kicker.style.background?.border?.color).toBe('#FFFFFF')
+      expect(kicker.start).toBeGreaterThan(head.start) // nhãn bật sau một nhịp
+      // nhãn nằm trên tâm hộp và chồng lên mép trên hộp (không tách rời)
+      expect(kicker.transform.y).toBeLessThan(head.transform.y)
+      expect(head.transform.y - kicker.transform.y).toBeLessThan(0.12)
+    }
+    const top = buildGraphic(g, { start: 0, duration: sec(4), aspect: '9:16', slot: 'top', brand: null })
+    const low = buildGraphic(g, { start: 0, duration: sec(4), aspect: '9:16', slot: 'lower', brand: null })
+    expect(top[0].transform.y).toBeLessThan(low[0].transform.y)
+    const solo = buildGraphic({ kind: 'newscard', headline: 'Toang thật rồi' }, { start: 0, duration: sec(3), aspect: '9:16', slot: 'lower', brand: null })
+    expect(solo).toHaveLength(1)
+    expect(graphicLabel(g)).toContain('Chấn động')
+  })
+
+  it('chữ tóm ý: dòng 1 trắng viền đen, dòng 2 màu chính to hơn hiện sau; "|" tự tách 2 dòng', () => {
+    const clips = buildGraphic({ kind: 'punch', line1: 'Nồi chiên không dầu', line2: '199 rẻ điêng' }, { start: sec(1), duration: sec(3), aspect: '9:16', slot: 'top', brand: BRAND })
+    expect(clips.map((c) => c.text)).toEqual(['Nồi chiên không dầu', '199 rẻ điêng'])
+    expect(clips[0].style.color).toBe('#FFFFFF')
+    expect(clips[0].style.stroke?.color).toBe('#000000')
+    expect(clips[1].style.color).toBe(BRAND.primary)
+    expect(clips[1].style.fontSize).toBeGreaterThan(clips[0].style.fontSize)
+    expect(clips[1].start).toBeGreaterThan(clips[0].start)
+    expect(clips[1].transform.y).toBeGreaterThan(clips[0].transform.y)
+    const split = buildGraphic({ kind: 'punch', line1: 'Săn ngay trên live | 10h - 26.11' }, { start: 0, duration: sec(3), aspect: '9:16', slot: 'middle', brand: null })
+    expect(split.map((c) => c.text)).toEqual(['Săn ngay trên live', '10h - 26.11'])
+    const one = buildGraphic({ kind: 'punch', line1: 'Giá sốc' }, { start: 0, duration: sec(2), aspect: '16:9', slot: 'top', brand: null })
+    expect(one).toHaveLength(1)
   })
 
   it('kiểu chữ cài sẵn dùng được ở shared (main)', () => {

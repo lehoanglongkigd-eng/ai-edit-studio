@@ -31,7 +31,7 @@ import type { AssetEye, ColorAdjust, Project } from '@shared/schema/project'
 import { DEFAULT_DIRECTOR } from '@shared/schema/settings'
 import type { EditingStyle } from '@shared/schema/style'
 import { estimateSpeechSec } from '../ai/align'
-import { buildProviders, buildTts } from '../ai/providers/registry'
+import { buildProviders, buildTts, localWhisper } from '../ai/providers/registry'
 import { listLibrary } from '../library'
 import { analyzeVideo, type VideoAnalysis } from '../media/analyze'
 import type { FfmpegBins } from '../media/ffmpeg'
@@ -100,7 +100,7 @@ async function brainDeps(h: BrainIpcHelpers, b: FfmpegBins, settings: Settings, 
   const providers = whisper ? null : await buildProviders(settings, secrets, b, style.footage.sourcePriority)
   // giọng AI: chọn tại chỗ trong hộp Dựng, không thì theo Cài đặt AI
   const ttsCfg = req?.tts ?? settings.providers.tts
-  const tts = req?.missingVoice === 'silent' ? null : await buildTts(ttsCfg, secrets, b).catch(() => null)
+  const tts = req?.missingVoice === 'silent' ? null : await buildTts(ttsCfg, secrets, b, { asr: localWhisper(settings, b) }).catch(() => null)
   return {
     bins: b,
     cache: h.cached,

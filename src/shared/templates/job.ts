@@ -2,8 +2,9 @@
  * «MẪU NHANH» — một job dựng tự động theo template, dùng chung cho hộp Dựng, hàng đợi job ở main và công cụ MCP
  * (Claude Desktop / Claude Code ra lệnh "edit vài clip thời sự từ thư mục X").
  *
- * Thời sự = HOOK (voice AI đọc lời mở đầu) → THÂN (nhạc theo mood, hoặc nhạc + voice đọc tiếp; chữ rải đều nếu bật)
- * → KẾT (CTA chữ mạnh + SFX chốt hạ). Beauty / Hàng loạt cắm thêm vào `template` sau.
+ * Thời sự = HOOK (voice AI đọc lời mở đầu + khung tít) → THÂN (giọng của mẫu do Claude chọn lời, hoặc chỉ nhạc, hoặc
+ * nhạc + voice đọc tiếp; chữ rải đều nếu bật) → KẾT (CTA chữ mạnh + SFX chốt hạ). Beauty / Hàng loạt cắm thêm vào
+ * `template` sau.
  */
 import { z } from 'zod'
 import { MusicMoodSchema } from '../music-mood'
@@ -15,6 +16,17 @@ import { VoiceEmotionSchema } from '../tts-voices'
 export const CtaSfxSchema = z.enum(['cine-hit', 'hit', 'boom', 'bass-drop', 'punch'])
 export type CtaSfx = z.infer<typeof CtaSfxSchema>
 
+/** mood nhạc của mẫu: 'auto' = Claude chọn theo hook (không có Claude thì đoán theo từ khoá của hook) */
+export const MoodChoiceSchema = z.union([z.literal('auto'), MusicMoodSchema])
+export type MoodChoice = z.infer<typeof MoodChoiceSchema>
+
+/** kiểu chữ: «Hóng biến» (khung tít nhãn đỏ, chữ tóm ý 2 dòng, phụ đề hiện từng chữ) hay «Bản tin» (kiểu cũ) */
+export const NewsLookSchema = z.enum(['gossip', 'news'])
+export type NewsLook = z.infer<typeof NewsLookSchema>
+
+/** nhãn gợi ý cho khung tít */
+export const KICKER_SUGGESTIONS = ['CHẤN ĐỘNG', 'NÓNG', 'TOANG THẬT RỒI', 'BIẾN CĂNG', 'TIN MỚI', 'SỐC'] as const
+
 export const NewsParamsSchema = z
   .object({
     hook: z.object({
@@ -23,15 +35,33 @@ export const NewsParamsSchema = z
       /** giọng cho cả video; bỏ trống = giọng trong Cài đặt AI */
       voice: TtsProviderSchema.optional(),
       emotion: VoiceEmotionSchema.default('auto'),
+      /**
+       * khung tít (kiểu «Hóng biến»): nhãn đỏ + tít. Tít trống = Claude viết từ lời hook (không có Claude: dùng lời hook).
+       * Nhãn 'auto' = Claude chọn (không có Claude: «CHẤN ĐỘNG»), '' = không có nhãn.
+       */
+      card: z
+        .object({
+          kicker: z.string().trim().max(40).default('auto'),
+          headline: z.string().trim().max(200).optional(),
+          slot: z.enum(['lower', 'top']).default('lower'),
+        })
+        .default({ kicker: 'auto', slot: 'lower' }),
     }),
-    /** tổng thời lượng mỗi clip (giây) — bắt buộc với thân "nhạc"; thân "voice" thì theo độ dài lời (đây là trần) */
+    /** kiểu chữ toàn video */
+    look: NewsLookSchema.default('gossip'),
+    /**
+     * tổng thời lượng mỗi clip (giây) — bắt buộc với thân "nhạc"; thân "voice" thì theo độ dài lời (đây là trần);
+     * thân "speech" là MỤC TIÊU (Claude chọn lời gần đúng mức này, mặc định 30s)
+     */
     durationSec: z.number().min(8).max(300).optional(),
     body: z.discriminatedUnion('form', [
       z.object({ form: z.literal('music') }),
       /** nhạc + voice đọc tiếp lời thân (cùng giọng với hook) */
       z.object({ form: z.literal('voice'), narration: z.string().trim().min(2).max(4000) }),
+      /** giọng của mẫu: nghe lời nói trong các clip, Claude chọn đoạn hay, giữ tiếng thật (+ chữ tóm ý từng đoạn) */
+      z.object({ form: z.literal('speech'), captions: z.boolean().default(true) }),
     ]),
-    mood: MusicMoodSchema.default('dramatic'),
+    mood: MoodChoiceSchema.default('auto'),
     /** chỉ định bài nhạc (bỏ trống = app tự chọn theo mood) */
     musicPath: z.string().optional(),
     /** chữ rải đều trong thân, mỗi dòng xuất hiện đúng một lần */
@@ -42,7 +72,7 @@ export const NewsParamsSchema = z
     cta: z
       .object({ on: z.boolean().default(false), text: z.string().trim().max(80).optional(), sfx: CtaSfxSchema.default('cine-hit') })
       .default({ on: false, sfx: 'cine-hit' }),
-    /** phụ đề cho lời thân (hook luôn có tít chạy theo chữ) */
+    /** phụ đề cho lời thân — voice AI đọc tiếp hoặc giọng của mẫu (hook luôn có tít) */
     subtitles: z.enum(['off', 'narration']).default('narration'),
   })
   .superRefine((p, ctx) => {
@@ -96,7 +126,7 @@ export interface TemplateKind {
 }
 
 export const TEMPLATE_KINDS: TemplateKind[] = [
-  { id: 'news', label: 'Thời sự', hint: 'Hook voice AI → thân nhạc theo mood (+ chữ) → CTA chốt hạ', ready: true },
+  { id: 'news', label: 'Thời sự', hint: 'Hook voice AI + khung tít → giọng của mẫu / nhạc (Claude chọn) → CTA chốt hạ', ready: true },
   { id: 'beauty', label: 'Beauty', hint: 'Sắp có', ready: false },
   { id: 'batch', label: 'Hàng loạt', hint: 'Sắp có', ready: false },
 ]
@@ -116,7 +146,10 @@ export interface JobVariant {
   /** ảnh xem trước (vài khung ghép) */
   previewFile?: string
   durationSec?: number
-  music?: { title: string; path: string; license?: string; attribution?: string }
+  /** nhạc đã dùng (+ lý do Claude chọn theo hook) */
+  music?: { title: string; path: string; license?: string; attribution?: string; why?: string }
+  /** thân «giọng của mẫu»: các đoạn lời đã dùng (giây trong clip nguồn) */
+  speech?: { clip: string; in: number; out: number; text: string }[]
   warnings: string[]
   error?: string
 }

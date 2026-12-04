@@ -101,6 +101,8 @@ export function readPreviewImage(file: string | undefined): ImageContent | null 
 export function hookVoiceFor(v: VoiceInfo): JsonObject | undefined {
   const engine = v.engine.toLowerCase()
   if (engine === 'fpt' || engine.startsWith('fpt-')) return { type: 'fpt', voice: v.id, speed: 0 }
+  if (engine === 'vbee' || engine === 'vbee-tts') return { type: 'vbee', voice: v.id, speed: 1, pace: 'snappy', name: v.name.replace(/\s*\(.*\)$/, '') }
+  if (engine === 'viettel' || engine === 'viettel-tts') return { type: 'viettel', voice: v.id, speed: 1 }
   if (engine === 'elevenlabs') return { type: 'elevenlabs', voiceId: v.id, model: ELEVEN_DEFAULT_MODEL, name: v.name }
   if (engine === 'system' || engine === 'system-tts') return { type: 'system', voice: v.id, rate: 1 }
   return undefined
@@ -114,7 +116,8 @@ function variantView(v: JobVariant): JsonObject {
     projectFile: v.projectFile,
     previewFile: v.previewFile,
     durationSec: v.durationSec,
-    music: v.music ? `${v.music.title}${v.music.license ? ` (${v.music.license})` : ''}` : undefined,
+    music: v.music ? `${v.music.title}${v.music.license ? ` (${v.music.license})` : ''}${v.music.why ? ` — ${v.music.why}` : ''}` : undefined,
+    speech: v.speech?.length ? v.speech.map((x) => `${x.clip} ${x.in.toFixed(1)}–${x.out.toFixed(1)}s: ${x.text}`) : undefined,
     warnings: v.warnings?.length ? v.warnings : undefined,
     error: v.error,
   }
@@ -214,7 +217,7 @@ export const TOOLS: ToolDef[] = [
       'App chưa mở thì cầu nối tự mở nền (nếu đã cài từ trong app).',
     format: (s: ControlStatus) => {
       const head = [
-        `${s.app} ${s.version} — Claude: ${s.claude ? 'đã kết nối' : 'chưa kết nối'}`,
+        `${s.app} ${s.version} — Claude: ${s.claude ? 'đã kết nối' : 'chưa kết nối'} · Nhận lời nói (thân "speech"): ${s.speech ? 'có' : 'chưa cài'}`,
         s.tts.ok ? `Giọng AI: ${s.tts.engine} · ${s.tts.voice} (sẵn sàng)` : `GIỌNG AI CHƯA DÙNG ĐƯỢC (${s.tts.engine} · ${s.tts.voice}): ${s.tts.problem ?? 'không rõ'}`,
         `Nhạc: ${s.music.tracks} bài${s.music.online ? ', có tìm online' : ''} · Job: ${s.jobs.running} đang chạy, ${s.jobs.queued} chờ · Xuất vào: ${s.outDir}`,
       ]
@@ -227,12 +230,17 @@ export const TOOLS: ToolDef[] = [
     method: 'scanSource',
     schema: ControlParams.scanSource,
     annotations: { readOnlyHint: true, openWorldHint: false },
-    docs: { folder: 'Đường dẫn tuyệt đối tới thư mục footage thô người dùng vừa đưa', sheet: 'Kèm ảnh contact sheet để xem footage (mặc định true)' },
+    docs: {
+      folder: 'Đường dẫn tuyệt đối tới thư mục footage thô người dùng vừa đưa',
+      sheet: 'Kèm ảnh contact sheet để xem footage (mặc định true)',
+      withSpeech: 'Nghe lời nói trong từng clip có tiếng (whisper trên máy, có cache) và trả trích lời kèm mốc giây — bật khi footage có người nói',
+    },
     description:
       'Quét thư mục source (video/ảnh/audio) người dùng vừa đưa: danh sách file, thời lượng, độ phân giải, tổng hợp, cảnh báo (file hỏng, quá ít footage…). ' +
       'sheet = true (mặc định) trả kèm ẢNH contact sheet — mỗi ô là một khung hình, legend cho biết ô nào thuộc file nào. ' +
       'HÃY XEM KỸ ẢNH để viết hook, chữ và CTA đúng nội dung thật của footage (bối cảnh, sản phẩm, người, hành động); không bịa chi tiết không thấy. ' +
-      'Gọi trước nsv_create_videos cho mỗi thư mục mới.',
+      'withSpeech = true → mỗi video có tiếng kèm speech («giây–giây: lời» nối bằng « | ») = điều người trong clip nói: viết hook khớp lời đó và dùng body.form "speech" để giữ lời thật ' +
+      '(lần đầu mỗi clip mất vài giây để nghe; thư mục lớn có thể chỉ trả một phần — warnings báo, gọi lại sau 1–2 phút để có đủ). Gọi trước nsv_create_videos cho mỗi thư mục mới.',
     format: (r: SourceScan) => {
       const { sheet, files, ...rest } = r
       const t = r.totals
@@ -289,22 +297,23 @@ export const TOOLS: ToolDef[] = [
       'export.dir': 'Thư mục xuất MP4 (bỏ trống = mặc định của app)',
       'template.params.hook.text': 'Câu mở đầu do giọng AI đọc — ngắn, giật, tiếng Việt',
       'template.params.hook.voice': 'Bỏ trống = giọng trong Cài đặt; hoặc dán hookVoice từ nsv_list_voices',
-      'template.params.durationSec': 'Tổng độ dài mỗi clip (giây). Bắt buộc khi body.form = music',
-      'template.params.body': "{form:'music'} chỉ nhạc | {form:'voice', narration} giọng AI đọc tiếp",
-      'template.params.mood': MOOD_DOC,
-      'template.params.musicPath': 'Bài nhạc cụ thể (path từ nsv_list_music); bỏ trống = tự chọn theo mood',
+      'template.params.hook.card': 'Khung tít (look gossip): kicker "auto" = Claude trong app chọn, "" = không nhãn, hoặc tự đặt (VD "CHẤN ĐỘNG"); headline trống = Claude viết; slot lower|top',
+      'template.params.look': 'gossip (mặc định) = kiểu hóng biến: khung tít nhãn đỏ + hộp trắng chữ đỏ, chữ tóm ý 2 dòng, phụ đề từng chữ | news = bản tin',
+      'template.params.durationSec': 'Tổng độ dài mỗi clip (giây). Bắt buộc khi body.form = music; với speech là mục tiêu (mặc định 30)',
+      'template.params.body': "{form:'speech', captions?} giọng của mẫu — Claude trong app chọn đoạn lời hay | {form:'music'} chỉ nhạc | {form:'voice', narration} giọng AI đọc tiếp",
+      'template.params.mood': `auto (mặc định — Claude trong app chọn nhạc theo hook) | ${MOOD_DOC}`,
+      'template.params.musicPath': 'Bài nhạc cụ thể (path từ nsv_list_music); bỏ trống = tự chọn (Claude theo hook)',
       'template.params.texts': 'Chữ rải đều trong thân, mỗi dòng hiện đúng một lần',
       'template.params.cta': 'Câu chốt cuối: chữ mạnh + SFX',
     },
     description:
-      'Dựng video theo mẫu «Thời sự» (template.id = "news") từ thư mục source rồi TỰ XUẤT MP4. Trả jobId ngay; theo dõi bằng nsv_job_status. template.params:\n' +
-      '• hook.text: câu mở đầu giọng AI đọc (có tít chạy theo chữ) — 1–2 câu giật, ≤ 25 từ. hook.emotion: auto|news|serious|dramatic|urgent|excited|warm|neutral.\n' +
-      "• body: {form:'music'} = sau hook chỉ còn nhạc, BẮT BUỘC durationSec (8–300); {form:'voice', narration:'…'} = giọng AI đọc tiếp lời thân (durationSec thành trần).\n" +
-      '• mood nhạc: dramatic|news|happy|review|daily|calm|epic (mặc định dramatic).\n' +
-      '• texts: {on:true, lines:[…]} — dòng chữ ngắn rải đều trong thân, mỗi dòng hiện đúng một lần.\n' +
-      "• cta: {on:true, text:'…' (≤ 80 ký tự), sfx: cine-hit|hit|boom|bass-drop|punch} — câu chốt cuối + SFX.\n" +
-      'count = số video khác nhau (cùng lời, khác cảnh); muốn lời khác nhau thì gọi nhiều lần. aspect mặc định 9:16. MP4 tự xuất (export.quality draft|standard|high).\n' +
-      'VD: {"sourceFolders":["/Users/a/Footage"],"count":3,"template":{"id":"news","params":{"hook":{"text":"Nóng: …"},"body":{"form":"music"},"durationSec":30,"mood":"dramatic","texts":{"on":true,"lines":["…"]},"cta":{"on":true,"text":"Theo dõi ngay!"}}}}',
+      'Dựng video mẫu «Thời sự» (template.id = "news") từ thư mục source rồi TỰ XUẤT MP4. Trả jobId ngay; theo dõi bằng nsv_job_status. template.params:\n' +
+      '• hook.text: câu mở đầu giọng AI đọc, 1–2 câu giật ≤ 25 từ. look: gossip (mặc định, kiểu hóng biến) | news. hook.card: {kicker: "auto" | "CHẤN ĐỘNG"… | "", headline?, slot: lower|top} — trống thì Claude trong app viết.\n' +
+      "• body: {form:'speech'} = giữ LỜI NÓI THẬT trong clip, Claude trong app chọn đoạn hay + chữ tóm ý (cần whisper; durationSec = tổng mục tiêu); {form:'music'} = chỉ nhạc, BẮT BUỘC durationSec; {form:'voice', narration} = giọng AI đọc tiếp.\n" +
+      '• mood: auto (mặc định, Claude chọn nhạc theo hook) | dramatic|news|happy|review|daily|calm|epic.\n' +
+      "• texts: {on:true, lines:[…]} chữ rải trong thân. cta: {on:true, text (≤ 80, 'dòng 1 | dòng 2'), sfx: cine-hit|hit|boom|bass-drop|punch}.\n" +
+      'count = số video khác nhau (khác cảnh, đoạn lời, bài nhạc); muốn lời hook khác thì gọi nhiều lần. aspect mặc định 9:16.\n' +
+      'VD: {"sourceFolders":["/Users/a/Footage"],"count":2,"template":{"id":"news","params":{"hook":{"text":"…"},"body":{"form":"speech"},"durationSec":30,"cta":{"on":true,"text":"SĂN NGAY TRÊN LIVE | 10H TỐI NAY"}}}}',
     format: (r: CreateResult) => [
       text(
         [
@@ -387,9 +396,9 @@ export function toolList(): McpTool[] {
 export const SERVER_INSTRUCTIONS = [
   'NSV Edit là app dựng video tự động trên máy người dùng. Khi được nhờ «edit/dựng N clip (kiểu thời sự…) từ thư mục X»:',
   '1. nsv_status — kiểm tra app, giọng AI (tts.ok), kho nhạc. Giọng lỗi → báo người dùng.',
-  '2. nsv_scan_source với thư mục đó — đọc danh sách file và XEM ảnh contact sheet để hiểu footage.',
-  '3. Tự viết nội dung tiếng Việt khớp footage: hook mở đầu thật giật (1–2 câu), vài dòng chữ ngắn, câu CTA chốt. Không bịa chi tiết không có.',
-  '4. nsv_create_videos (template news) với count = số clip người dùng muốn; muốn mỗi clip một lời khác thì gọi nhiều job.',
+  '2. nsv_scan_source với thư mục đó — đọc danh sách file và XEM ảnh contact sheet để hiểu footage. Footage có người nói → thêm withSpeech: true để đọc lời trong clip.',
+  '3. Tự viết nội dung tiếng Việt khớp footage: hook mở đầu thật giật (1–2 câu, kiểu kênh hóng biến / săn sao), câu CTA chốt. Không bịa chi tiết không có.',
+  '4. nsv_create_videos (template news): có người nói → body.form "speech" (Claude trong app chọn đoạn lời hay, viết tít + chữ tóm ý); không → "music". Để mood "auto" (Claude trong app chọn nhạc theo hook). count = số clip người dùng muốn; muốn mỗi clip một lời hook khác thì gọi nhiều job.',
   '5. nsv_job_status với waitSec 45, lặp lại tới khi done/error — không cần hỏi lại người dùng giữa chừng.',
   '6. Báo đường dẫn từng file MP4 (+ cảnh báo). Người dùng muốn chỉnh tay → nsv_open_project.',
   'Mọi đường dẫn là đường dẫn tuyệt đối trên máy người dùng.',

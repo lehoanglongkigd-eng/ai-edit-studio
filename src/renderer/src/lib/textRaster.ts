@@ -145,7 +145,10 @@ export function layoutText(clip: TextClip, W: number, H: number, ar: AspectRatio
   const shadowExt = sh ? sh.blur * k + Math.max(Math.abs(sh.offsetX), Math.abs(sh.offsetY)) * k : 0
   // gạch ngang nhô ra hai đầu chữ + nửa độ dày nét
   const strikeExt = st.strike && st.strike.width > 0 ? (st.strike.width * k) / 2 + lineH * 0.06 : 0
-  const margin = Math.ceil(stroke + shadowExt + strikeExt + 4)
+  // viền + bóng của hộp nền nhô ra ngoài hộp
+  const bb = st.background
+  const boxExt = bb ? ((bb.border?.width ?? 0) * k) / 2 + (bb.shadow ? bb.shadow.blur * k + Math.max(Math.abs(bb.shadow.offsetX), Math.abs(bb.shadow.offsetY)) * k : 0) : 0
+  const margin = Math.ceil(stroke + shadowExt + strikeExt + boxExt + 4)
   const usesPop = clip.animationIn?.type === 'pop' || clip.animationOut?.type === 'pop'
   placeLines(lines, margin + pad, lineH, itemGap)
   return {
@@ -211,8 +214,27 @@ function drawBox(L: TextLayout, p: TextFrameParams): HTMLCanvasElement {
   const lineShown = (line: LLine, li: number): boolean => rc === undefined || (unit === 'line' ? li < rc : unit === 'item' ? line.item < rc : true)
   const wordShown = (w: LWord): boolean => rc === undefined || unit !== 'word' || w.index < rc
   if (st.background) {
-    ctx.fillStyle = st.background.color
-    const r = st.background.radius * k
+    const bg = st.background
+    const r = bg.radius * k
+    // nền (+ bóng hộp) rồi viền — đường viền nằm giữa mép hộp
+    const paint = (): void => {
+      ctx.save()
+      if (bg.shadow) {
+        ctx.shadowColor = bg.shadow.color
+        ctx.shadowBlur = bg.shadow.blur * k
+        ctx.shadowOffsetX = bg.shadow.offsetX * k
+        ctx.shadowOffsetY = bg.shadow.offsetY * k
+      }
+      ctx.fillStyle = bg.color
+      ctx.fill()
+      ctx.restore()
+      if (bg.border && bg.border.width > 0) {
+        ctx.lineWidth = bg.border.width * k
+        ctx.strokeStyle = bg.border.color
+        ctx.lineJoin = 'round'
+        ctx.stroke()
+      }
+    }
     if (L.chips) {
       // mỗi mục một khối nền (chip) — hiện cùng mục
       const seen = new Set<number>()
@@ -225,11 +247,11 @@ function drawBox(L: TextLayout, p: TextFrameParams): HTMLCanvasElement {
         const y0 = own[0].y - L.lineH / 2 - L.pad
         const y1 = own[own.length - 1].y + L.lineH / 2 + L.pad
         roundRect(ctx, x0, y0, x1 - x0, y1 - y0, r)
-        ctx.fill()
+        paint()
       })
     } else {
       roundRect(ctx, L.margin, L.margin, L.boxW - L.margin * 2, L.boxH - L.margin * 2, r)
-      ctx.fill()
+      paint()
     }
   }
   const sh = st.shadow

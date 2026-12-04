@@ -1,4 +1,4 @@
-import { Clapperboard, Cpu, Download, FilePlus2, FolderOpen, Save, ScrollText, Sparkles, Zap } from 'lucide-react'
+import { Clapperboard, Cpu, Download, FilePlus2, FolderOpen, Save, ScrollText, Sparkles, SpellCheck, Zap } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { APP_NAME } from '@shared/app'
 import { ASPECT_PRESETS } from '@shared/aspect'
@@ -14,6 +14,7 @@ import { beatSyncAction, describeAllMedia, duplicateSelected, learnFromProject, 
 import { api, cleanError, isDesktop } from './api'
 import { AutoEditDialog, openQuickTemplate } from './components/AutoEditDialog'
 import { JobsButton } from './components/templates/JobsPanel'
+import { TextFixDialog } from './components/TextFixDialog'
 import { watchJobs } from './store/jobs'
 import { ExportDialog } from './components/ExportDialog'
 import { buildTextOverlays } from './lib/overlays'
@@ -122,6 +123,11 @@ function TopBar({ platform }: { platform: string }) {
         </>
       )}
       <span className="spacer" />
+      {project && view === 'editor' && (
+        <button className="btn sm ghost" title="Sửa chính tả / chữ hàng loạt: phụ đề, tít, chữ tóm ý (tìm & thay)" onClick={() => editor().set('dialog', 'textFix')}>
+          <SpellCheck size={13} /> Sửa chữ
+        </button>
+      )}
       <JobsButton onOpenProject={(f) => void openProject(f)} />
       <UpdateButton onSave={() => saveProject()} />
       <button className="icon-btn" title="Cài đặt (AI, cập nhật)" onClick={() => editor().set('dialog', 'settings')}>
@@ -480,6 +486,7 @@ export function App() {
       {dialog === 'styles' && <StyleManager />}
       {dialog === 'export' && project && <ExportDialog />}
       {dialog === 'settings' && <SettingsDialog />}
+      {dialog === 'textFix' && project && <TextFixDialog />}
       <Toast />
     </div>
   )

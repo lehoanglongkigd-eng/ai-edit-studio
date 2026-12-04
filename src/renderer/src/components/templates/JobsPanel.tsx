@@ -88,7 +88,7 @@ function JobRow({ j, onOpenProject }: { j: JobState; onOpenProject(file: string)
       {(act || j.status === 'error') && <div className="job-msg">{j.error && j.status === 'error' ? j.message : j.message}</div>}
       <div className="job-variants">
         {j.variants.map((v) => (
-          <span key={v.index} className={`job-v ${v.status}`} title={[v.music ? `Nhạc: ${v.music.title}` : '', ...v.warnings, v.error ?? ''].filter(Boolean).join('\n') || undefined}>
+          <span key={v.index} className={`job-v ${v.status}`} title={[v.music ? `Nhạc: ${v.music.title}${v.music.why ? ` — ${v.music.why}` : ''}` : '', ...(v.speech?.length ? [`Lời mẫu (${v.speech.length} đoạn): ${v.speech.map((x) => `«${x.text}»`).join(' · ')}`] : []), ...v.warnings, v.error ?? ''].filter(Boolean).join('\n') || undefined}>
             v{v.index}
             {v.durationSec ? ` · ${Math.round(v.durationSec)}s` : ''}
             {v.videoFile && (
@@ -97,13 +97,14 @@ function JobRow({ j, onOpenProject }: { j: JobState; onOpenProject(file: string)
               </button>
             )}
             {v.projectFile && (
-              <button className="icon-btn" title="Mở dự án để chỉnh / Sửa bằng lời" onClick={() => onOpenProject(v.projectFile!)}>
-                <Clapperboard size={11} />
+              <button className="job-edit" title="Mở bản này trên timeline: sửa chính tả (nút «Sửa chữ»), chỉnh nhạc, cắt ghép… rồi Xuất lại" onClick={() => onOpenProject(v.projectFile!)}>
+                <Clapperboard size={11} /> Mở timeline
               </button>
             )}
           </span>
         ))}
       </div>
+      {j.status === 'done' && j.variants.some((v) => v.projectFile) && <div className="job-tip">Sai chính tả, nhạc to / nhỏ, muốn cắt thêm? Bấm «Mở timeline» ở từng bản → sửa → Xuất lại.</div>}
       <div className="job-actions">
         {act ? (
           <button className="btn sm ghost" onClick={() => void api.jobs.cancel(j.id).catch((e) => editor().notify(cleanError(e), 'error'))}>

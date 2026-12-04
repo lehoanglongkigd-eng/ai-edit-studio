@@ -1,8 +1,9 @@
 /**
  * HÀNG ĐỢI JOB «MẪU NHANH» — một job = một mẻ N video từ cùng source, chạy không cần người:
- *   source (1 lần cho cả mẻ) → voice AI (song song, cache theo chữ + giọng + cảm xúc) → mỗi bản: chọn nhạc theo mood,
- *   canh nhạc, lập EDL, dựng (finishEdit: QA + báo cáo), lưu dự án → xuất MP4 (2 bản xuất cùng lúc, chồng với bước
- *   lập bản kế tiếp).
+ *   source (1 lần cho cả mẻ) → [thân «giọng của mẫu»: nghe lời nói các clip (whisper, cache) → Claude chọn đoạn lời
+ *   hay cho từng bản] → Claude chọn nhạc theo hook (thiếu thì tìm Openverse bằng câu tìm Claude viết) → voice AI
+ *   (song song, cache theo chữ + giọng + cảm xúc) → mỗi bản: canh nhạc, lập EDL, dựng (finishEdit: QA + báo cáo), lưu
+ *   dự án → xuất MP4 (2 bản xuất cùng lúc, chồng với bước lập bản kế tiếp).
  * Job lưu ở <dataDir>/<id>/job.json — tắt app mở lại vẫn thấy; job đang chạy dở được chạy lại từ đầu (đã có cache).
  * Tiến độ phát ra `onEvent` cho cửa sổ app và cổng điều khiển (Claude qua MCP).
  */
@@ -10,7 +11,8 @@ import { randomBytes } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { basename, join } from 'node:path'
-import type { MediaEntry } from '@shared/brain/media-index'
+import type { HookSfx } from '@shared/brain/edl'
+import type { MediaEntry, TranscriptChunk } from '@shared/brain/media-index'
 import type { BrandKit } from '@shared/library'
 import { autoPickable, chooseMusicWindow, pickTrack, type LibTrack, type MusicFeatures, type MusicMood } from '@shared/music-mood'
 import type { RecentProject } from '@shared/ipc'
@@ -18,7 +20,7 @@ import type { Project } from '@shared/schema/project'
 import type { TtsProvider } from '@shared/schema/settings'
 import type { EditingStyle } from '@shared/schema/style'
 import { TemplateJobSchema, type JobState, type JobStatus, type NewsParams, type TemplateJob, type TemplateJobInput } from '@shared/templates/job'
-import { estimateSpeechSec, sectionTiming, type SectionTiming } from '@shared/templates/timing'
+import { estimateSpeechSec, sectionTiming, speechTarget, type SectionTiming } from '@shared/templates/timing'
 import type { VoiceEmotion } from '@shared/tts-voices'
 import { localStamp } from '@shared/time'
 import type { TtsClient } from '../ai/providers/types'
@@ -30,7 +32,10 @@ import type { MotionAnalysis } from '../media/analyze'
 import type { FfmpegBins } from '../media/ffmpeg'
 import type { ProbeResult } from '@shared/ipc'
 import { buildCatalog, type Catalog, type CatalogDeps } from './catalog'
-import { planNews } from './news/plan'
+import { pickSpeech, type BrainCache, type SpeechClip, type SpeechPlan } from './editor'
+import { gossipStyle } from './look'
+import { guessMood, pickMusic, shortlist } from './music-director'
+import { planNews, type PlannedCard } from './news/plan'
 
 export interface ExportRequest {
   project: Project
@@ -54,6 +59,12 @@ export interface RunnerDeps {
   motionSheet?: CatalogDeps['motionSheet']
   /** Claude (null = chưa kết nối) — model rẻ để xem khung hình */
   claude(): Promise<{ apiKey: string; model: string } | null>
+  /** Claude làm «bộ não» biên tập (chọn lời, chọn nhạc, viết tít) — model chính trong Cài đặt AI; thiếu = dùng `claude` */
+  brain?(): Promise<{ apiKey: string; model: string } | null>
+  /** cache kết quả bộ não theo nội dung */
+  brainCache?: BrainCache
+  /** nghe lời nói một clip (whisper, cache) — null/thiếu = chưa cài nhận lời nói */
+  asr?(path: string, signal: AbortSignal): Promise<TranscriptChunk[] | null>
   /** giọng AI: `voice` của job (bỏ trống = giọng trong Cài đặt) → client + cấu hình; ném lỗi rõ ràng nếu chưa dùng được */
   tts(voice?: TtsProvider): Promise<{ client: TtsClient; cfg: TtsProvider }>
   music: {
@@ -62,7 +73,11 @@ export interface RunnerDeps {
     features(path: string): Promise<MusicFeatures>
     /** mood thiếu bài → tìm + tải nhạc cho phép dùng thương mại (null = tắt / không tìm được) */
     online?(mood: MusicMood, needSec: number, signal: AbortSignal): Promise<LibTrack[]>
+    /** tìm + tải nhạc theo câu tìm Claude viết từ hook (gán mood `mood`) */
+    search?(queries: string[], needSec: number, mood: MusicMood, signal: AbortSignal): Promise<LibTrack[]>
   }
+  /** độ to (LUFS tích hợp) đoạn [from, to] giây của file — cân lời gốc ngang giọng AI (null = không đo được) */
+  loudness?(path: string, from: number, to: number, signal: AbortSignal): Promise<number | null>
   sfx(id: string): Promise<string>
   style(id?: string): Promise<EditingStyle>
   brand(id?: string): Promise<BrandKit | null>
@@ -77,6 +92,14 @@ export interface RunnerDeps {
   addRecent?(item: RecentProject): Promise<void>
   onEvent(state: JobState): void
   log?(msg: string): void
+}
+
+/** độ to nhắm cho lời gốc — ngang giọng AI đã chuẩn hoá (≈ −16 LUFS) */
+export const SPEECH_LUFS = -16
+/** hệ số âm lượng đưa một đoạn lời đo được `lufs` về SPEECH_LUFS (kẹp 0.25–2.5; đoạn quá nhỏ / không đo được → null = giữ nguyên) */
+export function speechGain(lufs: number | null): number | null {
+  if (lufs === null || !Number.isFinite(lufs) || lufs < -50) return null
+  return Math.round(Math.min(2.5, Math.max(0.25, 10 ** ((SPEECH_LUFS - lufs) / 20))) * 100) / 100
 }
 
 const EMOTION_BY_MOOD: Record<MusicMood, Exclude<VoiceEmotion, 'auto'>> = { dramatic: 'dramatic', news: 'news', happy: 'excited', review: 'warm', daily: 'warm', calm: 'warm', epic: 'dramatic' }
@@ -96,6 +119,8 @@ export function estimateJobSec(job: TemplateJob, cachedSource: boolean): number 
 interface Running {
   ctrl: AbortController
 }
+
+const NO_ASR = 'Chưa cài nhận lời nói (whisper.cpp) — vào Cài đặt AI → Nhận lời nói, hoặc chọn thân «Chỉ nhạc» / «Nhạc + giọng AI».'
 
 export class JobQueue {
   private jobs = new Map<string, JobState>()
@@ -148,7 +173,7 @@ export class JobQueue {
     }
     this.jobs.set(id, s)
     this.order.push(id)
-    void this.save(s, true)
+    void this.save(s, true).catch(() => undefined)
     this.emit(s)
     this.pump()
     return s
@@ -229,7 +254,8 @@ export class JobQueue {
     const dir = join(this.deps.dataDir, s.id)
     await mkdir(dir, { recursive: true })
     const f = join(dir, 'job.json')
-    const tmp = `${f}.${process.pid}.tmp`
+    // tên tạm riêng từng lần ghi: hai lần lưu chồng nhau không giật mất file tạm của nhau
+    const tmp = `${f}.${process.pid}.${Math.random().toString(36).slice(2, 8)}.tmp`
     await writeFile(tmp, JSON.stringify(s, null, 2))
     await rename(tmp, f)
   }
@@ -306,10 +332,145 @@ export class JobQueue {
     lap('source')
     check()
 
-    // ── 2. VOICE: hook (+ lời thân) — song song, dùng lại câu đã đọc cùng giọng & cảm xúc ──
-    say(0.31, 'voice', 'Đang tạo voice AI…')
+    // ── 2. LỜI NÓI CỦA MẪU (thân «giọng của mẫu»): nghe từng clip có tiếng (whisper, cache) ──
+    let speechPlan: SpeechPlan | null = null
+    const speechMedia = new Map<string, MediaEntry>()
+    const brainCfg = job.useClaude ? await (this.deps.brain ?? this.deps.claude)() : null
+    const brainC = brainCfg ? { ...brainCfg, meter } : null
+    const userKicker = p.hook.card.kicker.trim()
+    const needCard = p.look === 'gossip' && !p.hook.card.headline?.trim()
+    const hookEst = estimateSpeechSec(p.hook.text)
+    if (p.body.form === 'speech') {
+      if (!this.deps.asr) throw new Error(NO_ASR)
+      const vids = cat.media.filter((m) => m.kind === 'video' && m.hasAudio !== false && !cat.clips.find((c) => c.id === m.id)?.unusable)
+      const clips: SpeechClip[] = []
+      for (let i = 0; i < vids.length; i++) {
+        check()
+        const m = vids[i]
+        say(0.3 + (0.05 * i) / Math.max(1, vids.length), 'speech', `Đang nghe lời nói ${i + 1}/${vids.length}: ${m.name}`)
+        let tr: TranscriptChunk[] | null
+        try {
+          tr = await this.deps.asr(m.path, signal)
+        } catch (e) {
+          if (signal.aborted) throw e
+          warnings.push(`Không nghe được lời ở ${m.name}: ${(e as Error).message.split('\n')[0].slice(0, 120)}`)
+          continue
+        }
+        if (tr === null) throw new Error(NO_ASR)
+        const ci = cat.clips.find((c) => c.id === m.id)
+        if (!tr?.length || !ci) continue
+        speechMedia.set(m.id, { ...m, role: 'host', transcript: tr })
+        clips.push({ id: m.id, name: m.name, durationSec: ci.durationSec, order: ci.order, subject: ci.subject, highlights: ci.highlights, transcript: tr })
+      }
+      lap('speech')
+      say(0.355, 'brain', brainC ? 'Claude đang chọn đoạn lời hay…' : 'Đang chọn đoạn lời…')
+      const target = speechTarget(p.durationSec, hookEst, p.cta)
+      speechPlan = await pickSpeech(
+        { hook: p.hook.text, ...(userKicker && userKicker !== 'auto' ? { kicker: userKicker } : {}), ...(p.hook.card.headline?.trim() ? { headline: p.hook.card.headline.trim() } : {}), needHeadline: needCard, targetSec: target, count: job.count, captions: p.body.captions, clips, topic: cat.topic },
+        { claude: brainC, cache: this.deps.brainCache, signal },
+      )
+      warnings.push(...speechPlan.warnings)
+      // lời gốc thu to / nhỏ khác nhau (livestream thường rất to) → đo từng đoạn, cân về ngang giọng AI ở hook
+      if (this.deps.loudness) {
+        const gains = new Map<string, number | null>()
+        for (const sg of speechPlan.cuts.flatMap((c) => c.segments)) {
+          check()
+          const k = `${sg.clipId}|${sg.in}|${sg.out}`
+          if (!gains.has(k)) {
+            const m = cat.media.find((x) => x.id === sg.clipId)
+            const lufs = m ? await this.deps.loudness(m.path, sg.in, sg.out, signal).catch(() => null) : null
+            gains.set(k, speechGain(lufs))
+          }
+          const g = gains.get(k)
+          if (g) sg.gain = g
+        }
+      }
+      lap('brain')
+      check()
+    }
+
+    // ── 3. NHẠC: Claude chọn theo hook (kho → thiếu thì tìm Openverse bằng câu Claude viết); không có Claude → theo mood ──
+    say(0.36, 'music', brainC ? 'Claude đang chọn nhạc theo hook…' : 'Đang chọn nhạc theo mood…')
+    const ctaEst = p.cta.on ? 3 : 0
+    const needSec0 =
+      p.body.form === 'music' ? p.durationSec! : p.body.form === 'speech' ? hookEst + 0.35 + (speechPlan?.cuts[0]?.sec ?? 20) + ctaEst : hookEst + 0.35 + estimateSpeechSec(p.body.narration) + 0.6 + ctaEst
+    const userMood = p.mood === 'auto' ? undefined : p.mood
+    let mood: MusicMood = userMood ?? guessMood(`${p.hook.text} ${p.hook.card.headline ?? ''}`)
+    let hookSfx: HookSfx | undefined
+    let ranked: string[] = []
+    const whyOf = new Map<string, string>()
+    let cardFromMusic: { kicker?: string; headline?: string } = {}
+    let tracks: LibTrack[] = []
+    if (p.musicPath) {
+      const f = await this.deps.music.features(p.musicPath).catch(() => null)
+      if (f) tracks = [{ path: p.musicPath, title: basename(p.musicPath), durationSec: f.durationSec, bpm: f.bpm, mood, scores: {} as LibTrack['scores'], manual: true, source: 'folder', naturalEnd: f.naturalEnd, energy: f.energy }]
+      else warnings.push(`Không đọc được file nhạc ${basename(p.musicPath)} — app tự chọn nhạc.`)
+    }
+    if (!tracks.length) {
+      const lib = (await this.deps.music.library().catch(() => [] as LibTrack[])).filter(autoPickable)
+      const pool = userMood && lib.some((t) => t.mood === userMood) ? lib.filter((t) => t.mood === userMood) : lib
+      const cands = shortlist(pool, needSec0)
+      const bodyText = p.body.form === 'voice' ? p.body.narration : (speechPlan?.cuts[0]?.segments.map((x) => x.text).join(' ') ?? '')
+      const brief = { hook: p.hook.text, headline: p.hook.card.headline?.trim() || speechPlan?.headline, bodyForm: p.body.form, bodyText, totalSec: needSec0, count: job.count, mood: userMood, topic: cat.topic, card: needCard && !speechPlan?.headline }
+      const pick = await pickMusic(brief, cands, { claude: brainC, cache: this.deps.brainCache, signal })
+      if (pick.warning) warnings.push(pick.warning)
+      mood = pick.mood
+      hookSfx = pick.hookSfx
+      ranked = pick.ranked.map((r) => r.path)
+      for (const r of pick.ranked) whyOf.set(r.path, r.why)
+      cardFromMusic = { kicker: pick.kicker, headline: pick.headline }
+      tracks = lib
+      if (pick.by === 'claude') {
+        if (pick.why) this.deps.log?.(`[job ${s.id}] nhạc: ${pick.why}${pick.queries.length ? ` · câu tìm: ${pick.queries.join(' | ')}` : ''}`)
+        // kho thiếu bài hợp → tìm thêm theo câu tìm Claude viết (Claude không viết thì tìm theo mood), rồi Claude xếp hạng lại
+        if (ranked.length < Math.min(job.count, 2) && this.deps.music.search) {
+          say(0.37, 'music', `Tìm nhạc hợp hook trên Openverse: ${pick.queries.length ? pick.queries.join(' · ') : `mood ${mood}`}…`)
+          const got = await this.deps.music.search(pick.queries, needSec0, mood, signal).catch((e: Error) => {
+            if (signal.aborted) throw e
+            warnings.push(`Không tìm được nhạc online: ${e.message.split('\n')[0]}`)
+            return [] as LibTrack[]
+          })
+          if (got.length) {
+            const again = await pickMusic({ ...brief, card: false }, shortlist([...got, ...cands.filter((t) => ranked.includes(t.path))], needSec0), { claude: brainC, cache: this.deps.brainCache, signal })
+            ranked = [...new Set([...again.ranked.map((r) => r.path), ...ranked])]
+            for (const r of again.ranked) whyOf.set(r.path, r.why)
+            tracks = [...lib, ...got.filter((g) => !lib.some((t) => t.path === g.path))]
+          }
+        }
+        if (ranked.length && ranked.length < job.count) warnings.push(`Chỉ có ${ranked.length} bài nhạc hợp hook cho ${job.count} bản — các bản sau dùng bài gần nhất theo mood (có thể trùng). Thêm nhạc vào Kho nhạc để mỗi bản một bài.`)
+        if (!ranked.length) warnings.push('Claude thấy kho nhạc không có bài hợp hook — tạm dùng bài gần nhất theo mood. Thêm nhạc hợp vào Kho nhạc để video hay hơn.')
+      } else {
+        // không có Claude: như cũ — đúng mood, thiếu thì tìm online theo mood
+        tracks = lib.filter((t) => t.mood === mood)
+        if (tracks.length < Math.min(job.count, 2) && this.deps.music.online) {
+          say(0.37, 'music', 'Kho nhạc thiếu mood này — đang tìm nhạc cho phép dùng thương mại…')
+          const got = await this.deps.music.online(mood, needSec0, signal).catch((e: Error) => {
+            warnings.push(`Không tìm được nhạc online: ${e.message.split('\n')[0]}`)
+            return [] as LibTrack[]
+          })
+          tracks = [...tracks, ...got]
+        }
+        if (!tracks.length) tracks = lib
+      }
+    }
+    lap('music')
+    check()
+
+    // khung tít (kiểu «Hóng biến»): tít người dùng → Claude viết → lời hook; nhãn người dùng ('auto' = Claude chọn)
+    const claudeCard = speechPlan?.headline ? { kicker: speechPlan.kicker, headline: speechPlan.headline } : cardFromMusic
+    const card: PlannedCard | null =
+      p.look === 'gossip'
+        ? {
+            kicker: userKicker === 'auto' ? claudeCard.kicker || 'CHẤN ĐỘNG' : userKicker || undefined,
+            headline: p.hook.card.headline?.trim() || claudeCard.headline || p.hook.text,
+            slot: p.hook.card.slot,
+          }
+        : null
+
+    // ── 4. VOICE: hook (+ lời thân) — song song, dùng lại câu đã đọc cùng giọng & cảm xúc ──
+    say(0.38, 'voice', 'Đang tạo voice AI…')
     const { client, cfg } = await this.deps.tts(p.hook.voice)
-    const emotion: VoiceEmotion = p.hook.emotion === 'auto' ? EMOTION_BY_MOOD[p.mood] : p.hook.emotion
+    const emotion: VoiceEmotion = p.hook.emotion === 'auto' ? EMOTION_BY_MOOD[mood] : p.hook.emotion
     const bodyText = p.body.form === 'voice' ? p.body.narration : ''
     const lines = [
       { text: p.hook.text, lineId: 'hook', scene: 'hook', emotion, ...(bodyText ? { nextText: bodyText.slice(0, 300) } : {}) },
@@ -327,34 +488,10 @@ export class JobQueue {
     lap('voice')
     check()
 
-    // ── 3. NHẠC: kho theo mood (+ online nếu thiếu) ──
-    say(0.36, 'music', 'Đang chọn nhạc theo mood…')
-    const needSec0 = sectionTiming({ hookVoiceSec: speechOf(hookEntry), body: p.body.form === 'music' ? { form: 'music', durationSec: p.durationSec! } : { form: 'voice', narrationSec: speechOf(bodyEntry!), durationSec: p.durationSec }, cta: p.cta }).total
-    let tracks: LibTrack[] = []
-    if (p.musicPath) {
-      const f = await this.deps.music.features(p.musicPath).catch(() => null)
-      if (f) tracks = [{ path: p.musicPath, title: basename(p.musicPath), durationSec: f.durationSec, bpm: f.bpm, mood: p.mood, scores: {} as LibTrack['scores'], manual: true, source: 'folder', naturalEnd: f.naturalEnd, energy: f.energy }]
-      else warnings.push(`Không đọc được file nhạc ${basename(p.musicPath)} — app tự chọn theo mood.`)
-    }
-    if (!tracks.length) {
-      const lib = await this.deps.music.library().catch(() => [] as LibTrack[])
-      // bài BY-SA không tính là có sẵn (app không tự chọn) → thiếu thì vẫn tìm online
-      tracks = lib.filter((t) => t.mood === p.mood && autoPickable(t))
-      if (tracks.length < Math.min(job.count, 2) && this.deps.music.online) {
-        say(0.37, 'music', 'Kho nhạc thiếu mood này — đang tìm nhạc cho phép dùng thương mại…')
-        const got = await this.deps.music.online(p.mood, needSec0, signal).catch((e: Error) => {
-          warnings.push(`Không tìm được nhạc online: ${e.message.split('\n')[0]}`)
-          return [] as LibTrack[]
-        })
-        tracks = [...tracks, ...got]
-      }
-      if (!tracks.length) tracks = lib.filter(autoPickable)
-    }
-    lap('music')
-
     // ── 4. TỪNG BẢN: lập EDL → dựng → lưu → xuất (2 bản xuất song song, chồng với bước lập bản kế) ──
-    const style = await this.deps.style(job.styleId)
     const brand = await this.deps.brand(job.brandId)
+    const style0 = await this.deps.style(job.styleId)
+    const style = p.look === 'gossip' ? gossipStyle(style0, brand) : style0
     const stamp = localStamp(new Date())
     const base = safeName(job.name)
     const projRoot = join(await this.deps.projectsDir(), `${base}-${stamp}`)
@@ -366,25 +503,33 @@ export class JobQueue {
     const usedTracks = new Set<string>()
     const exports: Promise<void>[] = []
     const active = new Set<Promise<void>>()
-    const vShare = 0.6 / job.count
+    const vShare = 0.58 / job.count
     const attributions: string[] = []
 
     for (let k = 0; k < job.count; k++) {
       check()
       const v = s.variants[k]
       v.status = 'running'
-      const v0 = 0.38 + k * vShare
+      const v0 = 0.4 + k * vShare
       say(v0, 'build', `Dựng bản ${k + 1}/${job.count}…`)
       const seed = (job.seed ?? 1) + k * 7919
-      // nhạc của bản này
-      const track = pickTrack(tracks, p.mood, needSec0, { exclude: usedTracks, seed })
+      // lời của mẫu cho bản này (Claude cắt ít cách hơn số bản → dùng lại vòng tròn)
+      const cut = speechPlan ? speechPlan.cuts[k % speechPlan.cuts.length] : null
+      // nhạc của bản này: theo thứ tự Claude xếp, mỗi bản một bài; hết thì app tự chọn theo mood
+      const rankedPath = ranked.find((x) => !usedTracks.has(x))
+      const track = (rankedPath && tracks.find((t) => t.path === rankedPath)) || pickTrack(tracks, mood, needSec0, { exclude: usedTracks, seed })
       let feat: MusicFeatures | null = null
       if (track) {
         usedTracks.add(track.path)
         feat = await this.deps.music.features(track.path).catch(() => null)
       }
       // thời lượng 3 phần ↔ cửa sổ nhạc (2 vòng: canh CTA vào phách mạnh, rồi chọn lại đoạn nhạc cho đúng tổng)
-      const bodyIn = p.body.form === 'music' ? ({ form: 'music', durationSec: p.durationSec! } as const) : ({ form: 'voice', narrationSec: speechOf(bodyEntry!), durationSec: p.durationSec } as const)
+      const bodyIn =
+        p.body.form === 'music'
+          ? ({ form: 'music', durationSec: p.durationSec! } as const)
+          : p.body.form === 'speech'
+            ? ({ form: 'speech', speechSec: cut?.sec ?? 0 } as const)
+            : ({ form: 'voice', narrationSec: speechOf(bodyEntry!), durationSec: p.durationSec } as const)
       let timing: SectionTiming = sectionTiming({ hookVoiceSec: speechOf(hookEntry), body: bodyIn, cta: p.cta })
       if (timing.error) throw new Error(timing.error)
       let tlBeats: number[] = []
@@ -402,6 +547,10 @@ export class JobQueue {
       const plan = planNews({
         job,
         params: p,
+        mood,
+        card,
+        ...(hookSfx ? { hookSfx } : {}),
+        speech: cut ? { segments: cut.segments, media: [...new Set(cut.segments.map((x) => x.clipId))].flatMap((id) => (speechMedia.get(id) ? [speechMedia.get(id)!] : [])) } : null,
         jobId: s.id,
         variant: k + 1,
         seed,
@@ -428,7 +577,7 @@ export class JobQueue {
           runId: `${s.id}_v${k + 1}`,
           projectName: job.count > 1 ? `${job.name} — bản ${k + 1}` : job.name,
           projectDir,
-          summary: `Mẫu nhanh Thời sự · ${timing.total.toFixed(1)}s · mood ${p.mood}${track ? ` · nhạc «${track.title}»` : ''}`,
+          summary: `Mẫu nhanh Thời sự · ${timing.total.toFixed(1)}s · mood ${mood}${cut ? ` · ${cut.segments.length} đoạn lời mẫu` : ''}${track ? ` · nhạc «${track.title}»` : ''}`,
           costUsd: meter.usd,
           startedAt: new Date(),
           timings: { ...timings },
@@ -453,9 +602,10 @@ export class JobQueue {
       await this.deps.addRecent?.({ name: project.name, file: projectFile, updatedAt: project.updatedAt }).catch(() => undefined)
       v.projectFile = projectFile
       v.durationSec = Math.round(timing.total * 100) / 100
+      if (cut) v.speech = cut.segments.map((x) => ({ clip: cat.media.find((m) => m.id === x.clipId)?.name ?? x.clipId, in: x.in, out: x.out, text: x.text }))
       v.warnings = [...new Set([...plan.warnings, ...v.warnings])]
       if (track) {
-        v.music = { title: track.title, path: track.path, ...(track.license ? { license: track.license.code, attribution: track.license.attribution } : {}) }
+        v.music = { title: track.title, path: track.path, ...(track.license ? { license: track.license.code, attribution: track.license.attribution } : {}), ...(whyOf.get(track.path) ? { why: whyOf.get(track.path) } : {}) }
         if (track.license && track.license.code !== 'cc0' && track.license.code !== 'pdm') attributions.push(track.license.attribution)
       }
       if (!job.export.on || !this.deps.exportVideo) {

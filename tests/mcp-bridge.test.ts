@@ -242,7 +242,7 @@ describe('máy chủ điều khiển (127.0.0.1 + token)', () => {
     const created = fake.calls.find((x) => x.method === 'createVideos')!.params as TemplateJob
     expect(created.aspect).toBe('9:16')
     expect(created.export.on).toBe(true)
-    expect(created.template.params.mood).toBe('dramatic')
+    expect(created.template.params.mood).toBe('auto')
 
     const s = await raw(server.port, { body: rpcBody('jobStatus', { jobId: 'job-1' }), headers: auth })
     expect(s.status).toBe(200)
@@ -377,7 +377,7 @@ describe('cầu MCP — giao thức + công cụ với app đang chạy', () => 
     expect(r.content[0].text).toContain('1: a.mp4 @0s')
     expect(r.content[0].text).not.toContain(JPEG_FAKE)
     expect(r.content[1]).toEqual({ type: 'image', data: JPEG_FAKE, mimeType: 'image/jpeg' })
-    expect(fake.calls.at(-1)).toEqual({ method: 'scanSource', params: { folder: '/Users/a/Footage', sheet: true } })
+    expect(fake.calls.at(-1)).toEqual({ method: 'scanSource', params: { folder: '/Users/a/Footage', sheet: true, withSpeech: false } })
 
     const noSheet = await c.call('nsv_scan_source', { folder: '/x', sheet: false })
     expect(noSheet.content.map((b) => b.type)).toEqual(['text'])

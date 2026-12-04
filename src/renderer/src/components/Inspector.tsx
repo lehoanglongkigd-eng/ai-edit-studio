@@ -11,7 +11,7 @@ import { library } from '../store/library'
 import { evalKeyframes, keyframeAt, keyframeTimes, removeKeyframe, setKeyframe } from '@shared/timeline/keyframes'
 import { formatClock, sec } from '@shared/time'
 import { assetFromProbe, defaultTransform } from '@shared/timeline/factory'
-import { addAsset, deleteClips, findClip, projectDuration, projectGrade, replaceClipMedia, setAspectRatio, updateClip } from '@shared/timeline/ops'
+import { addAsset, deleteClips, findClip, projectDuration, projectGrade, replaceClipMedia, setAspectRatio, updateClip, updateTrack } from '@shared/timeline/ops'
 import { retimeVoiceClip } from '@shared/timeline/reflow'
 import { rebuildSceneSubtitles } from '@shared/timeline/subtitle-ops'
 import { api, cleanError, isDesktop } from '../api'
@@ -660,6 +660,21 @@ function TextInspector({ clip, project }: { clip: TextClip; project: Project }) 
             <ColorField value={st.background.color} onChange={(v) => upd('Màu nền chữ', { style: { background: { color: v } } }, 'bgc')} />
           </Field>
         )}
+        {st.background && (
+          <Field label="Viền hộp">
+            <Toggle checked={Boolean(st.background.border && st.background.border.width > 0)} onChange={(v) => upd('Viền hộp', { style: { background: { border: v ? { color: st.background?.border?.color ?? '#1A1A1A', width: 6 } : null } } })} />
+          </Field>
+        )}
+        {st.background?.border && st.background.border.width > 0 && (
+          <>
+            <Field label="Màu viền hộp">
+              <ColorField value={st.background.border.color} onChange={(v) => upd('Màu viền hộp', { style: { background: { border: { color: v } } } }, 'bbc')} />
+            </Field>
+            <Field label="Độ dày viền hộp">
+              <Slider value={st.background.border.width} min={1} max={24} step={0.5} onChange={(v) => upd('Độ dày viền hộp', { style: { background: { border: { width: v } } } }, 'bbw')} format={(v) => String(v)} />
+            </Field>
+          </>
+        )}
         <Field label="Đổ bóng">
           <Toggle checked={Boolean(st.shadow)} onChange={(v) => upd('Đổ bóng', { style: { shadow: v ? { color: 'rgba(0,0,0,0.55)', blur: 10, offsetX: 0, offsetY: 3 } : null } })} />
         </Field>
@@ -748,6 +763,10 @@ function AudioInspector({ clip, track, project }: { clip: AudioClip; track: Trac
         <div style={{ margin: '4px 0 8px' }}>
           <KeyframeNav clip={clip} />
         </div>
+        <Field label="Cả track">
+          <Slider value={track.volume} min={0} max={2} step={0.01} onChange={(v) => apply('Âm lượng track', (d) => updateTrack(d, track.id, { volume: v }), { key: `${track.id}:tvol` })} format={pct} parse={(s) => Number(s) / 100} />
+        </Field>
+        {Boolean(clip.keyframes?.volume?.length) && <div className="hint">Clip này có điểm tự nhỏ dưới lời (◆). Muốn to / nhỏ cả bài mà vẫn giữ chỗ nhỏ dưới lời → kéo «Cả track».</div>}
         <Field label="Tắt tiếng">
           <Toggle checked={clip.muted} onChange={(v) => upd('Tắt tiếng', { muted: v })} />
         </Field>

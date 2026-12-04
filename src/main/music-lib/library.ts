@@ -57,6 +57,7 @@ interface Sidecar {
   source?: string
   title?: string
   license?: TrackLicense
+  tags?: string[]
 }
 
 async function readSidecar(file: string): Promise<Sidecar | null> {
@@ -76,7 +77,8 @@ async function readSidecar(file: string): Promise<Sidecar | null> {
             ...(typeof l.sourceUrl === 'string' ? { sourceUrl: l.sourceUrl } : {}),
           } as TrackLicense)
         : undefined
-    return { source: typeof j.source === 'string' ? j.source : undefined, title: typeof j.title === 'string' ? j.title : undefined, license }
+    const tags = Array.isArray(j.tags) ? j.tags.filter((x): x is string => typeof x === 'string' && x.trim().length > 0).slice(0, 12) : []
+    return { source: typeof j.source === 'string' ? j.source : undefined, title: typeof j.title === 'string' ? j.title : undefined, license, ...(tags.length ? { tags } : {}) }
   } catch {
     return null
   }
@@ -180,6 +182,9 @@ export async function scanMusicLibrary(
       ...(side?.license ? { license: side.license } : {}),
       naturalEnd: f.naturalEnd,
       energy: f.energy,
+      brightness: f.brightness,
+      dynamics: f.dynamics,
+      ...(side?.tags?.length ? { tags: side.tags } : {}),
     }
   }
 

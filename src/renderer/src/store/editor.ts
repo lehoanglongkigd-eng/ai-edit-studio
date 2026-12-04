@@ -15,7 +15,7 @@ enablePatches()
 setAutoFreeze(true)
 
 export type Panel = 'media' | 'audio' | 'sfx' | 'text' | 'color' | 'stickers' | 'templates' | 'effects' | 'transitions' | 'brand' | 'styles' | 'ai'
-export type DialogName = null | 'autoEdit' | 'styles' | 'export' | 'settings'
+export type DialogName = null | 'autoEdit' | 'styles' | 'export' | 'settings' | 'textFix'
 /** 'editor' = trang dựng (hoặc trang chủ) · 'script' = trang Kịch bản & Voice */
 export type ViewName = 'editor' | 'script'
 /** Mở hộp Dựng với thư mục dự án + kịch bản chọn sẵn (từ trang Kịch bản & Voice) */

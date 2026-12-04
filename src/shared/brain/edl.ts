@@ -33,6 +33,10 @@ export const GraphicSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('endcard'), text: z.string().optional(), logo: z.boolean() }),
   /** thanh tít kiểu bản tin (khối màu brand + dòng phụ) */
   z.object({ kind: z.literal('lowerthird'), title: z.string(), sub: z.string().optional() }),
+  /** khung tít kiểu thời sự / hóng biến: nhãn đỏ (VD «CHẤN ĐỘNG») đè lên hộp trắng viền đậm chữ đỏ */
+  z.object({ kind: z.literal('newscard'), kicker: z.string().optional(), headline: z.string() }),
+  /** chữ tóm ý 2 dòng: dòng 1 trắng viền đen, dòng 2 màu chính to hơn (dòng 1 có "|" thì tự tách) */
+  z.object({ kind: z.literal('punch'), line1: z.string(), line2: z.string().optional() }),
 ])
 export type Graphic = z.infer<typeof GraphicSchema>
 export type GraphicKind = Graphic['kind']
@@ -44,6 +48,8 @@ export const EdlArollSchema = z.object({
   src: SrcSchema,
   /** phóng cố định (punch-in) 1..1.4 */
   zoom: z.number().min(1).max(1.4).optional(),
+  /** nhân âm lượng tiếng gốc (cân lời thật ngang giọng AI) */
+  gain: z.number().min(0).max(4).optional(),
   why: z.string().optional(),
 })
 export type EdlAroll = z.infer<typeof EdlArollSchema>
@@ -88,10 +94,13 @@ export const EdlGraphicSchema = z.object({
 })
 export type EdlGraphic = z.infer<typeof EdlGraphicSchema>
 
-export const FxKindSchema = z.enum(['punch-in', 'flash', 'shake', 'whoosh', 'pop', 'swoosh', 'riser', 'riser-short', 'hit', 'boom', 'cine-hit', 'bass-drop', 'ding', 'punch'])
+export const FxKindSchema = z.enum(['punch-in', 'flash', 'shake', 'whoosh', 'pop', 'swoosh', 'riser', 'riser-short', 'hit', 'boom', 'cine-hit', 'bass-drop', 'ding', 'punch', 'whoosh-deep', 'tape-stop', 'glitch', 'heartbeat', 'drum-roll'])
 export type FxKind = z.infer<typeof FxKindSchema>
 /** fx là tiếng (SFX) — id trùng id trong src/shared/sfx.ts */
-export const SOUND_FX: readonly FxKind[] = ['whoosh', 'pop', 'swoosh', 'riser', 'riser-short', 'hit', 'boom', 'cine-hit', 'bass-drop', 'ding', 'punch']
+export const SOUND_FX: readonly FxKind[] = ['whoosh', 'pop', 'swoosh', 'riser', 'riser-short', 'hit', 'boom', 'cine-hit', 'bass-drop', 'ding', 'punch', 'whoosh-deep', 'tape-stop', 'glitch', 'heartbeat', 'drum-roll']
+/** tiếng mở màn hook (Claude chọn theo không khí hook) */
+export const HOOK_SFX = ['hit', 'boom', 'cine-hit', 'bass-drop', 'whoosh-deep', 'tape-stop', 'glitch', 'heartbeat', 'drum-roll'] as const satisfies readonly FxKind[]
+export type HookSfx = (typeof HOOK_SFX)[number]
 export const isSoundFx = (k: FxKind): boolean => SOUND_FX.includes(k)
 /** riser: tiếng dâng KẾT THÚC đúng điểm neo (bắt đầu sớm bằng độ dài file) */
 export const ENDS_AT_ANCHOR: readonly FxKind[] = ['riser', 'riser-short']

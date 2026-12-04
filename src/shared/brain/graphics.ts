@@ -59,7 +59,19 @@ function stack(ar: AspectRatio, y0: number, heights: number[], gap = 14): number
 }
 
 /** Chiều cao ước lượng của một khối chữ (px@1080) */
-const blockH = (st: TextStyle, lines = 1): number => st.fontSize * st.lineHeight * lines + (st.background ? st.background.padding * 2 : 0)
+const blockH = (st: TextStyle, lines = 1): number => st.fontSize * st.lineHeight * lines + (st.background ? st.background.padding * 2 + (st.background.border?.width ?? 0) : 0)
+
+/** Số dòng ước lượng khi chữ xuống dòng trong bề rộng `maxWidth` (in hoa ≈ 0,58 cỡ chữ mỗi ký tự) */
+const estLines = (ar: AspectRatio, text: string, st: TextStyle): number => Math.max(1, Math.ceil((text.length * st.fontSize * 0.58) / (st.maxWidth * (ar === '9:16' ? 1080 : 1920))))
+
+/** Tách "dòng 1 | dòng 2" (hoặc xuống dòng) → [dòng 1, dòng 2?] */
+export function splitPunch(text: string): [string, string | undefined] {
+  const parts = text
+    .split(/\s*(?:\||\n)\s*/)
+    .map((s) => s.trim())
+    .filter(Boolean)
+  return parts.length >= 2 ? [parts[0], parts.slice(1).join(' ')] : [parts[0] ?? '', undefined]
+}
 
 const clampY = (y: number): number => Math.min(0.92, Math.max(0.08, y))
 
@@ -199,6 +211,10 @@ export function graphicLabel(g: Graphic): string {
       return g.text ? `Màn kết "${short(g.text)}"` : 'Màn kết'
     case 'lowerthird':
       return `Tít "${short(g.title)}"`
+    case 'newscard':
+      return `Khung tít${g.kicker ? ` ${g.kicker.trim()}` : ''} "${short(g.headline)}"`
+    case 'punch':
+      return `Chữ "${short([g.line1, g.line2].filter(Boolean).join(' / '))}"`
   }
 }
 
@@ -427,6 +443,79 @@ export function buildGraphic(g: Graphic, ctx: GraphicContext): TextClip[] {
       const rows = [{ key: 'title' as const, text: title }, ...(sub ? [{ key: 'sub' as const, text: sub }] : [])]
       const ys = stack(ar, y0, rows.map((r) => blockH(st[r.key], lines(r.text, st[r.key].fontSize))), 8)
       rows.forEach((r, i) => parts.push({ text: r.text, kind: 'caption', style: st[r.key], y: ys[i], delay: r.key === 'sub' ? sec(0.2) : 0, animIn: r.key === 'title' ? POP() : FADE(0.18) }))
+      break
+    }
+    case 'newscard': {
+      // khung tít thời sự: hộp trắng viền đậm chữ đỏ + nhãn đỏ đè mép trên (giống tít các kênh hóng biến)
+      const headline = g.headline.trim()
+      const kicker = g.kicker?.trim()
+      const v = ar === '9:16'
+      // có nhãn → hộp tít dày lề hơn để nhãn đè lên phần lề, không che dấu (Ấ, Ằ…) của dòng đầu
+      const headPad = v ? (kicker ? 36 : 26) : kicker ? 30 : 22
+      const st = {
+        head: style(ar, 'caption', {
+          fontFamily: L.head,
+          fontWeight: L.headW,
+          fontSize: v ? sizeFor(headline, 66, 58, headline.length > 70 ? 46 : 52) : sizeFor(headline, 58, 50, 44),
+          lineHeight: 1.16,
+          uppercase: true,
+          color: L.primary,
+          stroke: NO_STROKE,
+          shadow: undefined,
+          maxWidth: v ? 0.8 : 0.58,
+          background: { color: '#FFFFFF', padding: headPad, radius: 26, border: { color: '#1A1A1A', width: 7 }, shadow: { color: 'rgba(0,0,0,0.45)', blur: 18, offsetX: 0, offsetY: 6 } },
+        }),
+        kicker: style(ar, 'caption', {
+          fontFamily: L.head,
+          fontWeight: L.headW,
+          fontSize: v ? 54 : 46,
+          lineHeight: 1.1,
+          uppercase: true,
+          letterSpacing: 1,
+          color: L.onPrimary,
+          stroke: NO_STROKE,
+          shadow: undefined,
+          maxWidth: v ? 0.7 : 0.5,
+          background: { color: L.primary, padding: 14, radius: 14, border: { color: '#FFFFFF', width: 4 }, shadow: { color: 'rgba(0,0,0,0.35)', blur: 10, offsetX: 0, offsetY: 3 } },
+        }),
+      }
+      const rows = [...(kicker ? [{ key: 'kicker' as const, text: kicker }] : []), { key: 'head' as const, text: headline }]
+      // nhãn đè lên mép trên hộp tít (khoảng cách âm) — chỉ lấn vào lề trên của hộp, không chạm dòng chữ
+      const ys = stack(ar, y0, rows.map((r) => blockH(st[r.key], estLines(ar, r.text, st[r.key]))), kicker ? -Math.round(Math.min(blockH(st.kicker) * 0.42, headPad * 0.8)) : 0)
+      // hộp tít trước, nhãn sau → nhãn vẽ đè lên viền hộp
+      const order = rows.map((r, i) => ({ r, y: ys[i] })).sort((a, b) => (a.r.key === 'head' ? -1 : b.r.key === 'head' ? 1 : 0))
+      for (const { r, y } of order) parts.push({ text: r.text, kind: 'caption', style: st[r.key], y, delay: r.key === 'kicker' ? sec(0.12) : 0, animIn: POP() })
+      break
+    }
+    case 'punch': {
+      // chữ tóm ý: dòng 1 trắng viền đen, dòng 2 màu chính (to hơn) hiện trễ một nhịp
+      const [l1, l2] = g.line2?.trim() ? [g.line1.trim(), g.line2.trim()] : splitPunch(g.line1)
+      const v = ar === '9:16'
+      const st = {
+        l1: style(ar, 'title', {
+          fontFamily: L.head,
+          fontWeight: L.headW,
+          fontSize: v ? sizeFor(l1, 76, 66, 54) : sizeFor(l1, 68, 58, 48),
+          lineHeight: 1.1,
+          uppercase: true,
+          color: '#FFFFFF',
+          stroke: { color: '#000000', width: 9 },
+          shadow: SOFT_SHADOW,
+        }),
+        l2: style(ar, 'title', {
+          fontFamily: L.head,
+          fontWeight: L.headW,
+          fontSize: v ? sizeFor(l2 ?? '', 90, 76, 62) : sizeFor(l2 ?? '', 80, 66, 54),
+          lineHeight: 1.08,
+          uppercase: true,
+          color: L.primary,
+          stroke: { color: '#FFFFFF', width: 8 },
+          shadow: SOFT_SHADOW,
+        }),
+      }
+      const rows = [{ key: 'l1' as const, text: l1 }, ...(l2 ? [{ key: 'l2' as const, text: l2 }] : [])].filter((r) => r.text)
+      const ys = stack(ar, y0, rows.map((r) => blockH(st[r.key], estLines(ar, r.text, st[r.key]))), 4)
+      rows.forEach((r, i) => parts.push({ text: r.text, kind: 'title', style: st[r.key], y: ys[i], delay: r.key === 'l2' ? sec(0.15) : 0, animIn: POP() }))
       break
     }
     case 'endcard': {

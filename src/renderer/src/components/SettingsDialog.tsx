@@ -7,18 +7,19 @@ import { editor } from '../store/editor'
 import { Field, Modal, Section, Segmented, Select, Slider, Toggle } from './ui'
 import { UpdateSettings } from './Updates'
 import { REPLICATE_VIDEO_MODELS } from '@shared/replicate-models'
-import { ELEVEN_DEFAULT_MODEL, ELEVEN_MODELS, FPT_VOICES } from '@shared/tts-voices'
-import { playFile } from './VoicePicker'
+import { defaultTts, ELEVEN_MODELS, FPT_VOICES, VBEE_DEFAULT_VOICE, VIETTEL_VOICES, type TtsEngine } from '@shared/tts-voices'
+import { playFile, VbeeTuning } from './VoicePicker'
+import { VbeeVoices } from './templates/VbeeVoices'
 import { saveProject } from '../App'
 import { ClaudeMcpSection, MusicLibrarySection } from './templates/TemplateSettings'
 
-function SecretInput({ name, has, value, onChange }: { name: SecretName; has: boolean; value: string | null | undefined; onChange: (n: SecretName, v: string | null) => void }) {
+function SecretInput({ name, has, value, onChange, placeholder }: { name: SecretName; has: boolean; value: string | null | undefined; onChange: (n: SecretName, v: string | null) => void; placeholder?: string }) {
   return (
     <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
       <input
         className="input"
         type="password"
-        placeholder={has && value === undefined ? '•••••• (đã lưu, mã hoá)' : 'Dán API key…'}
+        placeholder={has && value === undefined ? '•••••• (đã lưu, mã hoá)' : placeholder ?? 'Dán API key…'}
         value={value ?? ''}
         onChange={(e) => onChange(name, e.target.value)}
       />
@@ -212,24 +213,17 @@ export function SettingsDialog() {
           value={P.tts.type}
           onChange={(v) =>
             edit((x) => {
-              x.providers.tts =
-                v === 'system'
-                  ? { type: 'system', voice: '', rate: 1 }
-                  : v === 'openai-compatible'
-                    ? { type: 'openai-compatible', baseUrl: 'https://api.openai.com/v1', model: 'gpt-4o-mini-tts', voice: 'alloy' }
-                    : v === 'fpt'
-                      ? { type: 'fpt', voice: 'banmai', speed: 0 }
-                      : v === 'elevenlabs'
-                        ? { type: 'elevenlabs', voiceId: '', model: ELEVEN_DEFAULT_MODEL }
-                        : { type: 'none' }
+              x.providers.tts = defaultTts(v as TtsEngine)
             })
           }
           options={[
             { value: 'none', label: 'Không' },
+            { value: 'vbee', label: 'Vbee (giọng Việt, khuyên dùng — mọi giọng, nghe mẫu miễn phí)' },
             { value: 'system', label: 'Giọng của máy (offline, miễn phí)' },
             { value: 'fpt', label: 'FPT.AI (giọng Việt)' },
             { value: 'elevenlabs', label: 'ElevenLabs (có mốc từng từ → karaoke chuẩn)' },
             { value: 'openai-compatible', label: 'API tương thích OpenAI' },
+            { value: 'viettel', label: 'Viettel AI (giọng Việt)' },
           ]}
         />
         {P.tts.type === 'fpt' && (
@@ -247,6 +241,43 @@ export function SettingsDialog() {
             <Field label="API key">
               <SecretInput name="fpt" has={s.secrets.fpt} value={secrets.fpt} onChange={setSecret} />
             </Field>
+          </>
+        )}
+        {P.tts.type === 'viettel' && (
+          <>
+            <Field label="Giọng">
+              <Select value={P.tts.voice} onChange={(v) => edit((x) => x.providers.tts.type === 'viettel' && void (x.providers.tts.voice = v))} options={VIETTEL_VOICES} />
+            </Field>
+            <Field label="Tốc độ">
+              <Slider value={P.tts.speed} min={0.8} max={1.2} step={0.1} onChange={(v) => edit((x) => x.providers.tts.type === 'viettel' && void (x.providers.tts.speed = Math.round(v * 10) / 10))} format={(v) => `${v.toFixed(1)}×`} />
+            </Field>
+            <Field label="Token">
+              <SecretInput name="viettel" has={s.secrets.viettel} value={secrets.viettel} onChange={setSecret} placeholder="Dán token Viettel AI…" />
+            </Field>
+            <div className="hint">
+              Đăng ký tài khoản ở <b>viettelai.vn</b> (tặng 50.000 ký tự dùng thử) → lấy token ở <b>viettelai.vn/dashboard/token</b>. Giọng nữ trẻ, hoạt ngôn: <b>Phương Trang</b> (Bắc), <b>Diễm My</b> (Nam) — bấm Nghe thử để chọn. Cảm xúc «Hào hứng» / «Gấp gáp» đọc nhanh hơn.
+            </div>
+          </>
+        )}
+        {P.tts.type === 'vbee' && (
+          <>
+            <Field label="Token">
+              <SecretInput name="vbee" has={s.secrets.vbee} value={secrets.vbee} onChange={setSecret} placeholder="Dán access token Vbee…" />
+            </Field>
+            <Field label="App ID">
+              <SecretInput name="vbeeApp" has={s.secrets.vbeeApp} value={secrets.vbeeApp} onChange={setSecret} placeholder="Dán App ID Vbee…" />
+            </Field>
+            <Field label="Mã giọng">
+              <input className="input" placeholder={VBEE_DEFAULT_VOICE} value={P.tts.voice} onChange={(e) => edit((x) => x.providers.tts.type === 'vbee' && Object.assign(x.providers.tts, { voice: e.target.value.trim(), name: undefined }))} />
+            </Field>
+            <Field label="Tốc độ">
+              <Slider value={P.tts.speed} min={0.5} max={1.5} step={0.05} onChange={(v) => edit((x) => x.providers.tts.type === 'vbee' && void (x.providers.tts.speed = Math.round(v * 20) / 20))} format={(v) => `${v.toFixed(2)}×`} />
+            </Field>
+            <VbeeTuning value={P.tts} onChange={(v) => edit((x) => void (x.providers.tts = v))} />
+            <VbeeVoices value={P.tts} onChange={(v) => edit((x) => void (x.providers.tts = v))} />
+            <div className="hint">
+              Tạo ứng dụng ở <b>studio.vbee.vn/apps</b> → lấy <b>App ID</b> và <b>token</b> (chọn hạn dùng dài hoặc vĩnh viễn), dán vào đây rồi bấm Lưu → bấm ↻ trong danh sách để tải mọi giọng của tài khoản (cả giọng riêng của bạn). Đọc được mọi giọng Vbee; 5 giọng có nhãn «nhanh» đọc câu ngắn gần như tức thì. Có whisper (Nhận dạng giọng nói) thì app nghe lại giọng vừa tạo để phụ đề / tít chạy khớp từng chữ.
+            </div>
           </>
         )}
         {P.tts.type === 'elevenlabs' && (
@@ -298,7 +329,7 @@ export function SettingsDialog() {
             </div>
           </>
         )}
-        {P.tts.type !== 'none' && <TtsTryButton tts={P.tts} unsavedKey={Boolean(secrets.fpt || secrets.elevenlabs || secrets.tts)} />}
+        {P.tts.type !== 'none' && <TtsTryButton tts={P.tts} unsavedKey={Boolean(secrets.fpt || secrets.elevenlabs || secrets.tts || secrets.vbee || secrets.vbeeApp || secrets.viettel)} />}
       </Section>
       <Section title="Xử lý giọng thu sẵn / tách từ video">
         <div className="hint" style={{ marginBottom: 6 }}>

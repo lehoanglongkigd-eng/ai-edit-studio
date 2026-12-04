@@ -26,6 +26,16 @@ export function estimateSpeechSec(text: string, rate = 4.2): number {
 
 export const HOOK_TAIL = 0.35
 export const BODY_VOICE_TAIL = 0.6
+/** ngân sau câu nói cuối của mẫu trước khi vào CTA */
+export const SPEECH_TAIL = 0.25
+/** thân «giọng của mẫu» khi người dùng không đặt thời lượng */
+export const SPEECH_DEFAULT_TOTAL = 30
+
+/** Độ dài thân «giọng của mẫu» nên nhắm tới (giây) — tổng mục tiêu trừ hook & CTA */
+export function speechTarget(totalSec: number | undefined, hookVoiceSec: number, cta: { on: boolean; text?: string }): number {
+  const T = totalSec ?? SPEECH_DEFAULT_TOTAL
+  return Math.max(BODY_MIN, T - Math.max(1.5, hookVoiceSec + HOOK_TAIL) - (cta.on ? ctaLength(cta.text ?? '') : 0) - SPEECH_TAIL)
+}
 export const BODY_MIN = 3
 export const CTA_MIN = 2.5
 export const CTA_MAX = 3.5
@@ -53,7 +63,7 @@ export interface SectionTiming {
 export interface TimingInput {
   /** độ dài voice hook (giây) — chưa tạo voice thì dùng estimateSpeechSec */
   hookVoiceSec: number
-  body: { form: 'music'; durationSec: number } | { form: 'voice'; narrationSec: number; durationSec?: number }
+  body: { form: 'music'; durationSec: number } | { form: 'voice'; narrationSec: number; durationSec?: number } | { form: 'speech'; speechSec: number }
   cta: { on: boolean; text?: string }
   /** nhịp nhạc trên TIMELINE (giây) — có thì điểm chuyển phần bắt vào nhịp; `downbeats` = đầu ô nhịp */
   beats?: number[]
@@ -103,6 +113,15 @@ export function sectionTiming(inp: TimingInput): SectionTiming {
       }
     if (hookEnd > T * 0.5) warnings.push(`Hook dài ${hookEnd.toFixed(1)}s — chiếm hơn nửa video, nên rút gọn lời hook.`)
     return { hook: { start: 0, end: r2(hookEnd) }, body: { start: r2(hookEnd), end: r2(ctaStart) }, cta: ctaLen ? { start: r2(ctaStart), end: r2(T) } : null, total: T, narration: null, warnings }
+  }
+
+  if (inp.body.form === 'speech') {
+    // thân = các đoạn lời của mẫu nối nhau (độ dài do bước chọn lời quyết định)
+    const bodyStart = hookEnd
+    const natural = bodyStart + Math.max(BODY_MIN, inp.body.speechSec) + SPEECH_TAIL
+    const bodyEnd = ctaLen > 0 ? (snap(natural, natural, natural + 0.5, beats, downbeats) ?? natural) : natural
+    const total = bodyEnd + ctaLen
+    return { hook: { start: 0, end: r2(hookEnd) }, body: { start: r2(bodyStart), end: r2(bodyEnd) }, cta: ctaLen ? { start: r2(bodyEnd), end: r2(total) } : null, total: r2(total), narration: null, warnings }
   }
 
   // thân = nhạc + voice đọc tiếp

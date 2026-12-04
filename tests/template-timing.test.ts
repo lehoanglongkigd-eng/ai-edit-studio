@@ -114,7 +114,7 @@ describe('TemplateJobSchema', () => {
     expect(ok.count).toBe(1)
     expect(ok.aspect).toBe('9:16')
     expect(ok.export.on).toBe(true)
-    expect(ok.template.params.mood).toBe('dramatic')
+    expect(ok.template.params.mood).toBe('auto')
     const bad = TemplateJobSchema.safeParse({ sourceFolders: ['/x'], template: { id: 'news', params: { hook: { text: 'Hi hi' }, body: { form: 'music' }, texts: { on: true }, cta: { on: true } } } })
     expect(bad.success).toBe(false)
     const paths = bad.success ? [] : bad.error.issues.map((i) => i.path.join('.'))

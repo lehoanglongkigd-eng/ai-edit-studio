@@ -164,7 +164,7 @@ export function gradeColor(g: Grade | undefined): ColorAdjust | null {
 }
 
 /** Ô mặc định cho từng loại đồ hoạ khi bộ não để 'auto' */
-const defaultSlot = (g: Graphic): GraphicContext['slot'] => (g.kind === 'headline' ? 'top' : g.kind === 'endcard' || g.kind === 'countdown' ? 'middle' : 'lower')
+const defaultSlot = (g: Graphic): GraphicContext['slot'] => (g.kind === 'headline' || g.kind === 'punch' ? 'top' : g.kind === 'endcard' || g.kind === 'countdown' ? 'middle' : 'lower')
 
 /** Ô đồ hoạ có trùng dải mặt người không */
 const slotHitsFace = (slot: GraphicContext['slot'], band: Shot['faceBand']): boolean =>
@@ -281,7 +281,7 @@ export function compileEdl(input: CompileInput): CompileResult {
           sourceIn: us(sIn),
           duration: dur,
           sceneId: sc.sceneId,
-          volume: style.audio.voiceVolume,
+          volume: Math.min(4, style.audio.voiceVolume * (a.gain ?? 1)),
           name: `Host · ${a.lineIds.join(', ') || sc.sceneId}`,
           ai: { generated: true, runId, reason: (a.why ? `A-roll: ${a.why}` : `A-roll: câu ${a.lineIds.join(', ')}`).slice(0, 200) },
         })

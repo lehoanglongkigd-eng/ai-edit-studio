@@ -10,6 +10,7 @@ import { DEFAULT_SETTINGS, type PublicSettings } from '@shared/schema/settings'
 import type { EditingStyle } from '@shared/schema/style'
 import type { LibraryKind } from '@shared/library'
 import { MUSIC_SOURCES } from '@shared/music'
+import { VBEE_VOICES } from '@shared/tts-voices'
 import { SFX_SOURCES } from '@shared/sfx'
 import { BUILTIN_STYLES } from '@shared/styles/builtins'
 import { buildDemoProject } from './demo'
@@ -23,7 +24,7 @@ function mockApi(): StudioApi {
   const lib: Partial<Record<LibraryKind, unknown[]>> = {}
   const settings: PublicSettings = {
     ...structuredClone(DEFAULT_SETTINGS),
-    secrets: { anthropic: false, llm: false, asr: false, tts: false, pexels: false, image: false, vision: false, fpt: false, elevenlabs: false, pixabay: false, replicate: false, audd: false },
+    secrets: { anthropic: false, llm: false, asr: false, tts: false, pexels: false, image: false, vision: false, fpt: false, elevenlabs: false, pixabay: false, replicate: false, audd: false, vbee: false, vbeeApp: false, viettel: false },
   }
   const demoBrain = new URLSearchParams(location.search).has('brain')
   const desktopOnly = (): never => {
@@ -193,12 +194,21 @@ function mockApi(): StudioApi {
       },
     },
     voice: {
-      options: async () => ({ system: [{ name: 'Linh', lang: 'vi_VN' }], keys: { fpt: false, elevenlabs: false, tts: false }, settings: settings.providers.tts }),
+      options: async () => ({ system: [{ name: 'Linh', lang: 'vi_VN' }], keys: { fpt: false, elevenlabs: false, tts: false, vbee: false, viettel: false }, settings: settings.providers.tts }),
       preview: async () => desktopOnly(),
       manifest: async (folder) => ({ dir: `${folder}/03_Voice/AI`, tts: null, items: [] }),
       generate: async () => desktopOnly(),
       elevenList: async () => ({ voices: [], error: 'Chỉ có trong ứng dụng desktop.' }),
       elevenAdd: async () => desktopOnly(),
+      vbeeList: async () => ({ voices: VBEE_VOICES, fromAccount: false, error: 'Bản xem thử: danh sách giọng mẫu.' }),
+      demo: async () => desktopOnly(),
+      // bản xem thử: đặc điểm giả theo mã (để thử sắp xếp / nhãn trên giao diện)
+      demoTraits: async (url) => {
+        const h = [...url].reduce((a, c) => (a * 31 + c.charCodeAt(0)) >>> 0, 7)
+        const female = /female/.test(url)
+        return { f0: female ? 200 + (h % 90) : 110 + (h % 40), spread: 2 + ((h >> 3) % 50) / 10, brightness: 0.3 + ((h >> 5) % 30) / 100, voiced: 0.6 }
+      },
+      fileTraits: async () => desktopOnly(),
     },
     ...mockTemplateApis(),
     music: {

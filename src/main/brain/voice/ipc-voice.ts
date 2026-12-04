@@ -9,7 +9,7 @@ import { ipcMain } from 'electron'
 import { IPC, type ProgressEvent, type VoiceGenerateRequest, type VoiceGenerateResult, type VoiceManifestInfo, type VoiceOptions } from '@shared/ipc'
 import type { TtsProvider } from '@shared/schema/settings'
 import type { VoiceEmotion } from '@shared/tts-voices'
-import { buildTts } from '../../ai/providers/registry'
+import { buildTts, localWhisper, ttsKeys } from '../../ai/providers/registry'
 import { listSystemVoices } from '../../ai/providers/speech'
 import type { TtsClient } from '../../ai/providers/types'
 import type { FfmpegBins } from '../../media/ffmpeg'
@@ -25,6 +25,10 @@ export function ttsMissingReason(cfg: TtsProvider): string {
       return 'Chưa chọn giọng AI — chọn giọng ở ô «Giọng AI» hoặc Cài đặt AI → Giọng đọc.'
     case 'fpt':
       return 'Giọng FPT.AI cần API key — dán ở Cài đặt AI → Giọng đọc.'
+    case 'vbee':
+      return cfg.voice.trim() ? 'Giọng Vbee cần token + App ID — dán ở Cài đặt AI → Giọng đọc.' : 'Chưa chọn giọng Vbee.'
+    case 'viettel':
+      return cfg.voice.trim() ? 'Giọng Viettel AI cần token — dán ở Cài đặt AI → Giọng đọc.' : 'Chưa chọn giọng Viettel AI.'
     case 'elevenlabs':
       return cfg.voiceId ? 'Giọng ElevenLabs cần API key — dán ở Cài đặt AI → Giọng đọc.' : 'Chưa nhập Voice ID ElevenLabs.'
     case 'openai-compatible':
@@ -34,10 +38,11 @@ export function ttsMissingReason(cfg: TtsProvider): string {
   }
 }
 
-async function resolveTts(cfg: TtsProvider | null, b: FfmpegBins): Promise<{ cfg: TtsProvider; tts: TtsClient }> {
+/** `align`: nghe lại giọng vừa tạo bằng whisper để lấy mốc từng chữ (tạo voice thật; nghe thử thì không cần) */
+async function resolveTts(cfg: TtsProvider | null, b: FfmpegBins, align = false): Promise<{ cfg: TtsProvider; tts: TtsClient }> {
   const settings = await loadSettings()
   const use = cfg ?? settings.providers.tts
-  const tts = await buildTts(use, await secretSnapshot(), b).catch(() => null)
+  const tts = await buildTts(use, await secretSnapshot(), b, { asr: align ? localWhisper(settings, b) : null }).catch(() => null)
   if (!tts) throw new Error(ttsMissingReason(use))
   return { cfg: use, tts }
 }
@@ -49,7 +54,7 @@ export function registerVoiceIpc(h: { bins(): Promise<FfmpegBins>; runs: Map<str
     const system = await listSystemVoices().catch(() => [])
     return {
       system,
-      keys: { fpt: Boolean(secret('fpt')), elevenlabs: Boolean(secret('elevenlabs')), tts: Boolean(secret('tts')) },
+      keys: ttsKeys(secret),
       settings: settings.providers.tts,
     }
   })
@@ -80,7 +85,7 @@ export function registerVoiceIpc(h: { bins(): Promise<FfmpegBins>; runs: Map<str
     }
     try {
       const b = await h.bins()
-      const { cfg, tts } = await resolveTts(r.tts, b)
+      const { cfg, tts } = await resolveTts(r.tts, b, true)
       const dir = voiceAiDir(resolve(r.projectFolder))
       allowPath(dir)
       send(0, `Giọng ${tts.voice} · ${r.lines.length} câu`)

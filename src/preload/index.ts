@@ -118,6 +118,10 @@ const api: StudioApi = {
     manifest: inv(IPC.voiceManifest),
     generate: inv(IPC.voiceGenerate),
     elevenList: inv(IPC.voiceElevenList),
+    vbeeList: inv(IPC.voiceVbeeList),
+    demo: inv(IPC.voiceDemo),
+    demoTraits: inv(IPC.voiceDemoTraits),
+    fileTraits: inv(IPC.voiceFileTraits),
     elevenAdd: inv(IPC.voiceElevenAdd),
   },
   music: {

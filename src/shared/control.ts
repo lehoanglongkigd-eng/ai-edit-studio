@@ -16,7 +16,7 @@ export type Region = z.infer<typeof RegionSchema>
 
 export const ControlParams = {
   status: z.object({}),
-  scanSource: z.object({ folder: z.string(), sheet: z.boolean().default(true) }),
+  scanSource: z.object({ folder: z.string(), sheet: z.boolean().default(true), withSpeech: z.boolean().default(false) }),
   listVoices: z.object({ search: z.string().optional(), region: RegionSchema.optional() }),
   listMusic: z.object({ mood: MusicMoodSchema.optional() }),
   createVideos: TemplateJobSchema,
@@ -36,6 +36,8 @@ export interface ControlStatus {
   version: string
   /** đã kết nối Claude (API key) để chấm đoạn hay / chọn cảm xúc */
   claude: boolean
+  /** đã cài nhận lời nói (whisper.cpp) → dùng được thân «giọng của mẫu» (body.form "speech") */
+  speech?: boolean
   tts: { engine: string; voice: string; ok: boolean; problem?: string }
   music: { tracks: number; byMood: Record<MusicMood, number>; online: boolean }
   jobs: { running: number; queued: number }
@@ -44,7 +46,8 @@ export interface ControlStatus {
 
 export interface SourceScan {
   folder: string
-  files: { name: string; kind: 'video' | 'image' | 'audio'; durationSec?: number; width?: number; height?: number }[]
+  /** speech: lời nói nghe được trong clip (withSpeech) — «giây–giây: lời» nối bằng « | » */
+  files: { name: string; kind: 'video' | 'image' | 'audio'; durationSec?: number; width?: number; height?: number; speech?: string }[]
   totals: { video: number; image: number; audio: number; durationSec: number }
   /** contact sheet: vài khung mỗi clip ghép một ảnh — để Claude NHÌN footage; legend[i] = chú thích ô thứ i */
   sheet?: { mime: 'image/jpeg'; base64: string; legend: string[] }

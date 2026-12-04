@@ -19,7 +19,7 @@
  */
 import { z } from 'zod'
 
-export const SCHEMA_VERSION = '1.3.0'
+export const SCHEMA_VERSION = '1.4.0'
 
 /** Mốc thời gian (µs), số nguyên ≥ 0 */
 export const TimeUs = z.number().int().min(0)
@@ -347,7 +347,16 @@ export const TextStyleSchema = z.object({
     .object({ color: z.string(), blur: z.number().min(0), offsetX: z.number(), offsetY: z.number() })
     .optional(),
   background: z
-    .object({ color: z.string(), padding: z.number().min(0), radius: z.number().min(0) })
+    .object({
+      color: z.string(),
+      padding: z.number().min(0),
+      radius: z.number().min(0),
+      // ── v1.4: khung tít kiểu thời sự ──
+      /** Viền hộp nền (px@1080) */
+      border: z.object({ color: z.string(), width: z.number().min(0) }).optional(),
+      /** Bóng đổ của hộp nền (khác `shadow` là bóng của chữ) */
+      shadow: z.object({ color: z.string(), blur: z.number().min(0), offsetX: z.number(), offsetY: z.number() }).optional(),
+    })
     .optional(),
   /** Karaoke: tô màu từng từ theo mốc lời đọc */
   highlight: z.object({ color: z.string() }).optional(),

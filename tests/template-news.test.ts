@@ -149,7 +149,7 @@ describe('planner Thời sự → trình dựng', () => {
     const timing = sectionTiming({ hookVoiceSec: 3.04, body: p.body.form === 'music' ? { form: 'music', durationSec: p.durationSec! } : { form: 'voice', narrationSec: 14, durationSec: p.durationSec }, cta: p.cta, beats, downbeats })
     const music = { entry: { id: 'mus1', path: '/m/news.mp3', name: 'news.mp3', kind: 'audio', role: 'music', durationSec: 120, hasAudio: true, codes: [] } as MediaEntry, window: { mode: 'peak' as const, segments: [{ in: 20, out: 20 + timing.total }], fadeInSec: 0.1, fadeOutSec: 1.5, endsNaturally: false } }
     const job = TemplateJobSchema.parse({ sourceFolders: ['/src'], template: { id: 'news', params: p } })
-    const plan = planNews({ job, params: p, jobId: 'j', variant, seed: 11 * variant, clips, media, hook: { entry: hook, text: p.hook.text }, body: body ? { entry: body, text: p.body.form === 'voice' ? p.body.narration : '' } : null, music, timing, beats, used: shared?.used ?? new Map(), hookUsed: shared?.hookUsed ?? new Set() })
+    const plan = planNews({ job, params: p, mood: p.mood === 'auto' ? 'dramatic' : p.mood, jobId: 'j', variant, seed: 11 * variant, clips, media, hook: { entry: hook, text: p.hook.text }, body: body ? { entry: body, text: p.body.form === 'voice' ? p.body.narration : '' } : null, music, timing, beats, used: shared?.used ?? new Map(), hookUsed: shared?.hookUsed ?? new Set() })
     const r = compileEdl({ edl: plan.edl, spec: plan.spec, index: plan.index, style: BUILTIN_STYLES[0], runId: 't', projectName: 'Tin' })
     return { plan, r, timing }
   }

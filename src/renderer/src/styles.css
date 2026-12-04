@@ -2703,6 +2703,16 @@ label.check {
   color: var(--accent);
   opacity: 0.8;
 }
+.qt-card {
+  margin-top: 8px;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--panel-2);
+}
+.qt-card .chip-set {
+  align-items: center;
+}
 .qt-voices {
   margin-top: 8px;
   padding: 8px;
@@ -2947,6 +2957,88 @@ label.check {
   width: 20px;
   height: 20px;
 }
+.job-edit {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-left: 2px;
+  padding: 2px 7px;
+  border-radius: 5px;
+  border: 1px solid var(--accent);
+  background: transparent;
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.job-edit:hover {
+  background: var(--accent);
+  color: #fff;
+}
+.job-tip {
+  font-size: 11px;
+  color: var(--muted);
+  margin-top: 5px;
+}
+
+/* ───────── Sửa chữ hàng loạt ───────── */
+.tf-bar {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.tf-bar .input {
+  flex: 1;
+  min-width: 0;
+}
+.tf-opts {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin: 8px 0;
+}
+.tf-list {
+  /* cao cố định: lọc bớt dòng không làm hộp thoại co lại / nhảy chỗ */
+  height: min(52vh, 460px);
+  overflow-y: auto;
+  border: 1px solid var(--border-2);
+  border-radius: 8px;
+  padding: 4px;
+}
+.tf-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 0;
+}
+.tf-row .input {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+}
+.tf-time {
+  flex: none;
+  width: 58px;
+  font-variant-numeric: tabular-nums;
+  font-size: 11.5px;
+  color: var(--accent);
+  background: none;
+  border: none;
+  cursor: pointer;
+  text-align: left;
+}
+.tf-kind {
+  flex: none;
+  width: 52px;
+  font-size: 10.5px;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.3px;
+}
+.tf-kind.title,
+.tf-kind.caption {
+  color: var(--warn);
+}
 .job-actions {
   display: flex;
   justify-content: flex-end;
@@ -3020,4 +3112,97 @@ label.check {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* ───────── Duyệt giọng Vbee ───────── */
+.vb-bar {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  flex-wrap: wrap;
+  margin-bottom: 6px;
+}
+.vb-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 5px;
+  height: 230px;
+  overflow: auto;
+  align-content: start;
+}
+.vb-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 7px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: var(--panel-2);
+  cursor: pointer;
+  min-width: 0;
+}
+.vb-row:hover {
+  border-color: var(--border-strong, var(--accent));
+}
+.vb-row.on {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.vb-play {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: 1px solid var(--border);
+  background: var(--panel);
+  color: var(--text);
+  cursor: pointer;
+}
+.vb-play:hover:not(:disabled) {
+  background: var(--accent);
+  color: #fff;
+}
+.vb-play:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+.vb-main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.vb-main b {
+  font-size: 12px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.vb-main span {
+  font-size: 10.5px;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.vb-tag {
+  font-size: 9.5px !important;
+  font-weight: 600;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  color: var(--muted) !important;
+}
+.vb-tag.sweet {
+  background: #ff5c8a22;
+  border-color: #ff5c8a66;
+  color: #ff7aa0 !important;
+}
+.vb-tag.like {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent) !important;
 }
