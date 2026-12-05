@@ -1080,6 +1080,31 @@ textarea,
   direction: rtl;
   max-width: 420px;
 }
+.whisper-setup {
+  display: grid;
+  gap: 6px;
+  margin-top: 6px;
+}
+.whisper-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.whisper-err {
+  display: flex;
+  gap: 5px;
+  align-items: flex-start;
+  color: var(--warn);
+}
+.whisper-err > svg {
+  flex: 0 0 auto;
+  margin-top: 2px;
+}
+.whisper-ok {
+  color: var(--ok);
+  margin-top: 6px;
+}
 .progress {
   height: 6px;
   border-radius: 4px;

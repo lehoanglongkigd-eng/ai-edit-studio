@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { basename, dirname, join, resolve } from 'node:path'
-import { app, BrowserWindow, dialog, ipcMain, shell, type IpcMainInvokeEvent } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, net, shell, type IpcMainInvokeEvent } from 'electron'
 import { newId } from '@shared/ids'
 import { localStamp } from '@shared/time'
 import {
@@ -43,7 +43,8 @@ import { statsFromCutTimes } from '@shared/styles/learn'
 import { generateFootageAsset, redoScene, runDirector, synthesizeVoice, type DirectorDeps } from './ai/director'
 import { buildProviders } from './ai/providers/registry'
 import { readScriptFile, readScriptVariants } from './ai/script'
-import { detectWhisperCpp } from './ai/providers/whisper-detect'
+import { detectWhisperCpp, findWhisperBinary, findWhisperModel, setWhisperHome } from './ai/providers/whisper-detect'
+import { createWhisperInstaller, freeBytes, probeWhisper, VC_REDIST_URL } from './ai/whisper-install'
 import { testClaude } from './ai/claude-check'
 import { APP_NAME } from '@shared/app'
 import { copyStyleFromVideo } from './ai/copystyle'
@@ -99,7 +100,39 @@ export function abortRuns(): void {
   for (const c of runs.values()) c.abort()
   runs.clear()
   proxyQueue?.stop()
+  // đang tải model → dừng; file .part còn lại, lần sau bấm cài thì tải tiếp
+  whisperSetup.cancel()
 }
+
+/** nơi app tự cài whisper.cpp: Windows %LOCALAPPDATA%\NSV Edit\whisper (không để model 874 MB trong Roaming), máy khác userData/whisper */
+function whisperRoot(): string {
+  const local = process.platform === 'win32' ? process.env.LOCALAPPDATA : ''
+  return local ? join(local, APP_NAME, 'whisper') : join(app.getPath('userData'), 'whisper')
+}
+
+/** 0.7.2 — nút «Tự cài nhận lời nói»: tải whisper.cpp (Windows) + model, xong bật luôn trong Cài đặt AI */
+const whisperSetup = createWhisperInstaller({
+  deps: () => ({
+    root: whisperRoot(),
+    platform: process.platform,
+    arch: process.arch,
+    // net.fetch đi theo proxy của hệ thống (mạng công ty)
+    fetch: (url, init) => net.fetch(url, { ...init, cache: 'no-store' }),
+    probe: probeWhisper,
+    findBinary: () => findWhisperBinary(),
+    findModel: () => findWhisperModel(),
+    freeBytes,
+  }),
+  emit: (e) => {
+    for (const w of BrowserWindow.getAllWindows()) if (!w.isDestroyed()) w.webContents.send(IPC.whisperEvent, e)
+  },
+  onInstalled: async (r) => {
+    const cur = await loadSettings()
+    const language = cur.providers.asr.type === 'whisper-cpp' ? cur.providers.asr.language || 'vi' : 'vi'
+    await updateSettings({ settings: { ...cur, providers: { ...cur.providers, asr: { type: 'whisper-cpp', binaryPath: r.binaryPath, modelPath: r.modelPath, language } } } })
+    console.log(`[whisper-install] đã bật nhận lời nói: ${r.binaryPath} · ${r.modelPath}`)
+  },
+})
 
 function allowProjectAssets(p: Project, file: string | null): void {
   if (file) allowPath(dirname(file))
@@ -189,6 +222,7 @@ const brainHelpers: BrainIpcHelpers = { bins, cached, eyeLooker, allowProjectAss
 const heavy = limiter(3)
 
 export function registerIpc(): void {
+  setWhisperHome(whisperRoot())
   registerLibraryIpc()
   registerBrainIpc(brainHelpers)
   registerMusicIpc(bins)
@@ -612,6 +646,10 @@ export function registerIpc(): void {
     (await readScriptVariants(path)).map((v) => ({ title: v.title, scenes: v.scenes, columns: v.columns })),
   )
   ipcMain.handle(IPC.asrDetect, async () => detectWhisperCpp())
+  ipcMain.handle(IPC.whisperStatus, () => whisperSetup.status())
+  ipcMain.handle(IPC.whisperInstall, () => whisperSetup.install())
+  ipcMain.handle(IPC.whisperCancel, () => whisperSetup.cancel())
+  ipcMain.handle(IPC.whisperVcRedist, () => shell.openExternal(VC_REDIST_URL))
   ipcMain.handle(IPC.testClaude, (_e, key?: string, model?: string) => testClaude(key, model))
   ipcMain.handle(IPC.copyStyle, async (_e, src: string, baseStyleId?: string): Promise<CopyStyleResult> => {
     const [settings, styles, b] = await Promise.all([loadSettings(), listStyles(), bins()])

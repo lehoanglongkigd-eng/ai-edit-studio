@@ -236,6 +236,35 @@ export interface ProgressEvent {
   level: 'info' | 'warn' | 'error'
 }
 
+/** 0.7.2 — tự cài nhận lời nói (whisper.cpp + model) */
+export interface WhisperPlan {
+  /** found = đã có trên máy · download = app tự tải (Windows) · brew = Mac cần `brew install whisper-cpp` · unsupported = tự cài tay */
+  binary: { status: 'found' | 'download' | 'brew' | 'unsupported'; path?: string; mb?: number }
+  model: { status: 'found' | 'download'; path?: string; name?: string; mb?: number; doneMB?: number }
+  /** còn phải tải (MB) */
+  downloadMB: number
+  build: string
+}
+
+export interface WhisperInstallEvent {
+  state: 'idle' | 'running' | 'done' | 'error'
+  step?: 'plan' | 'binary' | 'check' | 'model' | 'save'
+  received?: number
+  total?: number
+  bytesPerSec?: number
+  message?: string
+  /** cancel · vcredist (Windows thiếu bộ Visual C++) · brew · disk · network · corrupt · broken · unsupported */
+  code?: string
+  binaryPath?: string
+  modelPath?: string
+}
+
+export interface WhisperStatus {
+  plan: WhisperPlan
+  /** lượt cài gần nhất (đang chạy / lỗi / xong) */
+  progress: WhisperInstallEvent
+}
+
 export interface AutoEditResult {
   runId: string
   project: Project
@@ -686,6 +715,14 @@ export interface StudioApi {
     copyStyle(path: string, baseStyleId?: string): Promise<CopyStyleResult>
     /** Tìm whisper.cpp + model đã cài trên máy (null nếu không có) */
     detectWhisper(): Promise<{ binaryPath: string; modelPath: string } | null>
+    /** 0.7.2 — việc cần làm để có nhận lời nói + lượt cài đang chạy */
+    whisperStatus(): Promise<WhisperStatus>
+    /** tự cài whisper.cpp + model rồi lưu vào Cài đặt; kết quả cũng báo qua onWhisperInstall */
+    installWhisper(): Promise<WhisperInstallEvent>
+    cancelWhisperInstall(): Promise<void>
+    onWhisperInstall(cb: (e: WhisperInstallEvent) => void): () => void
+    /** mở trang tải bộ Microsoft Visual C++ (whisper.cpp trên Windows cần) */
+    openVcRedist(): Promise<void>
     onProgress(cb: (e: ProgressEvent) => void): () => void
     /** 0.5 — quét thư mục dự án: AI hiểu được gì (kịch bản, lần quay, B-roll, clip mẫu, file bị bỏ qua) */
     projectScan(folder: string, scriptPath?: string, scriptVariant?: number): Promise<ProjectScanResult>
@@ -844,6 +881,11 @@ export const IPC = {
   proxyReady: 'media:proxyReady',
   scriptVariants: 'ai:scriptVariants',
   asrDetect: 'ai:asrDetect',
+  whisperStatus: 'whisper:status',
+  whisperInstall: 'whisper:install',
+  whisperCancel: 'whisper:cancel',
+  whisperEvent: 'whisper:event',
+  whisperVcRedist: 'whisper:vcredist',
   aiOriginal: 'project:aiOriginal',
   describeMedia: 'ai:describeMedia',
   redoScene: 'ai:redoScene',

@@ -264,7 +264,7 @@ export function registerBrainIpc(h: BrainIpcHelpers): void {
     if (!best) warnings.push('Chưa thấy file kịch bản (.xlsx/.docx) có cột lời thoại trong thư mục này.')
     if (!counts.host && (!speech || speech.host + speech.auto > 0)) warnings.push('Chưa nhận ra file quay host nào — đặt các file host vào thư mục 02_Quay-Host (hoặc tên có chữ "host").')
     const asr = settings.providers.asr
-    if (asr.type === 'none') warnings.push('Chưa cài nhận lời nói (whisper.cpp) trong Cài đặt AI — app sẽ không nghe được lời host để chọn lần quay.')
+    if (asr.type === 'none') warnings.push('Chưa cài nhận lời nói (whisper.cpp) — app sẽ không nghe được lời host để chọn lần quay. Bấm «Tự cài nhận lời nói» trong Cài đặt AI.')
     const key = await claudeKey(settings)
     const dir = directorConfig(settings)
     const videos = index.media.filter((m) => m.kind === 'video' && m.role !== 'music').length

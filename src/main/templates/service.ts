@@ -335,7 +335,7 @@ export async function scanSource(folder: string, sheet: boolean, withSpeech = fa
           return [] as TranscriptChunk[]
         })
         if (tr === null) {
-          if (!closed) warnings.push('Chưa cài nhận lời nói (whisper.cpp) trong Cài đặt AI → không trích được lời trong clip.')
+          if (!closed) warnings.push('Chưa cài nhận lời nói (whisper.cpp) → không trích được lời trong clip. Mở app, bấm «Tự cài nhận lời nói» (Cài đặt AI hoặc Mẫu nhanh).')
           return
         }
         if (closed) continue

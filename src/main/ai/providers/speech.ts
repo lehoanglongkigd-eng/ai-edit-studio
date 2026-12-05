@@ -87,7 +87,8 @@ interface WhisperCppJson {
 
 /** Model whisper.cpp → preset DTW (mốc từ chính xác theo attention) */
 export function dtwPreset(modelPath: string): string | null {
-  const m = /ggml-(tiny|base|small|medium|large-v1|large-v2|large-v3-turbo|large-v3)(\.en)?\.bin$/i.exec(basename(modelPath))
+  // bản lượng tử hoá (-q8_0, -q5_0…) cùng kiến trúc với bản gốc → cùng preset
+  const m = /ggml-(tiny|base|small|medium|large-v1|large-v2|large-v3-turbo|large-v3)(\.en)?(?:-q\d(?:_\d|_k)?)?\.bin$/i.exec(basename(modelPath))
   return m ? `${m[1].toLowerCase().replace(/-/g, '.')}${m[2] ? '.en' : ''}` : null
 }
 

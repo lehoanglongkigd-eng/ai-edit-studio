@@ -6,6 +6,7 @@ import { api, cleanError } from '../api'
 import { editor } from '../store/editor'
 import { Field, Modal, Section, Segmented, Select, Slider, Toggle } from './ui'
 import { UpdateSettings } from './Updates'
+import { WhisperSetup } from './WhisperSetup'
 import { REPLICATE_VIDEO_MODELS } from '@shared/replicate-models'
 import { defaultTts, ELEVEN_MODELS, FPT_VOICES, VBEE_DEFAULT_VOICE, VIETTEL_VOICES, type TtsEngine } from '@shared/tts-voices'
 import { playFile, VbeeTuning } from './VoicePicker'
@@ -184,6 +185,16 @@ export function SettingsDialog() {
             { value: 'openai-compatible', label: 'API tương thích OpenAI' },
           ]}
         />
+        {(P.asr.type === 'none' || (P.asr.type === 'whisper-cpp' && (!P.asr.binaryPath || !P.asr.modelPath))) && (
+          <WhisperSetup
+            onInstalled={(_s, r) =>
+              edit((x) => {
+                const language = x.providers.asr.type === 'whisper-cpp' ? x.providers.asr.language || 'vi' : 'vi'
+                x.providers.asr = { type: 'whisper-cpp', binaryPath: r.binaryPath, modelPath: r.modelPath, language }
+              })
+            }
+          />
+        )}
         {P.asr.type === 'whisper-cpp' && (
           <>
             <Field label="File chạy">

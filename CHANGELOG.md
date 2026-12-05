@@ -3,6 +3,21 @@
 Mỗi lần phát hành, thêm một mục `## [x.y.z] — ngày` ở trên cùng. Nội dung mục đó được đăng làm
 ghi chú phát hành trên GitHub và hiện trong app của người dùng ("Có gì mới").
 
+## [0.7.2] — 2026-12-05
+**Tự cài nhận lời nói (whisper.cpp) bằng một nút bấm.**
+
+- **Nút «Tự cài nhận lời nói»** ở Cài đặt AI, ở Mẫu nhanh (thân «Giọng của mẫu») và ở Dựng video bằng AI:
+  - Windows: app tự tải whisper.cpp và model tiếng Việt large-v3-turbo (tổng khoảng 883 MB), cài vào máy rồi bật luôn. Không phải tự giải nén hay gõ đường dẫn.
+  - Mac: app hướng dẫn chạy `brew install whisper-cpp`, sau đó tự tải model.
+  - Máy đã có whisper.cpp thì chỉ cần bấm «Bật».
+- **Tải an toàn**:
+  - Có thanh tiến độ, tốc độ, thời gian còn lại và nút Huỷ.
+  - Mạng rớt hoặc tắt app giữa chừng thì lần sau tải tiếp phần còn lại.
+  - File tải về được kiểm mã sha256. App kiểm chỗ trống ổ đĩa trước khi tải.
+  - Đóng hộp thoại thì app vẫn tải tiếp.
+- **Windows thiếu bộ Microsoft Visual C++**: app báo ngay sau khi tải chương trình (9 MB), trước khi tải model, và có nút «Tải bộ VC++».
+- Model nhận lời bản q8_0 chạy nhanh hơn trên máy không có card đồ hoạ, độ chính xác gần như bản gốc 1,6 GB.
+
 ## [0.7.1] — 2026-12-04
 **Sửa lỗi văng app trên Windows, lỗi giọng Vbee «400 Bad Request».**
 

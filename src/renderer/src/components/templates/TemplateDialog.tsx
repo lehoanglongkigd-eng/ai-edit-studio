@@ -20,6 +20,7 @@ import { useJobs } from '../../store/jobs'
 import { useLibrary } from '../../store/library'
 import { Modal, Segmented, Toggle } from '../ui'
 import { playFile, stopPlayback, useVoiceOptions, VoicePicker } from '../VoicePicker'
+import { WhisperSetup } from '../WhisperSetup'
 import { ElevenVoices } from './ElevenVoices'
 import { EstimateBar } from './EstimateBar'
 
@@ -251,7 +252,7 @@ export function TemplateDialog({ top, onClose }: { top: ReactNode; onClose(): vo
       }
     if (est.timing.error) out.push(est.timing.error)
     if (est.spread?.error) out.push(est.spread.error)
-    if (speechNoWhisper) out.push('Thân «Giọng của mẫu» cần nhận lời nói (whisper.cpp) — cài ở Cài đặt → AI → Nhận lời nói.')
+    if (speechNoWhisper) out.push('Thân «Giọng của mẫu» cần nhận lời nói (whisper.cpp) — bấm «Tự cài nhận lời nói» ở mục Thân.')
     return out
   }, [job, est, speechNoWhisper])
 
@@ -470,9 +471,12 @@ export function TemplateDialog({ top, onClose }: { top: ReactNode; onClose(): vo
                 App nghe lời nói trong từng clip, {hasClaude ? 'Claude chọn các đoạn hay nhất nối tiếp hook' : 'chọn các đoạn lời rõ nhất (kết nối Claude để AI chọn đoạn hay)'} — giữ nguyên tiếng thật, nhạc nền nhỏ dưới lời, hook không lặp cảnh đã dùng.
               </div>
               {speechNoWhisper && (
-                <div className="hint qt-problem" style={{ marginTop: 4 }}>
-                  <AlertTriangle size={12} /> Chưa cài nhận lời nói (whisper.cpp) — vào Cài đặt → AI → Nhận lời nói.
-                </div>
+                <>
+                  <div className="hint qt-problem" style={{ marginTop: 4 }}>
+                    <AlertTriangle size={12} /> Chưa cài nhận lời nói (whisper.cpp) — bấm nút dưới, app tự tải và cài.
+                  </div>
+                  <WhisperSetup onInstalled={(s) => setSettings(s)} />
+                </>
               )}
             </>
           )}

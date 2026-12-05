@@ -13,6 +13,12 @@ export interface WhisperCppFound {
 
 const BIN_NAMES = process.platform === 'win32' ? ['whisper-cli.exe', 'whisper-cpp.exe', 'whisper.exe'] : ['whisper-cli', 'whisper-cpp']
 
+let home: string | null = null
+/** thư mục app tự cài whisper.cpp (bin/ + models/ — nút «Tự cài nhận lời nói») → tìm ở đây trước */
+export function setWhisperHome(dir: string | null): void {
+  home = dir
+}
+
 /** Ưu tiên model chính xác mà vẫn nhanh cho tiếng Việt */
 const MODEL_RANK = ['large-v3-turbo', 'large-v3', 'large-v2', 'large', 'medium', 'small', 'base', 'tiny']
 
@@ -20,12 +26,13 @@ function binDirs(): string[] {
   const env = (process.env.PATH ?? '').split(delimiter).filter(Boolean)
   // app mở từ Finder/Dock không có PATH của shell → thêm các thư mục cài đặt thường gặp
   const extra = process.platform === 'win32' ? [] : ['/opt/homebrew/bin', '/usr/local/bin', join(homedir(), '.local', 'bin'), join(homedir(), 'whisper.cpp', 'build', 'bin')]
-  return [...new Set([...extra, ...env])]
+  return [...new Set([...(home ? [join(home, 'bin')] : []), ...extra, ...env])]
 }
 
 function modelDirs(): string[] {
   const h = homedir()
   return [
+    ...(home ? [join(home, 'models')] : []),
     join(h, '.cache', 'whisper.cpp'),
     join(h, '.cache', 'whisper'),
     join(h, 'whisper.cpp', 'models'),

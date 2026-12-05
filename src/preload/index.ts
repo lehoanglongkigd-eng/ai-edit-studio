@@ -1,7 +1,7 @@
 /** Cầu nối an toàn: chỉ lộ các hàm trong StudioApi cho renderer qua window.studio */
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import type { JobState } from '@shared/templates/job'
-import { IPC, type EyeProgress, type MusicDownload, type ProxyEvent, type ProgressEvent, type RasterJob, type StudioApi, type UpdateStatus } from '@shared/ipc'
+import { IPC, type EyeProgress, type MusicDownload, type ProxyEvent, type ProgressEvent, type RasterJob, type StudioApi, type UpdateStatus, type WhisperInstallEvent } from '@shared/ipc'
 
 const inv =
   <A extends unknown[], R>(ch: string) =>
@@ -96,6 +96,11 @@ const api: StudioApi = {
     testClaude: inv(IPC.testClaude),
     copyStyle: inv(IPC.copyStyle),
     detectWhisper: inv(IPC.asrDetect),
+    whisperStatus: inv(IPC.whisperStatus),
+    installWhisper: inv(IPC.whisperInstall),
+    cancelWhisperInstall: inv(IPC.whisperCancel),
+    onWhisperInstall: sub<WhisperInstallEvent>(IPC.whisperEvent),
+    openVcRedist: inv(IPC.whisperVcRedist),
     onProgress: sub<ProgressEvent>(IPC.aiProgress),
     projectScan: inv(IPC.projectScan),
     quickScript: inv(IPC.quickScript),

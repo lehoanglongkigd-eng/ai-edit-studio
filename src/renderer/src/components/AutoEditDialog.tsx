@@ -14,6 +14,7 @@ import { editor, useEditor, type AutoEditPreset } from '../store/editor'
 import { Modal, Segmented, Toggle } from './ui'
 import { effectiveTts, useVoiceOptions, VoicePicker } from './VoicePicker'
 import { TemplateDialog } from './templates/TemplateDialog'
+import { WhisperSetup } from './WhisperSetup'
 
 const STAGE_WEIGHT: Record<string, [number, number]> = {
   ingest: [0, 0.1],
@@ -341,7 +342,6 @@ export function AutoEditDialog() {
   const [variants, setVariants] = useState<ScriptVariantInfo[]>([])
   const [variant, setVariant] = useState(0)
   const [settings, setSettings] = useState<PublicSettings | null>(null)
-  const [whisper, setWhisper] = useState<{ binaryPath: string; modelPath: string } | null | undefined>(undefined)
   const progressRef = useRef<HTMLDivElement>(null)
   const [folders, setFolders] = useState<string[]>([])
   const [files, setFiles] = useState<string[]>([])
@@ -682,17 +682,6 @@ export function AutoEditDialog() {
   // nhiều clip quay có lời mà chưa bật nhận dạng giọng nói → AI không biết câu nào ở clip nào
   const talkingClips = voices.filter((v) => voiceInfo[v]?.isVideo && voiceInfo[v]?.hasAudio && (voiceInfo[v]?.speechRatio ?? 0) >= 0.05).length
   const needAsr = voiceMode === 'files' && arollOn && talkingClips >= 2 && settings?.providers.asr.type === 'none'
-  useEffect(() => {
-    if (needAsr && whisper === undefined) void api.ai.detectWhisper().then(setWhisper, () => setWhisper(null))
-  }, [needAsr, whisper])
-  const enableWhisper = async (): Promise<void> => {
-    if (!settings || !whisper) return
-    const { secrets: _has, ...cur } = settings
-    void _has
-    const r = await api.settings.update({ settings: { ...cur, providers: { ...cur.providers, asr: { type: 'whisper-cpp', binaryPath: whisper.binaryPath, modelPath: whisper.modelPath, language: 'vi' } } } })
-    setSettings(r)
-    editor().notify('Đã bật nhận dạng giọng nói (whisper.cpp) — AI sẽ chọn đúng câu, đúng lần quay theo kịch bản', 'success')
-  }
 
   const modeBar = (
     <>
@@ -1115,13 +1104,8 @@ export function AutoEditDialog() {
                       <div className="hint" style={{ marginTop: 2 }}>
                         Bạn thêm {talkingClips} clip có lời nhưng chưa bật nhận dạng giọng nói, nên AI không biết câu nào nằm ở clip nào và sẽ ghép các clip theo thứ tự tên file (kể cả lần quay hỏng, quay lại). Bật để AI chọn đúng câu, đúng lần quay tốt nhất theo kịch bản.
                       </div>
-                      {whisper ? (
-                        <button className="btn sm primary" style={{ marginTop: 6 }} onClick={() => void enableWhisper()}>
-                          Bật whisper.cpp (đã có trên máy)
-                        </button>
-                      ) : whisper === null ? (
-                        <div className="hint">Chưa thấy whisper.cpp trên máy — cài rồi chọn trong Cài đặt AI → Nhận dạng giọng nói.</div>
-                      ) : null}
+                      {/* đã có trên máy → bật ngay; chưa có → app tự tải + cài (Windows), Mac hướng dẫn brew */}
+                      <WhisperSetup onInstalled={(s) => setSettings(s)} />
                     </div>
                   </div>
                 </div>

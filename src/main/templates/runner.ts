@@ -121,7 +121,7 @@ interface Running {
   ctrl: AbortController
 }
 
-const NO_ASR = 'Chưa cài nhận lời nói (whisper.cpp) — vào Cài đặt AI → Nhận lời nói, hoặc chọn thân «Chỉ nhạc» / «Nhạc + giọng AI».'
+const NO_ASR = 'Chưa cài nhận lời nói (whisper.cpp) — bấm «Tự cài nhận lời nói» trong Mẫu nhanh hoặc Cài đặt AI, hoặc chọn thân «Chỉ nhạc» / «Nhạc + giọng AI».'
 
 export class JobQueue {
   private jobs = new Map<string, JobState>()

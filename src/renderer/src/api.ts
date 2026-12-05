@@ -3,6 +3,7 @@
  * sẽ dùng bản GIẢ LẬP với dự án mẫu để phát triển/duyệt UI nhanh.
  */
 import { mockTemplateApis } from './lib/mock-jobs'
+import { mockWhisperApis } from './lib/mock-whisper'
 import { mediaUrl, type AutoEditResult, type OpenedProject, type ProgressEvent, type RecoveryItem, type StudioApi, type UpdateStatus } from '@shared/ipc'
 import { resolveAssetPath } from '@shared/paths'
 import type { Asset } from '@shared/schema/project'
@@ -146,7 +147,8 @@ function mockApi(): StudioApi {
       restore: async () => desktopOnly(),
       exportBrain: async () => null,
     },
-    settings: { get: async () => settings, update: async () => settings },
+    // như IPC thật: mỗi lần trả một bản sao (React thấy thay đổi khi bản giả lập sửa cài đặt)
+    settings: { get: async () => structuredClone(settings), update: async () => structuredClone(settings) },
     ai: {
       autoEdit: async (req): Promise<AutoEditResult> => {
         const runId = req.runId ?? 'run_demo'
@@ -168,6 +170,7 @@ function mockApi(): StudioApi {
       testClaude: async () => ({ ok: false, message: 'Chỉ có trên bản desktop.' }),
       copyStyle: async () => desktopOnly(),
       detectWhisper: async () => null,
+      ...mockWhisperApis(settings),
       onProgress: (cb) => {
         progressSubs.add(cb)
         return () => progressSubs.delete(cb)
