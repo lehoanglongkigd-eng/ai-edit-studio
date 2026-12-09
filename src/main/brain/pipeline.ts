@@ -3,6 +3,7 @@
  * → bộ não (Claude agent hoặc offline) → EDL → trình dựng → màu → QA → báo cáo. Lưu <dự án>/brain/*.json.
  * Mọi dịch vụ nặng được tiêm vào (cache ở phía gọi) để test chạy bằng dịch vụ giả.
  */
+import type { SampleMusicPick } from '../sample/apply'
 import { mkdir, readFile, readdir, stat } from 'node:fs/promises'
 import { basename, extname, join, resolve } from 'node:path'
 import type { Edl } from '@shared/brain/edl'
@@ -15,7 +16,8 @@ import type { BrandKit } from '@shared/library'
 import type { Asset, AssetEye, Project } from '@shared/schema/project'
 import type { TtsProvider } from '@shared/schema/settings'
 import type { EditingStyle } from '@shared/schema/style'
-import type { AsrClient, TtsClient } from '../ai/providers/types'
+import type { AsrClient, FootageClient, TtsClient } from '../ai/providers/types'
+import { fillGaps, fillWithAi } from './fill-ai'
 import type { FfmpegBins } from '../media/ffmpeg'
 import { kindFromExt, scanMediaFolderDetailed } from '../media/probe'
 import { finishEdit } from './finish'
@@ -101,6 +103,8 @@ export function framesFor(index: MediaIndex, bins: FfmpegBins, tmpDir: string, p
 
 export interface BrainDeps {
   bins: FfmpegBins
+  /** «Edit theo mẫu»: nhạc theo mẫu đã chọn (canh đoạn bùng nổ sau khi dựng) */
+  sampleMusic?: SampleMusicPick | null
   cache: CacheFn
   /** thư mục tạm (cache/tmp) */
   tmpDir: string
@@ -112,6 +116,8 @@ export interface BrainDeps {
   asr: AsrClient | null
   /** giọng AI đọc câu chưa có tiếng (null = chưa cấu hình / không dùng) */
   tts?: TtsClient | null
+  /** nguồn footage đã bật (Replicate, ComfyUI, ảnh AI, stock…) — cảnh thiếu hình thì tạo / tìm để lấp; rỗng = không */
+  footage?: FootageClient[]
   /** cấu hình của giọng `tts` (ghi vào manifest voice AI) */
   ttsCfg?: TtsProvider
   apiKey: string | null
@@ -377,7 +383,7 @@ export async function runBrainEdit(input: BrainInput, deps: BrainDeps): Promise<
       if (vs.still.length)
         warn(
           wantTts && !deps.tts
-            ? `${vs.still.length} câu chưa có tiếng và chưa cấu hình giọng AI (Cài đặt AI → Giọng đọc) — các cảnh này chỉ có B-roll + chữ.`
+            ? `${vs.still.length} câu chưa có tiếng và chưa cấu hình giọng AI (Cài đặt → Giọng đọc) — các cảnh này chỉ có B-roll + chữ.`
             : `${vs.still.length} câu chưa có tiếng (${vs.still.slice(0, 6).join(', ')}) — các cảnh này chỉ có B-roll + chữ.`,
         )
     }
@@ -437,6 +443,38 @@ export async function runBrainEdit(input: BrainInput, deps: BrainDeps): Promise<
     for (const n of edl.notes) warn(n)
     lap('think')
 
+    // ───────── 5b. THIẾU HÌNH → AI TẠO / TÌM FOOTAGE (nguồn đã bật trong Cài đặt: Replicate, ComfyUI, stock…) ─────────
+    if (deps.footage?.some((f) => f.source !== 'placeholder') && req.generateFootage && style.footage.autoGenerate !== false) {
+      const pre = runCompile(edl)
+      const gaps = fillGaps(pre.problems, (id) => {
+        const sp = pre.scenes.find((s) => s.sceneId === id)
+        return sp ? sp.start / 1e6 : undefined
+      })
+      if (gaps.length) {
+        stage = 'footage'
+        check()
+        const r = await fillWithAi(gaps, spec, edl, index, {
+          footage: deps.footage,
+          probe: deps.probe,
+          apiKey: deps.apiKey,
+          promptModel: deps.director.shotModel,
+          stylePrompt: style.footage.generationStyle,
+          aspect: req.aspectRatio,
+          outDir: join(input.projectDir, BRAIN_DIR, 'ai-footage'),
+          ...(spec.title ? { topic: spec.title } : {}),
+          signal: deps.signal,
+          say: (m) => say(-1, m),
+        })
+        for (const e of r.errors.slice(0, 4)) warn(`Tạo footage AI lỗi: ${e}`)
+        if (r.added.length) {
+          edl = r.edl
+          index.hash = indexHash(index.media)
+          say(1, `AI lấp hình ${r.added.length}/${gaps.length} cảnh thiếu B-roll (${[...new Set(r.added.map((a) => a.provider.split(':')[0]))].join(', ')})`)
+        }
+        lap('footage')
+      }
+    }
+
     // ───────── 6–8. DỰNG → MÀU → KIỂM TRA → BÁO CÁO & LƯU ─────────
     stage = 'assemble'
     const costUsd = (): number => Math.round(meter.usd * 10000) / 10000
@@ -446,6 +484,7 @@ export async function runBrainEdit(input: BrainInput, deps: BrainDeps): Promise<
         bins: deps.bins,
         probe: deps.probe,
         sfx: deps.sfx,
+        sampleMusic: deps.sampleMusic,
         signal: deps.signal,
         say: (st, p, m) => {
           stage = st

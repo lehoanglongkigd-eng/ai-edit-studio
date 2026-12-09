@@ -12,6 +12,7 @@ import { usePreviewResolver } from '../lib/proxy'
 import { fxSource } from '../lib/audioFx'
 import { MediaPool, drawFrame, syncMedia } from '../lib/compositor'
 import { editor, useEditor } from '../store/editor'
+import { SafeZoneControls, SafeZoneOverlay, useSafeZone } from './SafeZones'
 import { Stage } from './Stage'
 import { IconButton, Segmented } from './ui'
 
@@ -45,7 +46,23 @@ export function Player() {
   const proxyQueued = useEditor((s) => (s.proxyMode !== 'off' ? s.proxyQueued : 0))
   const proxyView = useEditor((s) => s.proxyView)
   const total = projectDuration(project)
-  const [guides, setGuides] = useState(false)
+  const [guides, setGuides] = useState(() => {
+    try {
+      return localStorage.getItem('nsv.safeZone.on') === '1'
+    } catch {
+      return false
+    }
+  })
+  const toggleGuides = (): void => {
+    setGuides(!guides)
+    try {
+      localStorage.setItem('nsv.safeZone.on', guides ? '0' : '1')
+    } catch {
+      // bỏ qua
+    }
+  }
+  const [zone, setZone] = useSafeZone(project.settings.aspectRatio)
+  const playhead = useEditor((s) => (guides ? s.playhead : 0))
   const W = project.settings.width
   const H = project.settings.height
   const wrapRef = useRef<HTMLDivElement>(null)
@@ -159,8 +176,7 @@ export function Player() {
             style={{ width: box.w, height: box.h, display: 'block' }}
           />
           <Stage width={box.w} height={box.h} />
-          {guides && project.settings.aspectRatio === '9:16' && <div className="safe-guide" style={{ left: '6%', right: '16%', top: '9%', bottom: '22%' }} title="Vùng an toàn TikTok/Reels" />}
-          {guides && project.settings.aspectRatio === '16:9' && <div className="safe-guide" style={{ left: '5%', right: '5%', top: '5%', bottom: '5%' }} />}
+          {guides && <SafeZoneOverlay project={project} zone={zone} playhead={playhead} playing={playing} />}
         </div>
       </div>
       <div className="player-bar">
@@ -173,7 +189,8 @@ export function Player() {
           <IconButton icon={<SkipForward size={15} />} title="Tiến 1 khung (→)" onClick={() => step(1)} />
         </div>
         <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: 6 }}>
-          <IconButton icon={<Scan size={15} />} title="Vùng an toàn" active={guides} onClick={() => setGuides(!guides)} />
+          <IconButton icon={<Scan size={15} />} title="Khung an toàn TikTok / Shorts / Reels / Facebook / YouTube" active={guides} onClick={toggleGuides} />
+          {guides && <SafeZoneControls project={project} zone={zone} onZone={setZone} />}
           <Segmented<AspectRatio>
             value={project.settings.aspectRatio}
             onChange={(ar) => apply(`Đổi tỉ lệ ${ar}`, (d) => setAspectRatio(d, ar))}

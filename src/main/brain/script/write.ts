@@ -222,7 +222,7 @@ const clean = (d: z.infer<typeof OutDocSchema>): ScriptDoc =>
   })
 
 async function ask<T>(schema: z.ZodType<T>, content: Block[], o: WriteOptions, effort: 'low' | 'medium' | 'high'): Promise<{ out: T; costUsd: number; model: string }> {
-  if (!o.apiKey && !process.env.ANTHROPIC_API_KEY) throw new Error('Viết kịch bản cần kết nối Claude — dán API key ở Cài đặt AI (Kết nối Claude).')
+  if (!o.apiKey && !process.env.ANTHROPIC_API_KEY) throw new Error('Viết kịch bản cần kết nối Claude — dán API key ở Cài đặt → Cài đặt AI → Claude.')
   const client = claudeClient(o.apiKey)
   const fmt = zodOutputFormat(schema)
   const meter = new UsageMeter()

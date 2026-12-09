@@ -61,10 +61,10 @@ function buildAttribution(code: TrackLicense['code'], title: string, creator: st
 }
 
 /** Chuyển một kết quả API → bài dùng được (null nếu giấy phép không cho dùng thương mại + chỉnh sửa, thiếu link…) */
-export function toOpenverseTrack(r: OvResult): OpenverseTrack | null {
+export function toOpenverseTrack(r: OvResult, category: 'music' | 'sound_effect' = 'music'): OpenverseTrack | null {
   const code = (r.license ?? '').toLowerCase() as TrackLicense['code']
   if (!KEEP.has(code) || !r.id || !r.url || !/^https?:\/\//i.test(r.url) || r.mature) return null
-  if (r.category && r.category !== 'music') return null
+  if (r.category && r.category !== category) return null
   const title = (r.title ?? '').trim() || `Openverse ${r.id.slice(0, 8)}`
   const creator = r.creator?.trim() || undefined
   const landingUrl = r.foreign_landing_url || undefined
@@ -86,24 +86,28 @@ function withTimeout(signal: AbortSignal | undefined, ms: number): AbortSignal {
  */
 export async function searchOpenverse(
   what: MusicMood | { queries: string[] },
-  opts: { fetchImpl?: typeof fetch; minSec?: number; pageSize?: number; signal?: AbortSignal } = {},
+  opts: { fetchImpl?: typeof fetch; minSec?: number; maxSec?: number; pageSize?: number; signal?: AbortSignal; category?: 'music' | 'sound_effect' } = {},
 ): Promise<OpenverseTrack[]> {
   const doFetch = opts.fetchImpl ?? fetch
   const pageSize = Math.max(1, Math.min(20, Math.round(opts.pageSize ?? 20)))
   const minSec = opts.minSec ?? 0
+  const category = opts.category ?? 'music'
   const out: OpenverseTrack[] = []
   const seen = new Set<string>()
   const queries = typeof what === 'string' ? MOOD_QUERIES[what].slice(0, 2) : what.queries.map((q) => q.trim()).filter(Boolean).slice(0, 3)
   for (const q of queries) {
-    const url = `${API}?${new URLSearchParams({ q, license: [...KEEP].join(','), license_type: 'commercial', category: 'music', page_size: String(pageSize) })}`
+    // SFX: Freesound trên Openverse để trống `category` → lọc theo nguồn thay vì category (lọc category thì ra rỗng)
+    const filter: Record<string, string> = category === 'sound_effect' ? { source: 'freesound' } : { category }
+    const url = `${API}?${new URLSearchParams({ q, license: [...KEEP].join(','), license_type: 'commercial', ...filter, page_size: String(pageSize) })}`
     const res = await doFetch(url, { headers: { 'User-Agent': UA, Accept: 'application/json' }, signal: withTimeout(opts.signal, 20000) })
     if (res.status === 429) throw new Error('Openverse đang giới hạn lượt tìm — thử lại sau ít phút')
     if (!res.ok) throw new Error(`Openverse lỗi HTTP ${res.status}`)
     const j = (await res.json()) as { results?: OvResult[] }
     for (const r of j.results ?? []) {
-      const t = toOpenverseTrack(r)
+      const t = toOpenverseTrack(r, category)
       if (!t || seen.has(t.id)) continue
       if (minSec > 0 && t.durationSec !== undefined && t.durationSec < minSec) continue
+      if (opts.maxSec && t.durationSec !== undefined && t.durationSec > opts.maxSec) continue
       seen.add(t.id)
       out.push(t)
     }

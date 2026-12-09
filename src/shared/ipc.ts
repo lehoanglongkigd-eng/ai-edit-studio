@@ -3,7 +3,8 @@
  * Renderer chỉ gọi qua `window.studio` (contextBridge) — không có quyền Node trực tiếp.
  */
 import type { AspectRatio, Asset, AudioFxType, AssetEye, AssetKind, AssetMeta, Clip, ColorAdjust, MusicRights, Project, WordTiming } from './schema/project'
-import type { PublicSettings, SettingsUpdate, TtsProvider } from './schema/settings'
+import type { AppSettings, PublicSettings, SecretName, SettingsUpdate, TtsProvider } from './schema/settings'
+import type { AiHealth } from './ai-health'
 import type { EditingStyle } from './schema/style'
 import type { ObservedStats } from './styles/learn'
 import type { BrandKit, LibraryKind } from './library'
@@ -206,11 +207,15 @@ export interface AutoEditRequest {
   quickScript?: string
   /** 0.5.1 — lời dặn cách edit cho lần dựng này (Claude đạo diễn làm theo) */
   editNotes?: string
+  /** 0.8 — nhạc ưu tiên (Edit theo mẫu; app tự đặt, không phải lựa chọn trên giao diện) */
+  preferMusicPath?: string
 }
 
 export interface MontageOptions {
   /** file nhạc (bỏ trống = tự tìm file nhạc trong thư mục media) */
   musicPath?: string
+  /** vào bài nhạc từ giây này (Edit theo mẫu: canh đoạn bùng nổ đúng giây như mẫu); 0 = từ đầu */
+  musicInSec?: number
   /** độ dài mong muốn (giây); 0/bỏ trống = tự chọn theo nội dung & nhạc */
   durationSec?: number
   /** gợi ý chủ đề (vd "nấu bò kho") — AI vẫn tự xem hiểu clip */
@@ -257,6 +262,15 @@ export interface WhisperInstallEvent {
   code?: string
   binaryPath?: string
   modelPath?: string
+}
+
+/** Bộ nhớ đệm (userData/cache) */
+export interface CacheUsage {
+  /** toàn bộ cache (kể cả proxy) */
+  bytes: number
+  /** phần dọn được (phân tích, ảnh thu nhỏ, sóng âm, file tạm…) */
+  clearable: number
+  files: number
 }
 
 export interface WhisperStatus {
@@ -588,6 +602,80 @@ export interface MusicDownload {
   sfx?: boolean
 }
 
+/** 0.8 — «Edit theo mẫu»: học kiểu edit từ clip mẫu và/hoặc câu lệnh */
+export interface SampleRequest {
+  runId: string
+  /** clip mẫu trên máy (tối đa 5); own = clip của bạn (được dùng âm thanh gốc); link = tải từ link TikTok / YouTube */
+  files: { path: string; own: boolean; link?: string; title?: string }[]
+  prompt?: string
+  /** tên mẫu (bỏ trống = tên clip đầu) */
+  name?: string
+  /** kiểu edit làm nền (bỏ trống = kiểu đầu tiên) */
+  baseStyleId?: string
+}
+
+export interface SampleProgress {
+  runId: string
+  step: 'probe' | 'cuts' | 'color' | 'audio' | 'claude' | 'build' | 'done'
+  /** 0..1 */
+  progress: number
+  message: string
+}
+
+export interface SampleResult {
+  /** kiểu edit mới (CHƯA lưu — người dùng xem lại rồi bấm «Lưu mẫu») */
+  style: EditingStyle
+  changes: string[]
+  usedClaude: boolean
+  costUsd: number
+  warnings: string[]
+}
+
+/** tải clip mẫu từ link TikTok / YouTube (yt-dlp) — install = người dùng đã đồng ý cài công cụ tải video */
+export interface SampleLinkRequest {
+  runId: string
+  url: string
+  install: boolean
+}
+export interface SampleLinkProgress {
+  runId: string
+  stage: 'install' | 'update' | 'download'
+  /** 0..1 */
+  progress: number
+  message: string
+}
+export interface SampleLinkResult {
+  path: string
+  title: string
+  durationSec: number
+  url: string
+}
+
+/** một mặt chữ Google Fonts đã tải (renderer đăng ký FontFace) */
+export interface GoogleFontFace {
+  family: string
+  /** đường dẫn tuyệt đối file woff2 */
+  path: string
+  weight: string
+  style: 'normal' | 'italic'
+  unicodeRange?: string
+}
+
+export interface SampleAssetRequest {
+  runId: string
+  /** kiểu edit có `sample` (bản nháp đang xem lại hoặc đã lưu) */
+  style: EditingStyle
+  /** khoá tài nguyên người dùng đã tick (AssetNeed.key) */
+  keys: string[]
+}
+
+export interface SampleAssetProgress {
+  runId: string
+  key: string
+  state: 'start' | 'done' | 'failed'
+  message: string
+}
+
 export interface CopyStyleResult {
   style: EditingStyle
   changes: string[]
@@ -613,10 +701,18 @@ export interface StudioApi {
     onSaveAndClose(cb: () => void): () => void
     /** Đóng cửa sổ ngay (sau khi đã lưu) */
     closeNow(): void
+    /** 0.8 — bấm đóng cửa sổ khi đang ở timeline → về trang chủ (kiểu CapCut) thay vì thoát app */
+    onGoHome(cb: () => void): () => void
+    /** hỏi lưu (hộp thoại của hệ điều hành) trước khi `action` — VD «về trang chủ» */
+    askSave(action: string): Promise<'save' | 'discard' | 'cancel'>
     /** Mở thư mục nhật ký (nsv-edit.log) — gửi cho người hỗ trợ khi app lỗi / văng */
     openLogs(): Promise<void>
     /** Ghi lỗi giao diện vào nhật ký của main */
     logError(text: string): void
+    /** Cài đặt → Hiệu năng: dung lượng bộ nhớ đệm */
+    cacheUsage(): Promise<CacheUsage>
+    /** Dọn phần bộ nhớ đệm làm lại được → số byte đã giải phóng */
+    clearCache(): Promise<number>
   }
   update: {
     status(): Promise<UpdateStatus>
@@ -711,8 +807,23 @@ export interface StudioApi {
     scriptVariants(path: string): Promise<ScriptVariantInfo[]>
     /** Kiểm tra kết nối Claude (key mới dán hoặc key đã lưu) */
     testClaude(apiKey?: string, model?: string): Promise<{ ok: boolean; message: string }>
+    /** 0.8 — gọi thật mọi AI đã cấu hình (lệnh miễn phí / gần như miễn phí) + liên kết giữa chúng. Truyền bản nháp Cài đặt để kiểm tra trước khi lưu */
+    health(req?: AiHealthRequest): Promise<AiHealth>
     /** Copy style từ video mẫu → kiểu edit mới (đã lưu). Có Claude thì phân tích cả chữ/sticker/màu/chuyển cảnh */
     copyStyle(path: string, baseStyleId?: string): Promise<CopyStyleResult>
+    /** 0.8 — «Edit theo mẫu»: học từ clip mẫu / câu lệnh → kiểu edit có khối `sample` (chưa lưu) */
+    analyzeSample(req: SampleRequest): Promise<SampleResult>
+    cancelSample(runId: string): Promise<void>
+    onSampleProgress(cb: (p: SampleProgress) => void): () => void
+    /** tải tài nguyên của mẫu (nhạc miễn phí giống mẫu, SFX, phông) — chỉ gọi sau khi người dùng đồng ý */
+    fetchSampleAssets(req: SampleAssetRequest): Promise<{ style: EditingStyle; warnings: string[] }>
+    onSampleAssetProgress(cb: (p: SampleAssetProgress) => void): () => void
+    /** công cụ tải video từ link (yt-dlp) đã cài chưa + dung lượng cài */
+    sampleLinkStatus(): Promise<{ installed: boolean; supported: boolean; sizeMB: number }>
+    fetchSampleLink(req: SampleLinkRequest): Promise<SampleLinkResult>
+    onSampleLinkProgress(cb: (p: SampleLinkProgress) => void): () => void
+    /** xoá clip tải từ link (không phải clip của bạn) khi đóng màn «Edit theo mẫu» */
+    discardSampleLinks(paths: string[]): Promise<void>
     /** Tìm whisper.cpp + model đã cài trên máy (null nếu không có) */
     detectWhisper(): Promise<{ binaryPath: string; modelPath: string } | null>
     /** 0.7.2 — việc cần làm để có nhận lời nói + lượt cài đang chạy */
@@ -832,6 +943,10 @@ export interface StudioApi {
     exportBrand(kit: BrandKit): Promise<string | null>
     /** Claude đọc file guideline PDF → bản nháp bộ nhận diện (chưa lưu) */
     brandFromPdf(path: string): Promise<{ kit: BrandKit; logoNotes: string[] }>
+    /** phông Google Fonts đã tải (mọi mặt chữ) */
+    googleFonts(): Promise<GoogleFontFace[]>
+    /** tải một họ phông Google (chỉ phông có dấu tiếng Việt) — chỉ gọi khi người dùng đồng ý; trả tên họ phông */
+    downloadGoogleFont(family: string): Promise<string>
   }
   render: {
     exportVideo(req: ExportRequest): Promise<{ outPath: string }>
@@ -857,7 +972,11 @@ export const IPC = {
   appSetDirty: 'app:setDirty',
   appSaveAndClose: 'app:saveAndClose',
   appCloseNow: 'app:closeNow',
+  appGoHome: 'app:goHome',
+  appAskSave: 'app:askSave',
   appOpenLogs: 'app:openLogs',
+  appCacheUsage: 'app:cacheUsage',
+  appClearCache: 'app:clearCache',
   appLogError: 'app:logError',
   updateStatus: 'update:status',
   updateCheck: 'update:check',
@@ -946,7 +1065,19 @@ export const IPC = {
   musicCheckRights: 'music:checkRights',
   musicDownloaded: 'music:downloaded',
   testClaude: 'ai:testClaude',
+  aiHealth: 'ai:health',
   copyStyle: 'ai:copyStyle',
+  sampleAnalyze: 'sample:analyze',
+  sampleCancel: 'sample:cancel',
+  sampleProgress: 'sample:progress',
+  sampleAssets: 'sample:assets',
+  sampleLinkStatus: 'sample:linkStatus',
+  sampleLink: 'sample:link',
+  sampleLinkProgress: 'sample:linkProgress',
+  sampleLinkDiscard: 'sample:linkDiscard',
+  libGoogleFonts: 'library:googleFonts',
+  libDownloadGoogleFont: 'library:downloadGoogleFont',
+  sampleAssetProgress: 'sample:assetProgress',
   projectScan: 'brain:projectScan',
   quickScript: 'brain:quickScript',
   createStandardProject: 'brain:createStandardProject',
@@ -984,3 +1115,9 @@ export const IPC = {
   controlInstall: 'control:install',
   controlUninstall: 'control:uninstall',
 } as const
+
+/** Kiểm tra kết nối AI: bản nháp Cài đặt + khoá mới dán chưa lưu (null = đã xoá); bỏ trống = dùng bản đã lưu */
+export interface AiHealthRequest {
+  settings?: AppSettings
+  secrets?: Partial<Record<SecretName, string | null>>
+}

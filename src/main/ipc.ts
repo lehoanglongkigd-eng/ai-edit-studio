@@ -1,9 +1,10 @@
 /** Đăng ký toàn bộ kênh IPC (renderer → main) */
-import { cached } from './cache'
+import { cached, cachedByKey } from './cache'
+import { cacheUsage, clearCache } from './cache-admin'
 import { createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
-import { basename, dirname, join, resolve } from 'node:path'
+import { copyFile, mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { basename, dirname, extname, join, resolve } from 'node:path'
 import { app, BrowserWindow, dialog, ipcMain, net, shell, type IpcMainInvokeEvent } from 'electron'
 import { newId } from '@shared/ids'
 import { localStamp } from '@shared/time'
@@ -28,15 +29,26 @@ import {
   type ReferenceAnalysis,
   type CopyStyleResult,
   type RelinkResult,
+  type SampleProgress,
+  type SampleAssetProgress,
+  type SampleAssetRequest,
+  type GoogleFontFace,
+  type SampleLinkProgress,
+  type SampleLinkRequest,
+  type SampleLinkResult,
+  type SampleRequest,
+  type SampleResult,
   type ScriptVariantInfo,
   type TalkingScan,
   type VoiceRegenRequest,
   type VoiceSourceInfo,
+  type AiHealthRequest,
 } from '@shared/ipc'
+import type { AiHealth } from '@shared/ai-health'
 import { resolveAssetPath } from '@shared/paths'
 import { EYE_VERSION } from '@shared/eye'
 import { ProjectSchema, validateProjectIntegrity, type AssetEye, type AudioFxType, type Project } from '@shared/schema/project'
-import type { SettingsUpdate } from '@shared/schema/settings'
+import { AppSettingsSchema, type SecretName, type SettingsUpdate } from '@shared/schema/settings'
 import { EditingStyleSchema, type EditingStyle } from '@shared/schema/style'
 import { BUILTIN_STYLES } from '@shared/styles/builtins'
 import { statsFromCutTimes } from '@shared/styles/learn'
@@ -46,8 +58,18 @@ import { readScriptFile, readScriptVariants } from './ai/script'
 import { detectWhisperCpp, findWhisperBinary, findWhisperModel, setWhisperHome } from './ai/providers/whisper-detect'
 import { createWhisperInstaller, freeBytes, probeWhisper, VC_REDIST_URL } from './ai/whisper-install'
 import { testClaude } from './ai/claude-check'
+import { checkAiHealth } from './ai/health'
+import { listVbeeVoices } from './ai/providers/vbee-voices'
+import { listElevenVoices } from './ai/providers/eleven-voices'
 import { APP_NAME } from '@shared/app'
 import { copyStyleFromVideo } from './ai/copystyle'
+import { analyzeSamples } from './sample'
+import { applySample, musicInPoint } from './sample/apply'
+import { fetchSampleAssets } from './sample/assets'
+import { downloadGoogleFont, listGoogleFonts } from './sample/fonts-google'
+import { googleFontsDir, prepareSampleMusic, sampleAssetDeps, samplesDir } from './sample/services'
+import { fetchLinkClip, installYtdlp, ytdlpAsset, ytdlpInstalled, type YtdlpDeps } from './sample/ytdlp'
+import { transcribeHost } from './brain/index/asr-v2'
 import { resolveFfmpeg, type FfmpegBins } from './media/ffmpeg'
 import { runFfmpegCapture } from './media/ffmpeg'
 import { analyzeMotion, analyzeVideo, detectBeats, visionFrames, type MotionAnalysis, type VideoAnalysis } from './media/analyze'
@@ -593,12 +615,34 @@ export function registerIpc(): void {
       if (req.montage?.musicPath) allowPath(dirname(req.montage.musicPath))
       allowPath(projectDir)
       const brandKit = req.brandId ? ((await listLibrary('brands')) as BrandKit[]).find((x) => x.id === req.brandId) ?? null : null
+      // «Edit theo mẫu»: nhạc theo lựa chọn của mẫu chọn TRƯỚC (cắt theo nhịp bài đó); sau khi dựng → hiệu ứng chữ,
+      // nhạc canh đoạn bùng nổ, SFX theo luật, khớp màu như mẫu
+      const sampleMusic = style.sample
+        ? await prepareSampleMusic(style, b, ctrl.signal).catch((err: Error) => {
+            if (ctrl.signal.aborted) throw err
+            send({ runId, stage: 'ingest', progress: 0, message: `Không lấy được nhạc theo mẫu: ${err.message.split('\n')[0]}`, level: 'warn' })
+            return null
+          })
+        : null
+      if (sampleMusic) {
+        allowPath(dirname(sampleMusic.path))
+        send({ runId, stage: 'ingest', progress: 0, message: `Nhạc theo mẫu: ${sampleMusic.note}`, level: 'info' })
+      }
+      const sampleAfterBuild = async (project: Project, warnings: string[]): Promise<void> => {
+        if (!style.sample) return
+        const r = await applySample(project, style, { bins: b, signal: ctrl.signal, probe: (p) => probeMedia(b, p), sfx: (id) => ensureSfx(b, id), music: sampleMusic, runId })
+        if (r.notes.length) send({ runId, stage: 'assemble', progress: 1, message: `Theo mẫu «${style.name}»: ${r.notes.join(', ')}`, level: 'info' })
+        warnings.push(...r.warnings)
+      }
       if (montage) {
         const key = await getSecret('anthropic')
         const llm = settings.providers.llm
         const model = llm.type === 'anthropic' ? llm.model : settings.providers.vision?.type === 'anthropic' ? settings.providers.vision.model : undefined
+        // nhạc theo mẫu: vào bài sao cho đoạn bùng nổ rơi đúng giây như trong mẫu (montage cắt theo nhịp từ điểm đó)
+        const musicInSec = sampleMusic ? musicInPoint(sampleMusic.dropSec, style.sample?.music?.dropSec, sampleMusic.bpm, Infinity) : 0
+        const mreq = sampleMusic && !req.montage?.musicPath ? { ...req, montage: { ...req.montage, musicPath: sampleMusic.path, ...(musicInSec ? { musicInSec } : {}) } } : req
         const { project, warnings } = await runMontage(
-          { req, style, projectDir, runId, brand: brandKit },
+          { req: mreq, style, projectDir, runId, brand: brandKit },
           {
             bins: b,
             signal: ctrl.signal,
@@ -609,6 +653,7 @@ export function registerIpc(): void {
             sfx: (id) => ensureSfx(b, id),
           },
         )
+        await sampleAfterBuild(project, warnings)
         const file = join(projectDir, 'project.json')
         await writeFile(file, JSON.stringify(project, null, 2))
         await writeFile(join(projectDir, 'project.ai-original.json'), JSON.stringify(project))
@@ -617,12 +662,12 @@ export function registerIpc(): void {
         return { runId, project, file, warnings }
       }
       // 0.5: thư mục dự án / A-roll có lần quay → bộ não dựng mới (hiểu kịch bản, nghe lời, nhìn hình, tự chọn lần quay)
-      if (brain) return await brainAutoEdit(brainHelpers, e, req, { style, brand: brandKit, runId, signal: ctrl.signal, settings })
+      if (brain) return await brainAutoEdit(brainHelpers, e, req, { style, brand: brandKit, runId, signal: ctrl.signal, settings, sampleMusic })
       const providers = await buildProviders(settings, await secretSnapshot(), b, style.footage.sourcePriority)
       const brand = brandKit
       if (req.direct && settings.providers.llm.type === 'none') throw new Error('Chế độ "Claude đạo diễn toàn bộ" cần kết nối Claude — dán API key ở thẻ Kết nối Claude.')
       const { project, warnings } = await runDirector(
-        { req: { ...req, useLlm: req.useLlm || Boolean(req.direct) }, scriptText, style, projectDir, runId, brand },
+        { req: { ...req, useLlm: req.useLlm || Boolean(req.direct), ...(sampleMusic ? { mediaFiles: [...req.mediaFiles, sampleMusic.path], preferMusicPath: sampleMusic.path } : {}) }, scriptText, style, projectDir, runId, brand },
         {
           bins: b,
           providers,
@@ -631,6 +676,7 @@ export function registerIpc(): void {
           ...mediaServices(b, providers, settings),
         },
       )
+      await sampleAfterBuild(project, warnings)
       const file = join(projectDir, 'project.json')
       await writeFile(file, JSON.stringify(project, null, 2))
       // bản AI gốc — để sau này so với bản người dùng sửa và học kiểu edit
@@ -650,7 +696,28 @@ export function registerIpc(): void {
   ipcMain.handle(IPC.whisperInstall, () => whisperSetup.install())
   ipcMain.handle(IPC.whisperCancel, () => whisperSetup.cancel())
   ipcMain.handle(IPC.whisperVcRedist, () => shell.openExternal(VC_REDIST_URL))
+  ipcMain.handle(IPC.appCacheUsage, () => cacheUsage(paths.cache))
+  ipcMain.handle(IPC.appClearCache, () => clearCache(paths.cache))
   ipcMain.handle(IPC.testClaude, (_e, key?: string, model?: string) => testClaude(key, model))
+  ipcMain.handle(IPC.aiHealth, async (_e, req?: AiHealthRequest): Promise<AiHealth> => {
+    const settings = req?.settings ? AppSettingsSchema.parse(req.settings) : await loadSettings()
+    const saved = await secretSnapshot()
+    const draft = req?.secrets ?? {}
+    const secret = (n: SecretName): string | null => {
+      const v = draft[n]
+      if (v === null) return null
+      if (typeof v === 'string' && v.trim()) return v.trim()
+      return saved(n)
+    }
+    return checkAiHealth({
+      settings,
+      secret,
+      testClaude: (key, model) => testClaude(key, model),
+      vbeeVoices: (auth) => listVbeeVoices(auth, { maxPages: 2 }),
+      elevenVoices: (key) => listElevenVoices(key),
+      detectWhisper: () => detectWhisperCpp(),
+    })
+  })
   ipcMain.handle(IPC.copyStyle, async (_e, src: string, baseStyleId?: string): Promise<CopyStyleResult> => {
     const [settings, styles, b] = await Promise.all([loadSettings(), listStyles(), bins()])
     const base = styles.find((s) => s.id === baseStyleId) ?? styles[0]
@@ -660,6 +727,124 @@ export function registerIpc(): void {
     const r = await copyStyleFromVideo({ bins: b, path: src, base, apiKey: await getSecret('anthropic'), model })
     const saved = await saveStyle(r.style, `Copy style từ ${basename(src)}`)
     return { style: saved, changes: r.changes, usedClaude: r.usedClaude }
+  })
+  // 0.8 — «Edit theo mẫu»: học từ clip mẫu / câu lệnh (tiến độ + huỷ; kết quả chưa lưu — renderer xem lại rồi lưu)
+  ipcMain.handle(IPC.sampleAnalyze, async (e, req: SampleRequest): Promise<SampleResult> => {
+    const ctrl = new AbortController()
+    runs.set(req.runId, ctrl)
+    try {
+      const [settings, styles, b] = await Promise.all([loadSettings(), listStyles(), bins()])
+      const base = styles.find((s) => s.id === req.baseStyleId) ?? styles[0]
+      if (!base) throw new Error('Chưa có kiểu edit gốc')
+      for (const f of req.files) allowPath(dirname(f.path))
+      const llm = settings.providers.llm
+      const model = llm.type === 'anthropic' ? llm.model : settings.providers.vision?.type === 'anthropic' ? settings.providers.vision.model : undefined
+      const a = settings.providers.asr
+      const whisper = a.type === 'whisper-cpp' && a.binaryPath && a.modelPath ? { binaryPath: a.binaryPath, modelPath: a.modelPath, language: a.language || 'vi' } : null
+      const tmpDir = join(paths.cache, 'tmp')
+      const result = await analyzeSamples(req, {
+        bins: b,
+        base,
+        apiKey: await getSecret('anthropic'),
+        model,
+        tmpRoot: tmpDir,
+        transcribe: whisper ? (p) => cached('asr2', p, `v1|${whisper.modelPath}`, () => transcribeHost({ bins: b, whisper, asr: null, audioPath: p, sourcePath: p, tmpDir, signal: ctrl.signal })) : null,
+        cacheClaude: (key, make) => cachedByKey('sample-claude', key, make),
+        signal: ctrl.signal,
+        progress: (p) => {
+          if (!e.sender.isDestroyed()) e.sender.send(IPC.sampleProgress, { runId: req.runId, ...p } satisfies SampleProgress)
+        },
+      })
+      // clip «của tôi» tải từ link → chép sang chỗ giữ lâu (thư mục link tạm bị dọn sau 1 ngày) để dùng âm thanh gốc
+      for (const src of result.style.sample?.sources ?? []) {
+        if (src.kind !== 'link' || !src.own || !src.file || !existsSync(src.file)) continue
+        const keep = join(samplesDir(), 'clips', `${src.hash ?? basename(src.file, extname(src.file))}${extname(src.file)}`)
+        if (!existsSync(keep)) {
+          await mkdir(dirname(keep), { recursive: true })
+          await copyFile(src.file, keep)
+        }
+        src.file = keep
+      }
+      return result
+    } finally {
+      runs.delete(req.runId)
+    }
+  })
+  // tải tài nguyên của mẫu (nhạc miễn phí giống mẫu, SFX) — renderer chỉ gọi sau khi người dùng tick + bấm «Tải»
+  ipcMain.handle(IPC.sampleAssets, async (e, req: SampleAssetRequest): Promise<{ style: EditingStyle; warnings: string[] }> => {
+    const ctrl = new AbortController()
+    runs.set(req.runId, ctrl)
+    try {
+      const b = await bins()
+      const deps = sampleAssetDeps(b, ctrl.signal, (p) => {
+        if (!e.sender.isDestroyed()) e.sender.send(IPC.sampleAssetProgress, { runId: req.runId, ...p } satisfies SampleAssetProgress)
+      })
+      const style = EditingStyleSchema.parse(req.style)
+      const r = await fetchSampleAssets(style, req.keys, deps, async (family) => {
+        const m = await downloadGoogleFont(family, { dir: googleFontsDir(), signal: ctrl.signal })
+        allowPath(googleFontsDir())
+        return m.family
+      })
+      const m = r.style.sample?.music?.track?.path
+      if (m) allowPath(dirname(m))
+      for (const x of r.style.sample?.sfx?.rules ?? []) if (x.sfx.kind === 'openverse' && x.sfx.path) allowPath(dirname(x.sfx.path))
+      if (r.warnings.length) console.warn('[sample] tải tài nguyên mẫu:', r.warnings.join(' · '))
+      return r
+    } finally {
+      runs.delete(req.runId)
+    }
+  })
+  ipcMain.handle(IPC.sampleCancel, (_e, runId: string) => void runs.get(runId)?.abort())
+  // link TikTok / YouTube → clip mẫu (yt-dlp cài một lần khi người dùng đồng ý)
+  const ytdlpDeps = (): YtdlpDeps => ({ root: join(paths.userData, 'tools'), platform: process.platform, arch: process.arch, fetch: (url, init) => net.fetch(url, init) })
+  const linksDir = (): string => join(samplesDir(), 'links')
+  ipcMain.handle(IPC.sampleLinkStatus, () => {
+    const a = ytdlpAsset(process.platform, process.arch)
+    return { installed: ytdlpInstalled(ytdlpDeps()), supported: Boolean(a), sizeMB: a ? Math.round(a.size / 1048576) : 0 }
+  })
+  ipcMain.handle(IPC.sampleLink, async (e, req: SampleLinkRequest): Promise<SampleLinkResult> => {
+    const ctrl = new AbortController()
+    runs.set(req.runId, ctrl)
+    const progress = (p: Omit<SampleLinkProgress, 'runId'>): void => {
+      if (!e.sender.isDestroyed()) e.sender.send(IPC.sampleLinkProgress, { runId: req.runId, ...p } satisfies SampleLinkProgress)
+    }
+    try {
+      const deps = ytdlpDeps()
+      if (!ytdlpInstalled(deps)) {
+        if (!req.install) throw new Error('Cần cài công cụ tải video trước.')
+        await installYtdlp(deps, progress, ctrl.signal)
+      }
+      // dọn clip tạm cũ hơn 1 ngày
+      const dir = linksDir()
+      for (const f of await readdir(dir).catch(() => [] as string[])) {
+        const p = join(dir, f)
+        const st = await stat(p).catch(() => null)
+        if (st && Date.now() - st.mtimeMs > 86_400_000) await rm(p, { force: true }).catch(() => undefined)
+      }
+      const b = await bins()
+      const r = await fetchLinkClip(req.url, { deps, outDir: dir, ffmpeg: b.ffmpeg, progress, signal: ctrl.signal })
+      allowPath(dir)
+      return r
+    } finally {
+      runs.delete(req.runId)
+    }
+  })
+  ipcMain.handle(IPC.sampleLinkDiscard, async (_e, list: string[]) => {
+    const dir = resolve(linksDir())
+    for (const p of list ?? []) {
+      const full = resolve(String(p))
+      if (dirname(full) === dir) await rm(full, { force: true }).catch(() => undefined)
+    }
+  })
+  // phông Google Fonts đã tải → renderer đăng ký FontFace (xem trước + xuất dùng đúng phông)
+  ipcMain.handle(IPC.libGoogleFonts, async (): Promise<GoogleFontFace[]> => {
+    allowPath(googleFontsDir())
+    return listGoogleFonts(googleFontsDir())
+  })
+  ipcMain.handle(IPC.libDownloadGoogleFont, async (_e, family: string): Promise<string> => {
+    const m = await downloadGoogleFont(String(family), { dir: googleFontsDir() })
+    allowPath(googleFontsDir())
+    return m.family
   })
   ipcMain.handle(IPC.describeMedia, async (e, list: string[]): Promise<MediaDescription[]> => {
     const settings = await loadSettings()

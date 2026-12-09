@@ -6,7 +6,7 @@ import type { BrandKit } from '@shared/library'
 import { api } from './api'
 import './lib/fonts'
 import { buildTextOverlays } from './lib/overlays'
-import { registerBrandFonts } from './store/library'
+import { registerBrandFonts, registerGoogleFonts } from './store/library'
 
 let brandsAt = 0
 
@@ -16,6 +16,7 @@ async function ensureBrandFonts(): Promise<void> {
   brandsAt = Date.now()
   const brands = (await api.library.list('brands').catch(() => [])) as BrandKit[]
   await registerBrandFonts(brands)
+  await registerGoogleFonts()
 }
 
 // làm lần lượt: bộ nhớ đệm chữ là dùng chung

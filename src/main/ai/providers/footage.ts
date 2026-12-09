@@ -356,10 +356,14 @@ export function replicateVideoFootage(cfg: { model: string; maxPerRun: number },
     async generate(req, signal) {
       if (!token) throw new Error('Chưa nhập Replicate API token')
       if (!/^[\w.-]+\/[\w.-]+$/.test(cfg.model)) throw new Error(`Tên model Replicate không hợp lệ: ${cfg.model}`)
+      const prompt = `${req.promptEn || req.prompt}. ${req.stylePrompt}`.slice(0, 900)
+      const out = join(req.outDir, `ai-video_${slug(req.prompt)}_${hashString(`${cfg.model}|${prompt}|${req.variant}`).toString(36)}.mp4`)
+      const done = { path: out, kind: 'video' as const, provider: `replicate:${cfg.model.split('/')[1] ?? cfg.model}`, prompt, sourceUrl: `https://replicate.com/${cfg.model}` }
+      // dựng lại cùng mô tả → dùng lại file đã tạo (không tính phí lần 2, không tính vào giới hạn)
+      if (existsSync(out)) return done
       // giới hạn chi phí: số clip tối đa mỗi lần dựng
       if (used >= cfg.maxPerRun) return null
       used++
-      const prompt = `${req.promptEn || req.prompt}. ${req.stylePrompt}`.slice(0, 900)
       let p = await fetchJson<ReplicatePrediction>(`${API}/models/${cfg.model}/predictions`, {
         method: 'POST',
         headers: { ...auth, 'Content-Type': 'application/json', Prefer: 'wait=60' },
@@ -377,10 +381,9 @@ export function replicateVideoFootage(cfg: { model: string; maxPerRun: number },
       const url = firstUrl(p.output)
       if (!url) throw new Error('Replicate không trả về video')
       await mkdir(req.outDir, { recursive: true })
-      const out = join(req.outDir, `ai-video_${slug(req.prompt)}_${hashString(`${cfg.model}|${prompt}|${req.variant}`).toString(36)}.mp4`)
       // file kết quả bị xoá sau 1 giờ → tải về ngay (kèm token)
       await writeFile(out, await fetchBytes(url, { headers: auth, signal }))
-      return { path: out, kind: 'video', provider: `replicate:${cfg.model.split('/')[1] ?? cfg.model}`, prompt, sourceUrl: `https://replicate.com/${cfg.model}` }
+      return done
     },
   }
 }

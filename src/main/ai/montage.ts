@@ -214,6 +214,10 @@ export async function runMontage(input: MontageInput, deps: MontageDeps): Promis
       bpm = bi.bpm
     }
   }
+  // vào bài từ giữa (Edit theo mẫu: đoạn bùng nổ rơi đúng giây như mẫu) → lưới nhịp tính lại theo điểm vào
+  const musicDurSec = music ? (music.meta.duration ?? 0) / 1e6 : 0
+  const musicIn = music && opt.musicInSec && opt.musicInSec > 0 && opt.musicInSec < musicDurSec - 8 ? opt.musicInSec : 0
+  if (musicIn) beats = beats.map((b) => b - musicIn).filter((b) => b >= 0)
 
   // ───────────── 2. HIỂU NỘI DUNG & LÊN MẠCH ─────────────
   stage = 'plan'
@@ -389,7 +393,7 @@ export async function runMontage(input: MontageInput, deps: MontageDeps): Promis
   const inOrder = new Set(ordered.map((p) => `${p.clip}:${p.highlight}`))
   const extras = all.filter((p) => !inOrder.has(`${p.clip}:${p.highlight}`)).sort((x, y) => clips[y.clip].highlights[y.highlight].importance - clips[x.clip].highlights[x.highlight].importance)
   const withLen = (p: Pick): Pick & { len: number; importance: number } => ({ ...p, len: lenOf(p), importance: clips[p.clip].highlights[p.highlight].importance })
-  const musicSec = music ? (music.meta.duration ?? 0) / 1e6 : Infinity
+  const musicSec = music ? musicDurSec - musicIn : Infinity
   const contentSec = ordered.reduce((s, p) => s + lenOf(p), 0)
   const want = opt.durationSec && opt.durationSec > 0 ? opt.durationSec : Math.max(12, Math.min(60, contentSec))
   const T0 = Math.min(want, musicSec)
@@ -482,9 +486,10 @@ export async function runMontage(input: MontageInput, deps: MontageDeps): Promis
   if (music) {
     const vol = Math.max(style.audio.music.volume, 0.85)
     musicTrack.clips.push(
-      ...musicLoop(music.meta.duration ?? total, total).map((seg, k, list) =>
+      ...musicLoop(music.meta.duration ?? total, total, sec(musicIn)).map((seg, k, list) =>
         createAudioClip(music!, seg.start, {
           duration: seg.duration,
+          sourceIn: seg.sourceIn,
           volume: vol,
           fadeIn: k === 0 ? sec(0.15) : sec(0.4),
           fadeOut: k === list.length - 1 ? sec(Math.min(2, Math.max(0.6, style.audio.music.fadeOutSec))) : sec(0.4),

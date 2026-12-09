@@ -127,6 +127,8 @@ export const AppSettingsSchema = z.object({
   control: z.object({ enabled: z.boolean() }).optional(),
   /** Mẫu nhanh: thư mục xuất video mặc định (bỏ trống = ~/Movies/NSV Edit) */
   templates: z.object({ outDir: z.string().optional() }).optional(),
+  /** Chung: tự lưu bản khôi phục mỗi N giây (mặc định 20) */
+  general: z.object({ autosaveSec: z.number().int().min(5).max(300) }).optional(),
 })
 
 export const SECRET_NAMES = ['anthropic', 'llm', 'asr', 'tts', 'pexels', 'image', 'vision', 'fpt', 'elevenlabs', 'pixabay', 'replicate', 'audd', 'vbee', 'vbeeApp', 'viettel'] as const

@@ -298,7 +298,7 @@ function VisualInspector({ clip, track, project }: { clip: VisualClip; track: Tr
             <Sparkles size={12} /> {busy ? 'Đang tạo…' : 'Tạo & thay'}
           </button>
         </div>
-        <div className="hint" style={{ marginTop: 6 }}>Dùng nguồn trong Cài đặt AI: kho stock, AI tạo ảnh, lệnh AI local… (luôn có khung tạm dự phòng).</div>
+        <div className="hint" style={{ marginTop: 6 }}>Dùng nguồn trong Cài đặt → Nguồn media &amp; nhạc: kho stock, AI tạo ảnh, lệnh AI local… (luôn có khung tạm dự phòng).</div>
       </Section>
       <LayoutSection clip={clip} ar={ar} withFit />
       {clip.type === 'video' && (

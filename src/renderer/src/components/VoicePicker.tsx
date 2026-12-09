@@ -190,8 +190,8 @@ export function VoicePicker({ value, onChange, options, sample, compact, setting
         <div className="understand-warn">
           <AlertTriangle size={12} /> {problem}
           {settingsLink && (!eff || ['none', 'fpt', 'elevenlabs', 'vbee', 'viettel'].includes(eff.type)) && (
-            <button className="btn ghost sm" style={{ marginLeft: 6 }} onClick={() => editor().set('dialog', 'settings')}>
-              Mở Cài đặt AI
+            <button className="btn ghost sm" style={{ marginLeft: 6 }} onClick={() => editor().openSettings('voice')}>
+              Mở Cài đặt → Giọng đọc
             </button>
           )}
         </div>

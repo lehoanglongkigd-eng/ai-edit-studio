@@ -8,6 +8,7 @@ import { create } from 'zustand'
 import type { UpdateStatus } from '@shared/ipc'
 import type { Project } from '@shared/schema/project'
 import type { EditingStyle } from '@shared/schema/style'
+import type { SettingsTab } from '@shared/settings-index'
 import { BUILTIN_STYLES } from '@shared/styles/builtins'
 import { ensureGradeSpan, findClip, projectDuration } from '@shared/timeline/ops'
 
@@ -15,7 +16,7 @@ enablePatches()
 setAutoFreeze(true)
 
 export type Panel = 'media' | 'audio' | 'sfx' | 'text' | 'color' | 'stickers' | 'templates' | 'effects' | 'transitions' | 'brand' | 'styles' | 'ai'
-export type DialogName = null | 'autoEdit' | 'styles' | 'export' | 'settings' | 'textFix'
+export type DialogName = null | 'autoEdit' | 'styles' | 'export' | 'settings' | 'textFix' | 'sample'
 /** 'editor' = trang dựng (hoặc trang chủ) · 'script' = trang Kịch bản & Voice */
 export type ViewName = 'editor' | 'script'
 /** Mở hộp Dựng với thư mục dự án + kịch bản chọn sẵn (từ trang Kịch bản & Voice) */
@@ -57,6 +58,10 @@ export interface EditorState {
   dialog: DialogName
   view: ViewName
   autoEditPreset: AutoEditPreset | null
+  /** mục mở sẵn khi mở hộp Cài đặt (null = mục lần trước) */
+  settingsTab: SettingsTab | null
+  /** «Edit theo mẫu»: clip mẫu thả sẵn khi mở hộp */
+  sampleFiles: string[]
   styles: EditingStyle[]
   activeStyleId: string
   toast: Toast | null
@@ -70,6 +75,8 @@ export interface EditorState {
   update: UpdateStatus | null
   /** proxy xem trước: 'auto' = tự tạo cho video nặng, 'all' = mọi video */
   proxyMode: 'auto' | 'all' | 'off'
+  /** tự lưu bản khôi phục mỗi N ms (Cài đặt → Hiệu năng) */
+  autosaveMs: number
   /** Player đang xem bằng proxy (true) hay file gốc */
   proxyView: boolean
   /** tăng khi xoá proxy → yêu cầu tạo lại */
@@ -90,6 +97,9 @@ export interface EditorState {
   setZoom(z: number): void
   set<K extends keyof EditorState>(k: K, v: EditorState[K]): void
   notify(text: string, kind?: Toast['kind']): void
+  /** mở hộp Cài đặt, nhảy thẳng tới một mục */
+  openSettings(tab?: SettingsTab): void
+  openSample(files?: string[]): void
 }
 
 const MAX_HISTORY = 300
@@ -111,6 +121,8 @@ export const useEditor = create<EditorState>((set, get) => ({
   dialog: null,
   view: 'editor',
   autoEditPreset: null,
+  settingsTab: null,
+  sampleFiles: [],
   styles: BUILTIN_STYLES,
   activeStyleId: BUILTIN_STYLES[0].id,
   toast: null,
@@ -119,6 +131,7 @@ export const useEditor = create<EditorState>((set, get) => ({
   busy: null,
   update: null,
   proxyMode: 'auto',
+  autosaveMs: 20_000,
   proxyView: true,
   proxyEpoch: 0,
   proxies: {},
@@ -194,6 +207,12 @@ export const useEditor = create<EditorState>((set, get) => ({
   },
   set(k, v) {
     set({ [k]: v } as Partial<EditorState>)
+  },
+  openSettings(tab) {
+    set({ dialog: 'settings', settingsTab: tab ?? null })
+  },
+  openSample(files) {
+    set({ dialog: 'sample', sampleFiles: files ?? [] })
   },
   notify(text, kind = 'info') {
     const id = ++toastId

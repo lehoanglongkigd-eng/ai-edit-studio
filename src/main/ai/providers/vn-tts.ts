@@ -306,13 +306,13 @@ export function vbeeTts(cfg: VbeeCfg, auth: { token: string; appId: string }, bi
     const m = msg(j, raw)
     // thân lỗi gốc vào nhật ký (không có token) — để chẩn đoán máy người dùng
     log(`lỗi HTTP ${status}: ${raw.replace(/\s+/g, ' ').trim().slice(0, 300) || '(thân trống)'}`)
-    if (status === 401 || status === 403) return `Vbee từ chối token / App ID (${m}) — kiểm tra lại ở Cài đặt AI → Giọng đọc (token Vbee có hạn dùng; token và App ID phải lấy cùng một ứng dụng).`
+    if (status === 401 || status === 403) return `Vbee từ chối token / App ID (${m}) — kiểm tra lại ở Cài đặt → Giọng đọc (token Vbee có hạn dùng; token và App ID phải lấy cùng một ứng dụng).`
     if (status === 429) return 'Vbee đang bận (quá số yêu cầu cùng lúc của gói) — thử lại sau ít phút.'
     if (/voice/i.test(m)) return `Vbee không nhận mã giọng «${cfg.voice}»: ${m}. Chọn lại giọng trong danh sách giọng Vbee.`
     if (/credit|balance|số dư|ký tự|character|quota|insufficient|exceed/i.test(m)) return `Vbee báo hết ký tự / số dư: ${m}`
     const code = j?.error && typeof j.error === 'object' ? String((j.error as Record<string, unknown>).code ?? '') : ''
     if (status === 400 && /^\s*(bad[ _]?request|invalid request|error|không rõ lỗi)?\s*$/i.test(m))
-      return `Vbee báo lỗi (400): ${m}${code && !/^bad[ _]?request$/i.test(code) ? ` [${code}]` : ''} — ${VAGUE_MARK}. Hay gặp: tài khoản Vbee hết ký tự / hết hạn gói, giọng «${cfg.voice}» không có trong gói của tài khoản, hoặc token và App ID không cùng một ứng dụng. Mở Cài đặt AI → Giọng đọc, bấm Nghe thử để kiểm tra.`
+      return `Vbee báo lỗi (400): ${m}${code && !/^bad[ _]?request$/i.test(code) ? ` [${code}]` : ''} — ${VAGUE_MARK}. Hay gặp: tài khoản Vbee hết ký tự / hết hạn gói, giọng «${cfg.voice}» không có trong gói của tài khoản, hoặc token và App ID không cùng một ứng dụng. Mở Cài đặt → Giọng đọc, bấm Nghe thử để kiểm tra.`
     return `Vbee báo lỗi (${status}): ${m}`
   }
   const realtime = async (t: string, speed: number, signal?: AbortSignal, voice = cfg.voice): Promise<Buffer> => {
@@ -447,7 +447,7 @@ export function viettelTts(cfg: { voice: string; speed: number }, token: string,
   const sleep = deps.sleep ?? defaultSleep
   const errorText = (status: number, j: Record<string, unknown> | null, raw: string): string => {
     const m = msg(j, raw)
-    if (status === 401 || status === 403) return `Viettel AI từ chối token (${m}) — kiểm tra lại ở Cài đặt AI → Giọng đọc.`
+    if (status === 401 || status === 403) return `Viettel AI từ chối token (${m}) — kiểm tra lại ở Cài đặt → Giọng đọc.`
     if (status === 429) return 'Viettel AI đang bận — thử lại sau ít phút.'
     return `Viettel AI báo lỗi (${status}): ${m}`
   }

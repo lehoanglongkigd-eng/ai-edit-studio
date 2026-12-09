@@ -1,4 +1,4 @@
-import { Clapperboard, Cpu, Download, FilePlus2, FolderOpen, Save, ScrollText, Sparkles, SpellCheck, Zap } from 'lucide-react'
+import { Clapperboard, Copy, Cpu, Download, FolderOpen, Home, Save, ScrollText, Sparkles, SpellCheck, Zap } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { APP_NAME } from '@shared/app'
 import { ASPECT_PRESETS } from '@shared/aspect'
@@ -6,6 +6,7 @@ import appLogo from './assets/app-logo.png'
 import type { AppInfo, RecentProject, RecoveryItem } from '@shared/ipc'
 import type { AspectRatio } from '@shared/schema/project'
 import { frameUs } from '@shared/time'
+import { autosaveMs } from '@shared/settings-index'
 import { createProject } from '@shared/timeline/factory'
 import { docLines } from '@shared/brain/script-doc'
 import { newId } from '@shared/ids'
@@ -22,7 +23,8 @@ import { Inspector } from './components/Inspector'
 import { Player } from './components/Player'
 import { ResourcePanel } from './components/ResourcePanel'
 import { ScriptPage } from './components/ScriptPage'
-import { SettingsDialog } from './components/SettingsDialog'
+import { SettingsDialog } from './components/settings/SettingsDialog'
+import { SampleStudio } from './components/sample/SampleStudio'
 import { UpdateButton } from './components/Updates'
 import { watchUpdates } from './lib/update'
 import { StyleManager } from './components/StyleManager'
@@ -30,7 +32,7 @@ import { Timeline } from './components/Timeline'
 import { buildDemoProject } from './demo'
 import { editor, useEditor } from './store/editor'
 import { scriptStore } from './store/script'
-import { library } from './store/library'
+import { ensureProjectFonts, library } from './store/library'
 import { hydrateStickers } from './lib/stickerInsert'
 import { useProxies } from './lib/proxy'
 import { onMusicDownloaded } from './lib/music'
@@ -55,6 +57,7 @@ async function openProject(file?: string): Promise<void> {
     editor().load(r.project, r.file, r.missing)
     if (r.missing.length) editor().notify(`${r.missing.length} media không tìm thấy (đã đổi chỗ/xoá?). Bấm "Tìm lại…" trên timeline.`, 'error')
     else if (r.warnings.length) editor().notify(`Mở dự án kèm ${r.warnings.length} cảnh báo:\n${r.warnings.slice(0, 3).join('\n')}`, 'info')
+    void ensureProjectFonts(r.project).then((msg) => msg && editor().notify(msg, /Chưa/.test(msg) ? 'error' : 'success'))
   } catch (e) {
     editor().notify(cleanError(e), 'error')
   }
@@ -85,6 +88,24 @@ export async function saveProject(saveAs = false): Promise<void> {
   }
 }
 
+/**
+ * Về trang chủ (kiểu CapCut): đóng dự án đang mở → màn tạo / mở dự án. Có thay đổi chưa lưu → hỏi Lưu / Không lưu / Huỷ
+ * (Lưu mà bạn huỷ hộp chọn chỗ lưu thì ở lại). Dùng cho nút «Trang chủ» và nút đóng cửa sổ khi đang ở timeline.
+ */
+export async function goHome(): Promise<void> {
+  const s = editor()
+  if (s.project && s.dirty) {
+    const c = await api.app.askSave('về trang chủ')
+    if (c === 'cancel') return
+    if (c === 'save') {
+      await saveProject()
+      if (editor().dirty) return
+    } else void api.project.discardRecovery(s.project.id).catch(() => undefined)
+  }
+  editor().close()
+  editor().set('view', 'editor')
+}
+
 function newProject(ar: AspectRatio): void {
   if (!confirmDiscard()) return
   editor().load(createProject({ name: 'Dự án mới', aspectRatio: ar }), null)
@@ -102,8 +123,9 @@ function TopBar({ platform }: { platform: string }) {
         {APP_NAME}
       </div>
       <div className="no-drag" style={{ display: 'flex', gap: 2, marginLeft: 8 }}>
-        <button className="icon-btn" title="Dự án mới" onClick={() => confirmDiscard() && editor().close()}>
-          <FilePlus2 size={16} />
+        <button className={project ? 'btn sm ghost home-btn' : 'icon-btn'} title="Về trang chủ — tạo / mở dự án (đóng dự án đang sửa)" onClick={() => void goHome()} disabled={!project && view !== 'script'}>
+          <Home size={15} />
+          {project && ' Trang chủ'}
         </button>
         <button className="icon-btn" title="Mở dự án (⌘/Ctrl+O)" onClick={() => void openProject()}>
           <FolderOpen size={16} />
@@ -130,7 +152,7 @@ function TopBar({ platform }: { platform: string }) {
       )}
       <JobsButton onOpenProject={(f) => void openProject(f)} />
       <UpdateButton onSave={() => saveProject()} />
-      <button className="icon-btn" title="Cài đặt (AI, cập nhật)" onClick={() => editor().set('dialog', 'settings')}>
+      <button className="icon-btn" title="Cài đặt (AI, giọng đọc, hiệu năng…)" onClick={() => editor().openSettings()}>
         <Cpu size={16} />
       </button>
       <button
@@ -172,6 +194,11 @@ function Welcome({ info }: { info: AppInfo | null }) {
             <Zap size={22} color="var(--accent)" />
             <h3>Mẫu nhanh ⚡</h3>
             <p>Thời sự: gõ câu hook, chọn mood nhạc — app tự dựng và xuất hàng loạt MP4 từ thư mục source. Claude cũng ra lệnh được (MCP).</p>
+          </div>
+          <div className="big-card hero" onClick={() => editor().openSample()}>
+            <Copy size={22} color="var(--accent)" />
+            <h3>Edit theo mẫu</h3>
+            <p>Thả clip mẫu (hoặc gõ câu lệnh) — app học y chang phông chữ, hiệu ứng, nhạc, SFX, chuyển cảnh, màu rồi dựng video của bạn theo đúng kiểu đó.</p>
           </div>
           <div className="big-card hero-2" onClick={() => editor().set('view', 'script')}>
             <ScrollText size={22} color="var(--accent)" />
@@ -244,7 +271,7 @@ function Welcome({ info }: { info: AppInfo | null }) {
         )}
         {info && isDesktop && !info.ffmpeg.ok && (
           <div className="callout warn" style={{ marginTop: 18 }}>
-            Không tìm thấy FFmpeg — hãy cài FFmpeg hoặc chỉ đường dẫn trong Cài đặt AI để đọc media và xuất video.
+            Không tìm thấy FFmpeg — hãy cài FFmpeg hoặc chỉ đường dẫn trong Cài đặt → Hiệu năng để đọc media và xuất video.
           </div>
         )}
       </div>
@@ -273,12 +300,20 @@ export function App() {
   // proxy xem trước cho video nặng (chạy nền)
   useProxies()
 
-  // Tự lưu bản khôi phục mỗi 20 giây khi có thay đổi; báo trạng thái chưa lưu cho main (hỏi khi đóng cửa sổ)
+  // Tự lưu bản khôi phục mỗi N giây (Cài đặt → Hiệu năng, mặc định 20) khi có thay đổi
+  const autosaveEvery = useEditor((s) => s.autosaveMs)
+  useEffect(() => {
+    void api.settings.get().then((st) => editor().set('autosaveMs', autosaveMs(st.general?.autosaveSec)), () => undefined)
+  }, [])
   useEffect(() => {
     const timer = setInterval(() => {
       const s = editor()
       if (s.project && s.dirty) void api.project.autosave(s.project, s.file).catch(() => undefined)
-    }, 20_000)
+    }, autosaveEvery)
+    return () => clearInterval(timer)
+  }, [autosaveEvery])
+  // báo trạng thái chưa lưu cho main (hỏi khi đóng cửa sổ)
+  useEffect(() => {
     let last = ''
     const unsub = useEditor.subscribe((s) => {
       const key = `${s.dirty}|${s.project?.id ?? ''}`
@@ -287,6 +322,8 @@ export function App() {
         api.app.setDirty({ dirty: Boolean(s.project && s.dirty), projectId: s.project?.id ?? null })
       }
     })
+    // bấm nút đóng cửa sổ khi đang ở timeline → về trang chủ (main chặn thoát)
+    const offHome = api.app.onGoHome(() => void goHome())
     const offClose = api.app.onSaveAndClose(() => {
       void (async () => {
         await saveProject()
@@ -294,8 +331,8 @@ export function App() {
       })()
     })
     return () => {
-      clearInterval(timer)
       unsub()
+      offHome()
       offClose()
     }
   }, [])
@@ -487,6 +524,7 @@ export function App() {
       {dialog === 'export' && project && <ExportDialog />}
       {dialog === 'settings' && <SettingsDialog />}
       {dialog === 'textFix' && project && <TextFixDialog />}
+      {dialog === 'sample' && <SampleStudio />}
       <Toast />
     </div>
   )

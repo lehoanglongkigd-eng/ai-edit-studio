@@ -3,6 +3,37 @@
 Mỗi lần phát hành, thêm một mục `## [x.y.z] — ngày` ở trên cùng. Nội dung mục đó được đăng làm
 ghi chú phát hành trên GitHub và hiện trong app của người dùng ("Có gì mới").
 
+## [0.8.0] — 2026-12-09
+**Edit theo mẫu, Cài đặt kiểu CapCut, kiểm tra và nối các AI với nhau, khung an toàn mạng xã hội.**
+
+- **Edit theo mẫu** (thẻ mới ở màn hình chính):
+  - Thả 1–5 clip mẫu, dán link TikTok / YouTube hoặc gõ câu lệnh. App học phông chữ, kiểu chữ, hiệu ứng chữ, nhịp cắt, chuyển cảnh, màu, nhạc, SFX (cả lúc nào chèn) và âm lượng, rồi dựng video của bạn theo đúng kiểu đó.
+  - Thiếu phông, nhạc hoặc SFX thì app hỏi «Bạn có muốn tải không?». Phông tải từ Google Fonts (có tiếng Việt). Nhạc và SFX lấy bản miễn phí bản quyền giống mẫu nhất. Clip là của bạn thì dùng được âm thanh gốc.
+  - Phông trả phí (SVN-, UTM-…) được thay bằng phông gần nhất, hoặc bạn chọn file phông của mình.
+  - Đoạn nhạc bùng nổ được canh đúng chỗ như trong mẫu. Tỉ lệ cắt thẳng / chuyển cảnh giống mẫu. Từ khoá, số, giá được tô màu như mẫu.
+- **Cài đặt kiểu CapCut**:
+  - Cột trái có 5 mục: Cài đặt AI, Giọng đọc, Nguồn media & nhạc, Hiệu năng, Chung. Có ô «Tìm cài đặt…» (gõ không dấu vẫn ra).
+  - Mới: trần chi phí mỗi lần dựng và độ sâu của Claude đạo diễn, xem / dọn bộ nhớ đệm, chỉnh thời gian tự lưu.
+- **Tình trạng & liên kết AI** (Cài đặt AI, trên cùng):
+  - Bấm «Kiểm tra tất cả» để app gọi thử từng AI đã cấu hình: Claude, giọng Vbee / ElevenLabs / FPT / Viettel, Replicate, Pexels, Pixabay, ComfyUI, whisper. Chỉ dùng lệnh miễn phí (Claude khoảng 0,0001 USD), không tạo video, không đọc giọng.
+  - Mỗi dịch vụ hiện chạy tốt, cần nối hay lỗi, kèm lý do cụ thể. Ví dụ: token bị từ chối, giọng không có trong tài khoản, thiếu khoá.
+  - Bảng «Liên kết giữa các AI» cho thấy AI nào đang dùng kết quả của AI nào.
+  - Chỗ chưa nối có nút «Nối tất cả»: bật AI thị giác bằng khoá Claude sẵn có, bật whisper.cpp đã cài trên máy.
+- **Các AI dùng kết quả của nhau**:
+  - Bộ não dựng video gặp cảnh thiếu B-roll thì Claude viết mô tả hình, Replicate (hoặc Pexels / Pixabay / ComfyUI) tạo hay tìm footage, rồi app gắn đúng chỗ trống.
+  - Clip Replicate đã tạo được dùng lại khi dựng lại, không tốn tiền lần hai.
+  - Giọng Vbee / Viettel / FPT được whisper nghe lại, nên phụ đề và karaoke khớp từng chữ.
+- **Đóng timeline thì về trang chủ** như CapCut:
+  - Nút «Trang chủ» ở góc trái, hoặc nút đóng cửa sổ khi đang sửa dự án, đưa bạn về màn hình tạo / mở dự án. Có thay đổi chưa lưu thì app hỏi Lưu / Không lưu / Huỷ.
+  - Ở trang chủ, bấm đóng thì thoát app như trước.
+- **Khung an toàn mạng xã hội** (nút khung ở dưới trình phát):
+  - Video dọc: TikTok, YouTube Shorts, Instagram Reels, Facebook Reels. Video ngang: YouTube, Facebook.
+  - Tô vùng bị nút thích / bình luận, tên kênh, mô tả, thanh điều khiển che, và khoanh đỏ chữ đang bị che.
+  - «Quét cả video» liệt kê mọi chữ bị che. «Sửa» / «Sửa tất cả» thu hẹp hoặc dời chữ vào khung an toàn (Hoàn tác được).
+- **Sửa lỗi**:
+  - Lấy danh sách giọng Vbee không còn báo «fetch failed» trên máy không phân giải được tên miền vbee.vn.
+  - SFX dài (riser…) không còn đè SFX kế tiếp trên cùng track. SFX bị vướng tự sang track SFX thứ hai.
+
 ## [0.7.2] — 2026-12-05
 **Tự cài nhận lời nói (whisper.cpp) bằng một nút bấm.**
 

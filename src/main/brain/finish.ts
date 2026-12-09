@@ -17,6 +17,7 @@ import { projectGrade, setProjectGrade } from '@shared/timeline/ops'
 import type { FfmpegBins } from '../media/ffmpeg'
 import { compileEdl, type CompileResult } from './compile/compile'
 import { autoBalanceColors, matchReferenceColor } from './compile/grade'
+import { applySample, type SampleMusicPick } from '../sample/apply'
 import { mediaChecks } from './qa/media-checks'
 import { blocking, qaCheck } from './qa/qa'
 import { BRAIN_DIR, buildReport } from './report'
@@ -44,6 +45,8 @@ export interface FinishDeps {
   bins: FfmpegBins
   probe(path: string): Promise<ProbeResult>
   sfx?(id: string): Promise<string>
+  /** «Edit theo mẫu»: nhạc theo mẫu */
+  sampleMusic?: SampleMusicPick | null
   signal?: AbortSignal
   /** tiến độ (p < 0 = chỉ ghi log) */
   say(stage: 'assemble' | 'qa', p: number, m: string): void
@@ -100,6 +103,7 @@ export async function finishEdit(input: FinishInput, deps: FinishDeps): Promise<
       deps.warn(`Không tự cân màu được: ${(e as Error).message.split('\n')[0]}`)
     }
   }
+  let matchedRef = false
   if (edl.grade?.matchRef) {
     const ref = (input.referencePaths ?? [])[0] ?? index.media.find((m) => m.role === 'reference' && m.kind === 'video')?.path
     if (ref) {
@@ -107,12 +111,19 @@ export async function finishEdit(input: FinishInput, deps: FinishDeps): Promise<
         const m = await matchReferenceColor(project, ref, deps.bins, deps.signal)
         const cur = projectGrade(project)
         setProjectGrade(project, cur ? { ...cur, ...m, look: cur.look, lookAmount: cur.lookAmount } : m)
+        matchedRef = true
         deps.say('assemble', 0.9, `Khớp màu theo clip mẫu ${basename(ref)}`)
       } catch (e) {
         if (deps.signal?.aborted) throw e
         deps.warn(`Không khớp màu clip mẫu được: ${(e as Error).message.split('\n')[0]}`)
       }
     }
+  }
+  // «Edit theo mẫu»: hiệu ứng chữ + thời lượng như mẫu, khớp màu theo tông mẫu (nếu chưa khớp theo clip mẫu thật)
+  if (style.sample) {
+    const r = await applySample(project, style, { bins: deps.bins, signal: deps.signal, color: !matchedRef, probe: deps.probe, sfx: deps.sfx, music: deps.sampleMusic, runId: input.runId })
+    if (r.notes.length) deps.say('assemble', 0.95, `Theo mẫu «${style.name}»: ${r.notes.join(', ')}`)
+    r.warnings.forEach((w) => deps.warn(w))
   }
   lap('assemble')
 

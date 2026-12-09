@@ -4,6 +4,8 @@
  */
 import { mockTemplateApis } from './lib/mock-jobs'
 import { mockWhisperApis } from './lib/mock-whisper'
+import { mockSampleApis } from './lib/mock-sample'
+import { mockHealth } from './lib/mock-health'
 import { mediaUrl, type AutoEditResult, type OpenedProject, type ProgressEvent, type RecoveryItem, type StudioApi, type UpdateStatus } from '@shared/ipc'
 import { resolveAssetPath } from '@shared/paths'
 import type { Asset } from '@shared/schema/project'
@@ -53,8 +55,12 @@ function mockApi(): StudioApi {
       setDirty: () => undefined,
       onSaveAndClose: () => () => undefined,
       closeNow: () => undefined,
+      onGoHome: () => () => undefined,
+      askSave: async (action) => (window.confirm(`Dự án có thay đổi chưa lưu. Bỏ qua thay đổi và ${action}?`) ? 'discard' : 'cancel'),
       openLogs: async () => undefined,
       logError: (text) => console.error(text),
+      cacheUsage: async () => ({ bytes: 1_420_000_000, clearable: 312_000_000, files: 2140 }),
+      clearCache: async () => 312_000_000,
     },
     // ?demo&brain: chọn thư mục → dự án mẫu (xem thử thẻ "AI hiểu được")
     dialog: { openFiles: async () => [], openFolder: async () => (demoBrain ? DEMO_ROOT : null), saveFile: async () => null },
@@ -168,9 +174,11 @@ function mockApi(): StudioApi {
       redoScene: async () => desktopOnly(),
       scriptVariants: async () => [],
       testClaude: async () => ({ ok: false, message: 'Chỉ có trên bản desktop.' }),
+      health: async () => mockHealth(),
       copyStyle: async () => desktopOnly(),
       detectWhisper: async () => null,
       ...mockWhisperApis(settings),
+      ...mockSampleApis(() => styles),
       onProgress: (cb) => {
         progressSubs.add(cb)
         return () => progressSubs.delete(cb)
@@ -247,6 +255,9 @@ function mockApi(): StudioApi {
       importBrand: async () => null,
       exportBrand: async () => null,
       brandFromPdf: async () => desktopOnly(),
+      // bản web: không tải phông thật
+      googleFonts: async () => [],
+      downloadGoogleFont: async (family: string) => family,
     },
     render: {
       exportVideo: async () => desktopOnly(),

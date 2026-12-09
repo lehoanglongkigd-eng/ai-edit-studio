@@ -1,7 +1,8 @@
 /** Cầu nối an toàn: chỉ lộ các hàm trong StudioApi cho renderer qua window.studio */
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import type { JobState } from '@shared/templates/job'
-import { IPC, type EyeProgress, type MusicDownload, type ProxyEvent, type ProgressEvent, type RasterJob, type StudioApi, type UpdateStatus, type WhisperInstallEvent } from '@shared/ipc'
+import { IPC, type EyeProgress, type MusicDownload, type ProxyEvent, type ProgressEvent, type RasterJob, type SampleProgress,
+  type SampleAssetProgress, type SampleLinkProgress, type StudioApi, type UpdateStatus, type WhisperInstallEvent } from '@shared/ipc'
 
 const inv =
   <A extends unknown[], R>(ch: string) =>
@@ -24,7 +25,11 @@ const api: StudioApi = {
     setDirty: (state) => ipcRenderer.send(IPC.appSetDirty, state),
     onSaveAndClose: sub<void>(IPC.appSaveAndClose) as (cb: () => void) => () => void,
     closeNow: () => ipcRenderer.send(IPC.appCloseNow),
+    onGoHome: sub<void>(IPC.appGoHome) as (cb: () => void) => () => void,
+    askSave: inv(IPC.appAskSave),
     openLogs: inv(IPC.appOpenLogs),
+    cacheUsage: inv(IPC.appCacheUsage),
+    clearCache: inv(IPC.appClearCache),
     logError: (text) => ipcRenderer.send(IPC.appLogError, String(text).slice(0, 4000)),
   },
   update: {
@@ -94,7 +99,17 @@ const api: StudioApi = {
     redoScene: inv(IPC.redoScene),
     scriptVariants: inv(IPC.scriptVariants),
     testClaude: inv(IPC.testClaude),
+    health: inv(IPC.aiHealth),
     copyStyle: inv(IPC.copyStyle),
+    analyzeSample: inv(IPC.sampleAnalyze),
+    cancelSample: inv(IPC.sampleCancel),
+    onSampleProgress: sub<SampleProgress>(IPC.sampleProgress),
+    fetchSampleAssets: inv(IPC.sampleAssets),
+    onSampleAssetProgress: sub<SampleAssetProgress>(IPC.sampleAssetProgress),
+    sampleLinkStatus: inv(IPC.sampleLinkStatus),
+    fetchSampleLink: inv(IPC.sampleLink),
+    onSampleLinkProgress: sub<SampleLinkProgress>(IPC.sampleLinkProgress),
+    discardSampleLinks: inv(IPC.sampleLinkDiscard),
     detectWhisper: inv(IPC.asrDetect),
     whisperStatus: inv(IPC.whisperStatus),
     installWhisper: inv(IPC.whisperInstall),
@@ -155,6 +170,8 @@ const api: StudioApi = {
     importBrand: inv(IPC.libImportBrand),
     exportBrand: inv(IPC.libExportBrand),
     brandFromPdf: inv(IPC.libBrandFromPdf),
+    googleFonts: inv(IPC.libGoogleFonts),
+    downloadGoogleFont: inv(IPC.libDownloadGoogleFont),
   },
   render: {
     exportVideo: inv(IPC.exportVideo),

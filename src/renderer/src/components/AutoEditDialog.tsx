@@ -237,7 +237,7 @@ function UnderstandCard({ scan, scriptPick, onScriptPick, onRescan, claude }: { 
       {count('unknown') > 0 && <div className="hint">{count('unknown')} file chưa rõ vai trò — đặt vào đúng thư mục (02_Quay-Host, 03_Voice, 04_B-roll…) để AI dùng đúng chỗ.</div>}
       <div className="hint" style={{ marginTop: 6 }}>
         {claude && scan.estimateUsd != null
-          ? `Claude đạo diễn: đọc kịch bản, nghe từng lần quay, nhìn hình thật rồi tự dựng · ước tính ~$${scan.estimateUsd.toFixed(2)} (trần trong Cài đặt AI)`
+          ? `Claude đạo diễn: đọc kịch bản, nghe từng lần quay, nhìn hình thật rồi tự dựng · ước tính ~$${scan.estimateUsd.toFixed(2)} (trần chi phí: Cài đặt AI → Claude đạo diễn)`
           : 'Dựng bằng bộ não offline: vẫn tự chọn lần quay tốt nhất, B-roll, chữ đồ hoạ, nhạc, màu. Kết nối Claude để AI nhìn hình & tư duy như đạo diễn.'}
       </div>
       <button className="btn ghost sm" onClick={() => setShowFiles(!showFiles)}>
@@ -272,6 +272,15 @@ const savedMode = (): DialogMode => {
   } catch {
     return 'project'
   }
+}
+/** mở hộp Dựng ở chế độ có chọn kiểu edit («Dựng theo mẫu»): Mẫu nhanh không dùng kiểu edit → chuyển sang Thư mục dự án */
+export function openAutoEditWithStyle(): void {
+  try {
+    if (localStorage.getItem(MODE_KEY) === 'quick') localStorage.setItem(MODE_KEY, 'project')
+  } catch {
+    // không nhớ được → vẫn mở
+  }
+  editor().set('dialog', 'autoEdit')
 }
 /** mở hộp Dựng ở chế độ Mẫu nhanh */
 export function openQuickTemplate(): void {

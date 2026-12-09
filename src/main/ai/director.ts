@@ -337,7 +337,7 @@ export async function runDirector(input: DirectorInput, deps: DirectorDeps): Pro
         }
       } else if (cands.length > 1) {
         warn(
-          `${cands.length} clip có lời nhưng chưa bật nhận dạng giọng nói → ghép các clip theo thứ tự tên file (gồm cả lần quay lại). Bật whisper.cpp trong Cài đặt AI → Nhận dạng giọng nói để AI chọn đúng câu, đúng lần quay theo kịch bản.`,
+          `${cands.length} clip có lời nhưng chưa bật nhận dạng giọng nói → ghép các clip theo thứ tự tên file (gồm cả lần quay lại). Bật whisper.cpp trong Cài đặt AI → Nhận lời nói để AI chọn đúng câu, đúng lần quay theo kịch bản.`,
         )
       }
       const narrations = narrIdx.map((i) => scenes[i].narration)
@@ -761,7 +761,7 @@ export async function runDirector(input: DirectorInput, deps: DirectorDeps): Pro
   if (style.audio.music.enabled) {
     const musics = project.assets.filter((a) => a.kind === 'audio' && !a.tags.includes('voice') && (a.meta.duration ?? 0) > sec(3))
     musics.sort((a, b) => Number(looksLikeMusic(b)) - Number(looksLikeMusic(a)))
-    music = musics[0]
+    music = (req.preferMusicPath && musics.find((a) => a.path === req.preferMusicPath)) || musics[0]
   }
   let beatsUs: number[] | undefined
   if (music && style.pacing.beatSync && deps.beats) {
@@ -922,12 +922,12 @@ export async function runDirector(input: DirectorInput, deps: DirectorDeps): Pro
       if (takeTimed.has(i)) {
         // A-roll chọn take: biết chính xác lúc nói từng câu → chia chữ trong khoảng của câu đó
         for (const sp of sentenceSpans.get(i) ?? []) {
-          const chunks = chunkNarration(applyCorrections(sp.sentence, style.corrections), subs.maxCharsPerLine, subs.maxLines)
+          const chunks = chunkNarration(applyCorrections(sp.sentence, style.corrections), subs.maxCharsPerLine, subs.maxLines, subs.wordsPerChunk)
           const ws = vi.words.filter((w) => w.start >= sp.start - 50_000 && w.start < sp.end)
           timed.push(...steadyChunks(timeChunks(chunks, sp.start, sp.end, ws), chunks, sp.start, sp.end))
         }
       } else {
-        const chunks = chunkNarration(applyCorrections(narr, style.corrections), subs.maxCharsPerLine, subs.maxLines)
+        const chunks = chunkNarration(applyCorrections(narr, style.corrections), subs.maxCharsPerLine, subs.maxLines, subs.wordsPerChunk)
         timed.push(...timeChunks(chunks, vi.start, vi.end, vi.words))
       }
       for (const ch of timed) {
@@ -1479,14 +1479,18 @@ export async function transcribeRobust(
 }
 
 /** Nhạc nền ngắn hơn video → lặp lại liền nhau cho đủ thời lượng (bỏ mẩu cuối quá ngắn < 0,5s) */
-export function musicLoop(musicUs: number, totalUs: number): { start: number; duration: number }[] {
+export function musicLoop(musicUs: number, totalUs: number, inUs = 0): { start: number; duration: number; sourceIn: number }[] {
   const md = Math.max(sec(1), musicUs)
-  const out: { start: number; duration: number }[] = []
-  for (let t = 0; t < totalUs; t += md) {
-    const d = Math.min(md, totalUs - t)
+  const out: { start: number; duration: number; sourceIn: number }[] = []
+  // inUs: lượt đầu vào bài từ giữa (vd canh đoạn bùng nổ như mẫu), các lượt lặp sau chạy từ đầu bài
+  let src = inUs > 0 && inUs < md - sec(1) ? inUs : 0
+  for (let t = 0; t < totalUs; ) {
+    const d = Math.min(md - src, totalUs - t)
     // phần thừa quá ngắn: thà để nhạc kết thúc sớm một chút còn hơn một mẩu lặp vụn
     if (d < sec(0.5) && out.length) break
-    out.push({ start: t, duration: d })
+    out.push({ start: t, duration: d, sourceIn: src })
+    t += d
+    src = 0
   }
   return out
 }

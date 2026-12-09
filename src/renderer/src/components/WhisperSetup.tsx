@@ -118,7 +118,7 @@ export function WhisperSetup({ onInstalled }: { onInstalled(s: PublicSettings, r
       </div>
     )
 
-  if (plan.binary.status === 'unsupported') return <div className="hint">Máy này chưa tự cài được. Hãy cài whisper.cpp thủ công rồi điền đường dẫn ở Cài đặt AI → Nhận dạng giọng nói.</div>
+  if (plan.binary.status === 'unsupported') return <div className="hint">Máy này chưa tự cài được. Hãy cài whisper.cpp thủ công rồi điền đường dẫn ở Cài đặt AI → Nhận lời nói.</div>
 
   const err = ev.state === 'error' && ev.code !== 'cancel' ? ev : null
   const ready = plan.downloadMB === 0

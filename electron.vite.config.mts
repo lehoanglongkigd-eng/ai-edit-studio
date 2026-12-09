@@ -15,7 +15,8 @@ const CSP = [
   "img-src 'self' data: blob: studio-media:",
   "media-src 'self' blob: studio-media:",
   "connect-src 'self' studio-media:",
-  "font-src 'self' data:",
+  // phông Brand kit + Google Fonts đã tải nằm trên ổ đĩa → nạp qua studio-media:
+  "font-src 'self' data: studio-media:",
 ].join('; ')
 
 const cspPlugin = (): Plugin => ({

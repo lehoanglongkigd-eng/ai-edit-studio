@@ -248,15 +248,23 @@ export async function matchReferenceColor(project: Project, referencePath: strin
   if (pr.kind === 'audio') throw new Error('Clip mẫu phải là video hoặc ảnh.')
   const refDur = (pr.meta.duration ?? 0) / 1e6
   const refTimes: (number | null)[] = pr.kind === 'image' || refDur <= 0.2 ? [null] : Array.from({ length: 6 }, (_, i) => refDur * (0.05 + (0.9 * (i + 0.5)) / 6))
+  const ref = await referenceStats(bins, referencePath, refTimes, signal)
+  if (!ref) throw new Error('Không đọc được khung hình của clip mẫu.')
+  return matchProjectToStats(project, ref, bins, signal, opts)
+}
+
+/** Thống kê màu của một clip mẫu tại các mốc (giây; null = ảnh tĩnh) — null nếu không đọc được khung nào */
+export async function referenceStats(bins: FfmpegBins, path: string, times: (number | null)[], signal?: AbortSignal): Promise<RgbStats | null> {
+  const by = await sampleStats(bins, times.map((t) => ({ key: '#ref', path, t })), signal)
+  return mergeStats(by.get('#ref') ?? [])
+}
+
+/** «Edit theo mẫu»: khớp màu dự án theo thống kê màu đã lưu của mẫu (không cần file clip mẫu) */
+export async function matchProjectToStats(project: Project, ref: RgbStats, bins: FfmpegBins, signal?: AbortSignal, opts: GradeOptions = {}): Promise<ColorAdjust> {
   const clips = pickEven(visualClips(project, opts), 20)
   if (!clips.length) throw new Error('Dự án chưa có clip hình (video/ảnh) nào để khớp màu.')
-  const jobs: FrameJob[] = [
-    ...refTimes.map((t) => ({ key: '#ref', path: referencePath, t })),
-    ...clips.flatMap(({ clip, asset, path }) => clipTimes(clip, asset, [0.3, 0.7]).map((t) => ({ key: '#proj', path, t, color: clip.color }))),
-  ]
+  const jobs: FrameJob[] = clips.flatMap(({ clip, asset, path }) => clipTimes(clip, asset, [0.3, 0.7]).map((t) => ({ key: '#proj', path, t, color: clip.color })))
   const by = await sampleStats(bins, jobs, signal)
-  const ref = mergeStats(by.get('#ref') ?? [])
-  if (!ref) throw new Error('Không đọc được khung hình của clip mẫu.')
   const proj = mergeStats(by.get('#proj') ?? [])
   if (!proj) throw new Error('Không đọc được khung hình nào của dự án.')
   return matchFromStats(proj, ref)

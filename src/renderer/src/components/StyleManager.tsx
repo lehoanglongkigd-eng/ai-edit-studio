@@ -196,7 +196,9 @@ export function StyleManager() {
           {styles.map((s) => (
             <div key={s.id} className={`list-item ${s.id === selId ? 'on' : ''}`} onClick={() => setSelId(s.id)}>
               <div style={{ minWidth: 0 }}>
-                <div style={{ fontWeight: 600 }}>{s.name}</div>
+                <div style={{ fontWeight: 600 }}>
+                  {s.name} {s.sample && <span className="badge accent">Mẫu</span>}
+                </div>
                 <div className="hint">
                   v{s.version} {s.builtIn ? '· mặc định' : ''} {s.learning.samples ? `· học ${s.learning.samples} lần` : ''} {s.id === activeStyleId ? '· đang dùng' : ''}
                 </div>

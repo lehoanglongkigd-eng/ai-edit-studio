@@ -1,4 +1,4 @@
-import { AudioWaveform, Brain, Clapperboard, Contrast, Copy, Eye, FileUp, Film, FolderOpen, Gauge, GraduationCap, LayoutTemplate, Loader2, Music, Palette, Plus, ShieldCheck, Shuffle, Sparkles, Sticker, SwatchBook, Type, Wand2 } from 'lucide-react'
+import { AudioWaveform, Brain, Clapperboard, Contrast, Copy, Eye, FileUp, Film, FolderOpen, Gauge, GraduationCap, LayoutTemplate, Music, Palette, Plus, ShieldCheck, Shuffle, Sparkles, Sticker, SwatchBook, Type, Wand2 } from 'lucide-react'
 import { useEffect, useMemo, useState, type MouseEvent as ReactMouseEvent, type ReactElement } from 'react'
 import type { Asset, AssetEye, EffectType, TransitionType } from '@shared/schema/project'
 import { EYE_ROLE_LABEL, EYE_ROLE_SHORT } from '@shared/eye'
@@ -404,7 +404,7 @@ function StylesTab() {
           <Clapperboard size={16} color={s.id === active ? 'var(--accent)' : 'var(--dim)'} style={{ marginTop: 2 }} />
           <div style={{ minWidth: 0 }}>
             <div style={{ fontWeight: 600 }}>
-              {s.name} <span className="badge">v{s.version}</span> {s.learning.samples > 0 && <span className="badge ai">đã học {s.learning.samples}</span>}
+              {s.name} <span className="badge">v{s.version}</span> {s.sample && <span className="badge accent">Mẫu</span>} {s.learning.samples > 0 && <span className="badge ai">đã học {s.learning.samples}</span>}
             </div>
             <div className="hint">{s.description}</div>
           </div>
@@ -427,39 +427,14 @@ function StylesTab() {
 
 const VIDEO_EXTS = ['mp4', 'mov', 'm4v', 'mkv', 'webm']
 
-/** Bỏ video mẫu vào → app chép phong cách dựng thành kiểu edit mới và chọn luôn cho lần dựng AI sau */
+/** «Edit theo mẫu»: thả clip mẫu (hoặc bấm) → mở hộp học mẫu (clip + câu lệnh, xem lại, lưu / dựng theo mẫu) */
 function CopyStyleBox() {
-  const active = useEditor((s) => s.activeStyleId)
-  const [busy, setBusy] = useState<string | null>(null)
   const [over, setOver] = useState(false)
-  const [last, setLast] = useState<{ name: string; changes: string[]; usedClaude: boolean } | null>(null)
-
-  const run = async (path: string): Promise<void> => {
-    if (busy) return
-    const name = path.split(/[\\/]/).pop() ?? path
-    setBusy(name)
-    setLast(null)
-    try {
-      const r = await api.ai.copyStyle(path, active ?? undefined)
-      editor().set('styles', [...editor().styles.filter((s) => s.id !== r.style.id), r.style])
-      editor().set('activeStyleId', r.style.id)
-      setLast({ name: r.style.name, changes: r.changes, usedClaude: r.usedClaude })
-      editor().notify(`Đã tạo kiểu edit "${r.style.name}" và chọn cho lần dựng AI tiếp theo.`, 'success')
-    } catch (e) {
-      editor().notify(cleanError(e), 'error')
-    } finally {
-      setBusy(null)
-    }
-  }
-  const pick = async (): Promise<void> => {
-    const files = await api.dialog.openFiles({ title: 'Chọn video mẫu để copy style', filters: [{ name: 'Video', extensions: VIDEO_EXTS }] })
-    if (files[0]) await run(files[0])
-  }
   return (
     <div style={{ marginBottom: 12 }}>
       <div
-        className={`copy-drop ${over ? 'over' : ''} ${busy ? 'busy' : ''}`}
-        onClick={() => !busy && isDesktop && void pick()}
+        className={`copy-drop ${over ? 'over' : ''}`}
+        onClick={() => editor().openSample()}
         onDragOver={(e) => {
           if (![...e.dataTransfer.types].includes('Files')) return
           e.preventDefault()
@@ -469,29 +444,17 @@ function CopyStyleBox() {
         onDrop={(e) => {
           e.preventDefault()
           setOver(false)
-          const f = [...e.dataTransfer.files].find((x) => VIDEO_EXTS.includes(x.name.split('.').pop()?.toLowerCase() ?? ''))
-          const path = f ? api.media.pathForFile(f) : ''
-          if (path) void run(path)
-          else editor().notify('Hãy thả một file video (mp4, mov…)', 'error')
+          const paths = [...e.dataTransfer.files].filter((x) => VIDEO_EXTS.includes(x.name.split('.').pop()?.toLowerCase() ?? '')).map((f) => api.media.pathForFile(f)).filter(Boolean)
+          if (paths.length) editor().openSample(paths)
+          else editor().notify('Hãy thả file video (mp4, mov…)', 'error')
         }}
       >
-        {busy ? <Loader2 size={20} className="spin" color="var(--accent)" /> : <Copy size={20} color="var(--accent)" />}
+        <Copy size={20} color="var(--accent)" />
         <div style={{ minWidth: 0 }}>
-          <b>{busy ? 'Đang xem video mẫu…' : 'Copy style từ video mẫu'}</b>
-          <div className="hint">{busy ? `${busy} — đo nhịp cắt, tông màu, cho Claude xem khung hình…` : 'Kéo thả hoặc bấm chọn video mẫu — app chép nhịp cắt, phụ đề, tiêu đề, sticker, chuyển cảnh, màu để dựng y vậy.'}</div>
+          <b>Edit theo mẫu</b>
+          <div className="hint">Thả 1–5 clip mẫu hoặc gõ câu lệnh — app học y chang nhịp cắt, phông &amp; kiểu chữ, hiệu ứng, nhạc, SFX, màu rồi dựng theo.</div>
         </div>
       </div>
-      {last && (
-        <div className="callout" style={{ marginTop: 8 }}>
-          <b>{last.name}</b>
-          {!last.usedClaude && <div className="hint err-text">Chưa kết nối Claude — mới chép được nhịp cắt và tông màu. Kết nối Claude (tab AI) để chép cả chữ, sticker, chuyển cảnh.</div>}
-          <ul className="copy-changes">
-            {last.changes.map((c, i) => (
-              <li key={i}>{c}</li>
-            ))}
-          </ul>
-        </div>
-      )}
     </div>
   )
 }
@@ -519,7 +482,7 @@ function AiTab() {
       <button className="btn primary block" onClick={() => editor().set('dialog', 'autoEdit')}>
         <Sparkles size={14} /> Dựng video bằng AI…
       </button>
-      <button className="btn block" style={{ marginTop: 8 }} onClick={() => editor().set('dialog', 'settings')}>
+      <button className="btn block" style={{ marginTop: 8 }} onClick={() => editor().openSettings('ai')}>
         Cài đặt AI (Local / API)…
       </button>
       <div className="hint" style={{ marginTop: 14, lineHeight: 1.6 }}>

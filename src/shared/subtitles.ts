@@ -14,7 +14,34 @@ export interface SubtitleChunk {
   end: number
 }
 
-export function chunkNarration(text: string, maxCharsPerLine: number, maxLines: number): string[] {
+/**
+ * Chia lời thành từng lần hiện phụ đề theo số ký tự / dòng. «Edit theo mẫu»: `words` = số chữ mỗi lần hiện học từ mẫu
+ * (vd 2–4 chữ kiểu TikTok) → cụm dài hơn `max` chữ được chia đều, mỗi phần không ít hơn `min` chữ nếu được.
+ */
+export function chunkNarration(text: string, maxCharsPerLine: number, maxLines: number, words?: { min: number; max: number }): string[] {
+  const chunks = chunkByChars(text, maxCharsPerLine, maxLines)
+  return words ? chunks.flatMap((c) => splitWords(c, words.min, words.max)) : chunks
+}
+
+/** Chia một cụm thành các phần ≤ max chữ, dài đều nhau (vd 7 chữ, max 4 → 4 + 3; không ra 4 + 3 + 0) */
+export function splitWords(chunk: string, min: number, max: number): string[] {
+  const w = chunk.split(/\s+/).filter(Boolean)
+  const hi = Math.max(1, Math.round(max))
+  if (w.length <= hi) return w.length ? [w.join(' ')] : []
+  let n = Math.ceil(w.length / hi)
+  // phần quá ngắn (< min) → bớt số phần nếu vẫn không vượt max nhiều (+1 chữ)
+  while (n > 1 && Math.floor(w.length / n) < Math.max(1, min) && Math.ceil(w.length / (n - 1)) <= hi + 1) n--
+  const out: string[] = []
+  let i = 0
+  for (let k = 0; k < n; k++) {
+    const size = Math.round((w.length - i) / (n - k))
+    out.push(w.slice(i, i + size).join(' '))
+    i += size
+  }
+  return out
+}
+
+function chunkByChars(text: string, maxCharsPerLine: number, maxLines: number): string[] {
   const limit = maxCharsPerLine * maxLines
   const out: string[] = []
   for (const sentence of splitSentences(text)) {

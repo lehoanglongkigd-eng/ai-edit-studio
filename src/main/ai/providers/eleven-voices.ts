@@ -35,7 +35,7 @@ export function elevenErrorMessage(status: number, body: string): string {
   if (status === 401)
     return code === 'missing_permissions'
       ? 'ElevenLabs: API key thiếu quyền — tạo key mới có quyền Text to Speech và Voices (đọc + ghi) rồi dán lại ở Cài đặt AI.'
-      : 'ElevenLabs: API key không đúng hoặc đã bị thu hồi — dán lại key ở Cài đặt AI → Giọng đọc.'
+      : 'ElevenLabs: API key không đúng hoặc đã bị thu hồi — dán lại key ở Cài đặt → Giọng đọc.'
   if (status === 402 || code === 'payment_required' || code === 'paid_plan_required')
     return 'ElevenLabs: cần gói trả phí cho thao tác này (vd. giọng thư viện cộng đồng qua API) — nâng gói hoặc dùng giọng có sẵn / giọng của bạn.'
   if (status === 404 || code === 'voice_not_found') return 'ElevenLabs: không tìm thấy giọng này (Voice ID sai hoặc giọng đã bị xoá khỏi tài khoản).'

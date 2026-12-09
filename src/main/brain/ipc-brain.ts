@@ -3,6 +3,7 @@
  * báo cáo, "Sửa bằng lời", "Đổi lần quay", tự cân màu & khớp màu clip mẫu.
  * Các dịch vụ dùng chung của ipc.ts (ffmpeg, cache, Mắt Thần, quyền đọc file) được tiêm vào qua BrainIpcHelpers.
  */
+import type { SampleMusicPick } from '../sample/apply'
 import { existsSync } from 'node:fs'
 import { copyFile, mkdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { basename, dirname, join, resolve } from 'node:path'
@@ -97,7 +98,8 @@ async function brainDeps(h: BrainIpcHelpers, b: FfmpegBins, settings: Settings, 
   const asr = settings.providers.asr
   const whisper = asr.type === 'whisper-cpp' && asr.binaryPath && asr.modelPath ? { binaryPath: asr.binaryPath, modelPath: asr.modelPath, language: asr.language || 'vi' } : null
   const secrets = await secretSnapshot()
-  const providers = whisper ? null : await buildProviders(settings, secrets, b, style.footage.sourcePriority)
+  // nguồn footage (Replicate, ComfyUI, stock…) để lấp cảnh thiếu hình; ASR của bộ này chỉ dùng khi chưa có whisper
+  const providers = await buildProviders(settings, secrets, b, style.footage.sourcePriority)
   // giọng AI: chọn tại chỗ trong hộp Dựng, không thì theo Cài đặt AI
   const ttsCfg = req?.tts ?? settings.providers.tts
   const tts = req?.missingVoice === 'silent' ? null : await buildTts(ttsCfg, secrets, b, { asr: localWhisper(settings, b) }).catch(() => null)
@@ -110,8 +112,9 @@ async function brainDeps(h: BrainIpcHelpers, b: FfmpegBins, settings: Settings, 
     eye: h.eyeLooker(b),
     speechRatio: (p) => h.cached<VoiceSourceInfo>('voiceinfo', p, 'v1', () => inspectVoiceSource(b, p)).then((r) => r.speechRatio),
     whisper,
-    asr: providers?.asr ?? null,
+    asr: whisper ? null : providers.asr,
     tts,
+    footage: req?.generateFootage === false ? [] : providers.footage,
     ttsCfg,
     apiKey: await claudeKey(settings),
     claudeModel: claudeModel(settings),
@@ -137,7 +140,7 @@ export async function brainAutoEdit(
   h: BrainIpcHelpers,
   e: IpcMainInvokeEvent,
   req: AutoEditRequest,
-  ctx: { style: EditingStyle; brand: BrandKit | null; runId: string; signal: AbortSignal; settings: Settings },
+  ctx: { style: EditingStyle; brand: BrandKit | null; runId: string; signal: AbortSignal; settings: Settings; sampleMusic?: SampleMusicPick | null },
 ): Promise<AutoEditResult> {
   const b = await h.bins()
   const say = sender(e.sender, ctx.runId)
@@ -153,6 +156,7 @@ export async function brainAutoEdit(
   // A-roll (form cũ): "Dùng Claude" quyết định bộ não; thư mục dự án: mặc định dùng Claude nếu đã kết nối
   const offlineBrain = req.offlineBrain ?? (req.projectFolder ? false : !(req.useLlm || req.direct))
   const deps = await brainDeps(h, b, ctx.settings, ctx.style, ctx.signal, say, req)
+  if (ctx.sampleMusic !== undefined) deps.sampleMusic = ctx.sampleMusic
   const r = await runBrainEdit({ req: { ...req, offlineBrain }, style: ctx.style, brand: ctx.brand, projectDir, runId: ctx.runId }, deps)
   const file = join(projectDir, 'project.json')
   await saveBuild(h, r.project, file, true)

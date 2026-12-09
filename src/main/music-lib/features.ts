@@ -171,6 +171,11 @@ export function refineBeats(pcm: Int16Array, rate: number, bpm0: number, endSec:
 
 /** Phân tích không cache (dùng trực tiếp khi đo thời gian/kiểm thử) */
 export async function computeMusicFeatures(bins: FfmpegBins, file: string): Promise<MusicFeatures> {
+  return (await musicFeaturesWithLog(bins, file)).features
+}
+
+/** Như computeMusicFeatures + log độ to (LUFS tích hợp, độ to từng 100 ms) — «Edit theo mẫu» đo nhạc dưới giọng */
+export async function musicFeaturesWithLog(bins: FfmpegBins, file: string): Promise<{ features: MusicFeatures; loudness: LoudnessLog }> {
   const graph =
     '[0:a:0]asplit=2[a][b];[a]astats@nsvfull=measure_perchannel=none:measure_overall=RMS_level,ebur128=framelog=info[o1];' +
     '[b]highpass=f=2500:poles=2,highpass=f=2500:poles=2,astats@nsvhigh=measure_perchannel=none:measure_overall=RMS_level[o2]'
@@ -178,7 +183,8 @@ export async function computeMusicFeatures(bins: FfmpegBins, file: string): Prom
     decodePcmMono(bins, file, RATE),
     runFfmpegCapture(bins, ['-nostats', '-i', file, '-vn', '-filter_complex', graph, '-map', '[o1]', '-map', '[o2]', '-f', 'null', '-']),
   ])
-  return featuresFrom(pcm, parseLoudnessLog(log))
+  const loudness = parseLoudnessLog(log)
+  return { features: featuresFrom(pcm, loudness), loudness }
 }
 
 /** Ghép đặc trưng từ PCM mono (RATE) + log độ to — tách riêng để kiểm thử */

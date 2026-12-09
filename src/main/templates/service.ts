@@ -157,7 +157,7 @@ const sharedSeen = new Map<string, { ownerId: string; name: string }>()
 
 export async function elevenList(q: ElevenListQuery): Promise<ElevenListResult> {
   const key = await getSecret('elevenlabs')
-  if (!key) return { voices: [], error: 'Chưa nhập ElevenLabs API key (Cài đặt → AI).' }
+  if (!key) return { voices: [], error: 'Chưa nhập ElevenLabs API key (Cài đặt → Giọng đọc).' }
   const ck = `${q.shared ? 'shared' : 'mine'}|${q.search ?? ''}`
   try {
     let hit = elevenCache.get(ck)
@@ -188,7 +188,7 @@ export async function vbeeList(q: { refresh?: boolean } = {}): Promise<VbeeListR
   const secret = await secretSnapshot()
   const token = secret('vbee')?.trim()
   const appId = secret('vbeeApp')?.trim()
-  if (!token || !appId) return { voices: VBEE_VOICES, fromAccount: false, error: 'Chưa nhập token + App ID Vbee (Cài đặt AI → Giọng đọc) — đang hiện danh sách giọng mẫu.' }
+  if (!token || !appId) return { voices: VBEE_VOICES, fromAccount: false, error: 'Chưa nhập token + App ID Vbee (Cài đặt → Giọng đọc) — đang hiện danh sách giọng mẫu.' }
   try {
     if (!vbeeCache || q.refresh || Date.now() - vbeeCache.at > 6 * 3600_000) {
       const voices = await listVbeeVoices({ token, appId })

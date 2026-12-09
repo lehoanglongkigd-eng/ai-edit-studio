@@ -347,13 +347,13 @@ export function ttsProblem(t: TtsProvider | null | undefined, keys: TtsKeys, sys
     case 'system':
       return systemVoices > 0 ? null : 'Máy này không có giọng đọc của hệ điều hành.'
     case 'fpt':
-      return keys.fpt ? null : 'Giọng FPT.AI cần API key — dán ở Cài đặt AI → Giọng đọc.'
+      return keys.fpt ? null : 'Giọng FPT.AI cần API key — dán ở Cài đặt → Giọng đọc.'
     case 'vbee':
-      return !t.voice.trim() ? 'Chọn giọng Vbee (hoặc dán mã giọng).' : keys.vbee ? null : 'Giọng Vbee cần token + App ID — dán ở Cài đặt AI → Giọng đọc.'
+      return !t.voice.trim() ? 'Chọn giọng Vbee (hoặc dán mã giọng).' : keys.vbee ? null : 'Giọng Vbee cần token + App ID — dán ở Cài đặt → Giọng đọc.'
     case 'viettel':
-      return !t.voice.trim() ? 'Chọn giọng Viettel AI.' : keys.viettel ? null : 'Giọng Viettel AI cần token — dán ở Cài đặt AI → Giọng đọc.'
+      return !t.voice.trim() ? 'Chọn giọng Viettel AI.' : keys.viettel ? null : 'Giọng Viettel AI cần token — dán ở Cài đặt → Giọng đọc.'
     case 'elevenlabs':
-      return !t.voiceId ? 'Chọn giọng ElevenLabs (hoặc nhập Voice ID).' : keys.elevenlabs ? null : 'Giọng ElevenLabs cần API key — dán ở Cài đặt AI → Giọng đọc.'
+      return !t.voiceId ? 'Chọn giọng ElevenLabs (hoặc nhập Voice ID).' : keys.elevenlabs ? null : 'Giọng ElevenLabs cần API key — dán ở Cài đặt → Giọng đọc.'
     case 'openai-compatible':
       return null
   }

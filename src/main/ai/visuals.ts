@@ -358,7 +358,9 @@ export class VisualPlanner {
       const prevScene = prevSceneOf ? prevSceneOf(c, k) : k > 0 ? clips[k - 1].sceneId : undefined
       if (prevScene === undefined) continue
       const sceneChange = c.sceneId !== prevScene
-      const type = sceneChange ? pick(st.betweenPool, st.betweenScenes) : this.rnd() < st.withinProbability ? pick(st.withinPool, st.withinScene) : 'none'
+      const styled = (): TransitionType => (sceneChange ? pick(st.betweenPool, st.betweenScenes) : pick(st.withinPool, st.withinScene))
+      // mẫu đo được tỉ lệ cắt thẳng → giữ đúng tỉ lệ đó ở mọi chỗ nối (vd 90% cắt thẳng, 10% hoà tan)
+      const type = st.cutShare != null ? (this.rnd() < st.cutShare ? 'none' : styled()) : sceneChange ? styled() : this.rnd() < st.withinProbability ? pick(st.withinPool, st.withinScene) : 'none'
       // chuyển cảnh nhanh (lia, glitch, loé) dùng thời lượng ngắn hơn
       const info = TRANSITION_CATALOG.find((x) => x.type === type)
       const dur = info && info.suggestSec > 0 && info.suggestSec < 0.4 ? Math.min(trDur, sec(info.suggestSec)) : trDur

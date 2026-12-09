@@ -1,4 +1,4 @@
-/** Cài đặt cho Mẫu nhanh: Kết nối Claude (MCP), Kho nhạc theo mood, thư mục xuất */
+/** Cài đặt cho Mẫu nhanh: Kết nối Claude (MCP) (mục Chung), Kho nhạc theo mood (mục Nguồn media & nhạc) */
 import { Bot, Copy, FolderOpen, FolderPlus, Music2, RefreshCw, Trash2, X } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import type { ControlInfo, MusicLibInfo } from '@shared/ipc'
@@ -219,25 +219,6 @@ export function MusicLibrarySection({ s, edit }: { s: AppSettings; edit: Edit })
           )}
         </>
       )}
-      <Field label="Video Mẫu nhanh">
-        <div style={{ display: 'flex', gap: 6 }}>
-          <input
-            className="input"
-            placeholder="Để trống = ~/Movies/NSV Edit"
-            value={s.templates?.outDir ?? ''}
-            onChange={(e) => edit((x) => void (x.templates = { ...x.templates, outDir: e.target.value || undefined }))}
-          />
-          <button
-            className="btn sm"
-            onClick={async () => {
-              const f = await api.dialog.openFolder({ title: 'Thư mục xuất video Mẫu nhanh' })
-              if (f) edit((x) => void (x.templates = { ...x.templates, outDir: f }))
-            }}
-          >
-            <FolderOpen size={12} />
-          </button>
-        </div>
-      </Field>
     </Section>
   )
 }

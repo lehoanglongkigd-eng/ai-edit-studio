@@ -12,6 +12,7 @@ import {
   TextStyleSchema,
   TransitionTypeSchema,
 } from './project'
+import { SampleProfileSchema } from './sample'
 
 export const FootageSourceSchema = z.enum(['local', 'stock', 'ai-image', 'ai-video', 'placeholder'])
 
@@ -63,6 +64,8 @@ export const EditingStyleSchema = z.object({
     betweenPool: z.array(TransitionTypeSchema).optional(),
     /** Bộ chuyển cảnh trong phân cảnh — trống = chỉ dùng withinScene */
     withinPool: z.array(TransitionTypeSchema).optional(),
+    /** (Edit theo mẫu) tỉ lệ cắt thẳng ở MỌI chỗ nối, đo từ clip mẫu — có thì ghi đè cách chọn theo phân cảnh ở trên */
+    cutShare: z.number().min(0).max(1).optional(),
   }),
   effects: z.object({
     kenBurnsOnImages: z.boolean(),
@@ -85,6 +88,8 @@ export const EditingStyleSchema = z.object({
       position: z.enum(['bottom', 'middle', 'top']),
       style: TextStyleSchema,
       animation: TextAnimationTypeSchema,
+      /** Edit theo mẫu: số chữ mỗi lần hiện phụ đề (bỏ trống = theo số ký tự / dòng) */
+      wordsPerChunk: z.object({ min: z.number().int().min(1).max(20), max: z.number().int().min(1).max(30) }).optional(),
     }),
     titles: z.object({
       showSceneTitles: z.boolean(),
@@ -127,6 +132,8 @@ export const EditingStyleSchema = z.object({
   examples: z.array(StyleExampleSchema).optional(),
   /** Từ điển sửa lỗi phụ đề học được (vd "Nhơn Lí" → "Nhơn Lý") */
   corrections: z.array(z.object({ from: z.string(), to: z.string(), count: z.number().int().min(1) })).optional(),
+  /** «Edit theo mẫu»: hồ sơ học từ clip mẫu / câu lệnh (phông, chữ, nhạc, SFX, nhịp, màu) */
+  sample: SampleProfileSchema.optional(),
   learning: z.object({
     /** Tốc độ học (0..1): mức ảnh hưởng của mỗi mẫu mới */
     learnRate: z.number().min(0).max(1),

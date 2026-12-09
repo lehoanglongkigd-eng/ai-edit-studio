@@ -22,15 +22,15 @@ import { voiceAiDir } from './tts-stage'
 export function ttsMissingReason(cfg: TtsProvider): string {
   switch (cfg.type) {
     case 'none':
-      return 'Chưa chọn giọng AI — chọn giọng ở ô «Giọng AI» hoặc Cài đặt AI → Giọng đọc.'
+      return 'Chưa chọn giọng AI — chọn giọng ở ô «Giọng AI» hoặc Cài đặt → Giọng đọc.'
     case 'fpt':
-      return 'Giọng FPT.AI cần API key — dán ở Cài đặt AI → Giọng đọc.'
+      return 'Giọng FPT.AI cần API key — dán ở Cài đặt → Giọng đọc.'
     case 'vbee':
-      return cfg.voice.trim() ? 'Giọng Vbee cần token + App ID — dán ở Cài đặt AI → Giọng đọc.' : 'Chưa chọn giọng Vbee.'
+      return cfg.voice.trim() ? 'Giọng Vbee cần token + App ID — dán ở Cài đặt → Giọng đọc.' : 'Chưa chọn giọng Vbee.'
     case 'viettel':
-      return cfg.voice.trim() ? 'Giọng Viettel AI cần token — dán ở Cài đặt AI → Giọng đọc.' : 'Chưa chọn giọng Viettel AI.'
+      return cfg.voice.trim() ? 'Giọng Viettel AI cần token — dán ở Cài đặt → Giọng đọc.' : 'Chưa chọn giọng Viettel AI.'
     case 'elevenlabs':
-      return cfg.voiceId ? 'Giọng ElevenLabs cần API key — dán ở Cài đặt AI → Giọng đọc.' : 'Chưa nhập Voice ID ElevenLabs.'
+      return cfg.voiceId ? 'Giọng ElevenLabs cần API key — dán ở Cài đặt → Giọng đọc.' : 'Chưa nhập Voice ID ElevenLabs.'
     case 'openai-compatible':
       return 'Chưa kết nối được dịch vụ giọng đọc — kiểm tra địa chỉ / API key ở Cài đặt AI.'
     case 'system':

@@ -297,8 +297,13 @@ describe('AI tự quyết định & tạo footage video', () => {
     expect(JSON.parse(String(create.init?.body))).toEqual({ input: { prompt: 'ocean waves at sunrise. cinematic', aspect_ratio: '16:9', resolution: '480p' } })
     // tải file kết quả kèm token
     expect((calls.at(-1)!.init?.headers as Record<string, string>).Authorization).toBe('Bearer r8_test')
-    // đã đạt giới hạn → không gọi thêm
-    expect(await prov.generate(req)).toBeNull()
+    // cùng mô tả → dùng lại file đã tạo (không gọi mạng, không tốn tiền, không tính vào giới hạn)
+    const n = calls.length
+    expect((await prov.generate(req))?.path).toBe(got!.path)
+    expect(calls.length).toBe(n)
+    // mô tả mới khi đã đạt giới hạn → không gọi thêm
+    expect(await prov.generate({ ...req, promptEn: 'city lights at night' })).toBeNull()
+    expect(calls.length).toBe(n)
     expect(replicateInput('google/veo-3.1-fast', 'x', '9:16', 6)).toEqual({ prompt: 'x', aspect_ratio: '9:16', duration: 6, generate_audio: false })
   })
 })

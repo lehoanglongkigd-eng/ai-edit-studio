@@ -19,7 +19,7 @@
  */
 import { z } from 'zod'
 
-export const SCHEMA_VERSION = '1.4.0'
+export const SCHEMA_VERSION = '1.5.0'
 
 /** Mốc thời gian (µs), số nguyên ≥ 0 */
 export const TimeUs = z.number().int().min(0)
@@ -622,6 +622,8 @@ export const ProjectSchema = z.object({
   tracks: z.array(TrackSchema),
   markers: z.array(MarkerSchema),
   generation: GenerationInfoSchema.optional(),
+  /** 1.5 — phông tải thêm mà dự án dùng (Google Fonts): mở trên máy chưa có → hỏi «Bạn có muốn tải không?» */
+  fonts: z.array(z.object({ family: z.string(), source: z.literal('google') })).optional(),
 })
 
 export type AspectRatio = z.infer<typeof AspectRatioSchema>

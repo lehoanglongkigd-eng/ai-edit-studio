@@ -13,17 +13,25 @@ import { tablesToScripts, xlsxSheetsToHtml } from '../src/main/ai/script'
 
 describe('musicLoop — nhạc nền phủ hết video', () => {
   it('nhạc dài hơn video → một đoạn duy nhất', () => {
-    expect(musicLoop(sec(400), sec(319.7))).toEqual([{ start: 0, duration: sec(319.7) }])
+    expect(musicLoop(sec(400), sec(319.7))).toEqual([{ start: 0, duration: sec(319.7), sourceIn: 0 }])
   })
   it('nhạc ngắn hơn video → lặp nối tiếp đến hết', () => {
     const segs = musicLoop(sec(100), sec(250))
     expect(segs).toEqual([
-      { start: 0, duration: sec(100) },
-      { start: sec(100), duration: sec(100) },
-      { start: sec(200), duration: sec(50) },
+      { start: 0, duration: sec(100), sourceIn: 0 },
+      { start: sec(100), duration: sec(100), sourceIn: 0 },
+      { start: sec(200), duration: sec(50), sourceIn: 0 },
     ])
     const end = segs[segs.length - 1].start + segs[segs.length - 1].duration
     expect(end).toBe(sec(250))
+  })
+  it('vào bài từ giữa (canh đoạn bùng nổ như mẫu): lượt đầu từ điểm vào, lượt lặp sau từ đầu bài', () => {
+    expect(musicLoop(sec(60), sec(30), sec(20))).toEqual([{ start: 0, duration: sec(30), sourceIn: sec(20) }])
+    expect(musicLoop(sec(60), sec(70), sec(20))).toEqual([
+      { start: 0, duration: sec(40), sourceIn: sec(20) },
+      { start: sec(40), duration: sec(30), sourceIn: 0 },
+    ])
+    expect(musicLoop(sec(60), sec(30), sec(59.5))[0].sourceIn).toBe(0) // điểm vào sát cuối bài → bỏ qua
   })
   it('mẩu thừa < 0,5s ở cuối thì bỏ (không lặp vụn)', () => {
     expect(musicLoop(sec(313.73), sec(314))).toHaveLength(1)

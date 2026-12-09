@@ -479,8 +479,9 @@ export function compileEdl(input: CompileInput): CompileResult {
     // đoạn voice-over + phần lấp cuối cảnh: B-roll nối liền trên track chính
     const sceneSpare = [...sc.broll, ...allBroll.filter((b) => !sc.broll.includes(b))]
     for (const g of gaps) {
+      const hole = { at: g.start / 1e6, gapSec: Math.round((g.end - g.start) / 1e5) / 10 }
       if (!g.items.length && !g.vo && !sceneSpare.length) {
-        problems.push({ severity: sc.aroll.length || voSegs.length ? 'warn' : 'block', code: 'fill-short', sceneId: sc.sceneId, message: `Cảnh ${sc.sceneId}: thiếu ${((g.end - g.start) / 1e6).toFixed(1)}s hình lấp (B-roll không đủ)` })
+        problems.push({ severity: sc.aroll.length || voSegs.length ? 'warn' : 'block', code: 'fill-short', sceneId: sc.sceneId, message: `Cảnh ${sc.sceneId}: thiếu ${((g.end - g.start) / 1e6).toFixed(1)}s hình lấp (B-roll không đủ)`, ...hole })
         continue
       }
       // phần lấp cuối cảnh chỉ dùng B-roll của chính nó (giữ hành vi cũ); đoạn voice bắt buộc kín → được dùng lại B-roll khác
@@ -488,8 +489,8 @@ export function compileEdl(input: CompileInput): CompileResult {
       if (left > sec(0.2))
         problems.push(
           g.vo
-            ? { severity: 'block', code: 'vo-uncovered', sceneId: sc.sceneId, message: `Cảnh ${sc.sceneId}: ${(left / 1e6).toFixed(1)}s lời voice chưa có hình (thiếu B-roll / ảnh sản phẩm)` }
-            : { severity: sc.aroll.length || voSegs.length ? 'warn' : 'block', code: 'fill-short', sceneId: sc.sceneId, message: `Cảnh ${sc.sceneId}: thiếu ${(left / 1e6).toFixed(1)}s hình lấp (B-roll không đủ)` },
+            ? { severity: 'block', code: 'vo-uncovered', sceneId: sc.sceneId, message: `Cảnh ${sc.sceneId}: ${(left / 1e6).toFixed(1)}s lời voice chưa có hình (thiếu B-roll / ảnh sản phẩm)`, at: hole.at, gapSec: Math.round(left / 1e5) / 10 }
+            : { severity: sc.aroll.length || voSegs.length ? 'warn' : 'block', code: 'fill-short', sceneId: sc.sceneId, message: `Cảnh ${sc.sceneId}: thiếu ${(left / 1e6).toFixed(1)}s hình lấp (B-roll không đủ)`, at: hole.at, gapSec: Math.round(left / 1e5) / 10 },
         )
     }
     // chuyển cảnh vào
@@ -578,6 +579,10 @@ export function compileEdl(input: CompileInput): CompileResult {
   }
 
   // ───────── 5. Phụ đề ─────────
+  // «Edit theo mẫu»: đồ hoạ (tít, giá, bộ đếm…) dùng phông học từ mẫu thay vì phông cố định
+  const sampleTitle = style.sample?.texts.find((t) => t.role === 'title')?.style.fontFamily
+  const sampleBody = style.sample?.texts.find((t) => t.role === 'subtitle' || t.role === 'caption')?.style.fontFamily
+  const sampleFonts = sampleTitle || sampleBody ? { head: sampleTitle ?? sampleBody, body: sampleBody ?? sampleTitle } : null
   const subs = style.text.subtitles
   const brand = input.brand ?? null
   const subStyle = brand ? brandTextStyle(subs.style, brand, 'body') : subs.style
@@ -591,7 +596,7 @@ export function compileEdl(input: CompileInput): CompileResult {
       // lời nói lệch kịch bản nhiều → phụ đề theo lời thật (đã sửa lỗi chính tả quen thuộc)
       const text = applyCorrections(script && (!heard || textSimilarity(script, heard) >= 0.55) ? script : heard || script, style.corrections)
       if (!text.trim()) continue
-      const chunks = chunkNarration(text, subs.maxCharsPerLine, subs.maxLines)
+      const chunks = chunkNarration(text, subs.maxCharsPerLine, subs.maxLines, subs.wordsPerChunk)
       const timed = steadyChunks(timeChunks(chunks, ls.start, ls.end, ls.words), chunks, ls.start, ls.end)
       for (const ch of timed) {
         const body = balanceLines(subs.style.uppercase ? ch.text.toUpperCase() : ch.text, subs.maxCharsPerLine, subs.maxLines)
@@ -652,7 +657,7 @@ export function compileEdl(input: CompileInput): CompileResult {
       const words = (lineSpans.find((l) => it.g.anchor.at === 'line' && l.lineId === it.g.anchor.lineId)?.words ?? [])
         .filter((w) => w.start >= it.at && w.start < it.end)
         .map((w) => ({ text: w.text, start: w.start - it.at, end: Math.max(w.start - it.at + 1, w.end - it.at) }))
-      const clips = buildGraphic(it.g.graphic, { start: it.at, duration: it.end - it.at, aspect: ar, slot, brand, words, sceneId: sc.sceneId, idPrefix: `${sc.sceneId}-${it.g.id}` })
+      const clips = buildGraphic(it.g.graphic, { start: it.at, duration: it.end - it.at, aspect: ar, slot, brand, words, sceneId: sc.sceneId, idPrefix: `${sc.sceneId}-${it.g.id}`, ...(sampleFonts ? { fonts: sampleFonts } : {}) })
       // cả cụm chữ né mặt host, phụ đề và đồ hoạ khác đang hiện (dời dọc cả cụm, giữ bố cục bên trong)
       let ext = { y0: 1, y1: 0 }
       for (const c of clips) {

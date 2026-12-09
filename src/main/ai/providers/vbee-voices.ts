@@ -4,6 +4,7 @@
  * Tài liệu ghi tham số cả snake_case lẫn camelCase → gửi cả hai.
  */
 import { VBEE_REALTIME, vbeeRegion, vbeeStyle, REGION_LABEL, type VbeeVoice } from '@shared/tts-voices'
+import { withDnsFallback } from '../../dns-fallback'
 
 export const VBEE_VOICES_URL = 'https://vbee.vn/api/public/v1/voices'
 
@@ -48,7 +49,8 @@ export function vbeeVoiceFrom(v: ApiVoice, ownership: VbeeVoice['ownership']): V
 
 /** mọi giọng tiếng Việt của tài khoản (VBEE + PERSONAL); giọng riêng lỗi thì bỏ qua, giọng Vbee lỗi thì báo */
 export async function listVbeeVoices(auth: { token: string; appId: string }, opts: { fetchImpl?: typeof fetch; maxPages?: number; signal?: AbortSignal } = {}): Promise<VbeeVoice[]> {
-  const fetchImpl = opts.fetchImpl ?? fetch
+  // có máy không phân giải được tên miền gốc vbee.vn → tự tra DNS
+  const fetchImpl = opts.fetchImpl ?? withDnsFallback()
   const out: VbeeVoice[] = []
   const seen = new Set<string>()
   for (const own of ['PERSONAL', 'VBEE'] as const) {

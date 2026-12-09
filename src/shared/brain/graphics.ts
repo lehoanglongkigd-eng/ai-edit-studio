@@ -30,6 +30,8 @@ export interface GraphicContext {
   sceneId?: string
   /** tiền tố id clip (ổn định giữa các lần dựng) */
   idPrefix?: string
+  /** «Edit theo mẫu»: phông tít / chữ thường học từ mẫu (CSS font-family) — Brand kit vẫn thắng */
+  fonts?: { head?: string; body?: string }
 }
 
 // ───────── bố cục ─────────
@@ -89,7 +91,7 @@ interface Look {
   accent: string
 }
 
-function lookOf(b?: BrandKit | null): Look {
+function lookOf(b?: BrandKit | null, fonts?: GraphicContext['fonts']): Look {
   if (b) {
     const head = brandFontCss(b.heading, fontCssById(b.heading.fallbackId))
     return {
@@ -104,10 +106,10 @@ function lookOf(b?: BrandKit | null): Look {
     }
   }
   return {
-    head: fontCssById('montserrat'),
+    head: fonts?.head ?? fontCssById('montserrat'),
     headW: 900,
-    body: fontCssById('be-vietnam-pro'),
-    num: fontCssById('anton'),
+    body: fonts?.body ?? fontCssById('be-vietnam-pro'),
+    num: fonts?.head ?? fontCssById('anton'),
     numW: 400,
     primary: '#E11D2E',
     onPrimary: '#FFFFFF',
@@ -237,7 +239,7 @@ const FADE = (d = 0.2): TextAnimation => ({ type: 'fade', duration: sec(d) })
 /** Biến đồ hoạ EDL thành clip chữ (đã định kiểu/định vị), nằm gọn trong ctx.start..start+duration */
 export function buildGraphic(g: Graphic, ctx: GraphicContext): TextClip[] {
   const ar = ctx.aspect
-  const L = lookOf(ctx.brand)
+  const L = lookOf(ctx.brand, ctx.fonts)
   const y0 = graphicSlotY(ar, ctx.slot)
   const parts: Part[] = []
 

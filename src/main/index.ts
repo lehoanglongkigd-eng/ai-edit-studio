@@ -46,6 +46,8 @@ app.on('second-instance', (_e, argv) => {
 })
 let dirtyState: { dirty: boolean; projectId: string | null } = { dirty: false, projectId: null }
 let forceClose = false
+/** đang thoát app (⌘Q / menu Thoát / cập nhật) — khi đó đóng cửa sổ là thoát thật, không về trang chủ */
+let quitting = false
 
 function createWindow(): BrowserWindow {
   forceClose = false
@@ -75,6 +77,12 @@ function createWindow(): BrowserWindow {
   })
   // Hỏi trước khi đóng nếu dự án còn thay đổi chưa lưu
   w.on('close', (ev) => {
+    // kiểu CapCut: đang mở dự án mà bấm nút đóng cửa sổ → về trang chủ (tạo / mở dự án); ở trang chủ bấm đóng mới thoát
+    if (!forceClose && !smokeOut && !quitting && dirtyState.projectId && !w.webContents.isCrashed()) {
+      ev.preventDefault()
+      w.webContents.send(IPC.appGoHome)
+      return
+    }
     if (forceClose || smokeOut || !dirtyState.dirty) return
     ev.preventDefault()
     const choice = dialog.showMessageBoxSync(w, {
@@ -86,6 +94,7 @@ function createWindow(): BrowserWindow {
       message: 'Dự án có thay đổi chưa lưu.',
       detail: 'Bạn muốn lưu trước khi đóng?',
     })
+    if (choice === 2) quitting = false
     if (choice === 0) w.webContents.send(IPC.appSaveAndClose)
     else if (choice === 1) {
       const id = dirtyState.projectId
@@ -171,6 +180,12 @@ app.whenReady().then(async () => {
   ipcMain.on(IPC.appCloseNow, () => {
     forceClose = true
     mainWindow?.close()
+  })
+  ipcMain.handle(IPC.appAskSave, (e, action: string): 'save' | 'discard' | 'cancel' => {
+    const w = BrowserWindow.fromWebContents(e.sender)
+    const opts = { type: 'question' as const, buttons: ['Lưu', 'Không lưu', 'Huỷ'], defaultId: 0, cancelId: 2, title: APP_NAME, message: 'Dự án có thay đổi chưa lưu.', detail: `Bạn muốn lưu trước khi ${String(action).slice(0, 60)}?` }
+    const choice = w ? dialog.showMessageBoxSync(w, opts) : dialog.showMessageBoxSync(opts)
+    return choice === 0 ? 'save' : choice === 1 ? 'discard' : 'cancel'
   })
   ipcMain.handle(IPC.appOpenLogs, () => openLogFolder())
   // lỗi giao diện bắt được (ErrorBoundary / window.onerror) → nhật ký
@@ -294,6 +309,7 @@ app.on('window-all-closed', () => {
 })
 
 app.on('before-quit', () => {
+  quitting = true
   closeRender()
   void closeTemplates()
 })

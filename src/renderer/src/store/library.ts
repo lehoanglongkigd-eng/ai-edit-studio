@@ -6,7 +6,8 @@
 import { create } from 'zustand'
 import { mediaUrl } from '@shared/ipc'
 import type { BrandKit, ClipTemplate, LibraryKind, TextPreset } from '@shared/library'
-import { api } from '../api'
+import type { Project } from '@shared/schema/project'
+import { api, cleanError, isDesktop } from '../api'
 import { clearTextCache } from '../lib/textRaster'
 
 interface LibraryState {
@@ -46,6 +47,48 @@ export async function registerBrandFonts(brands: BrandKit[]): Promise<void> {
   }
 }
 
+/** Đăng ký phông Google Fonts đã tải (mỗi mặt chữ: độ đậm, nghiêng, unicode-range) — gọi lại sau khi tải thêm */
+export async function registerGoogleFonts(): Promise<void> {
+  const faces = await api.library.googleFonts().catch(() => [])
+  const jobs: Promise<unknown>[] = []
+  for (const f of faces) {
+    const key = `g|${f.path}|${f.weight}|${f.style}`
+    if (registered.has(key)) continue
+    registered.add(key)
+    try {
+      const face = new FontFace(f.family, `url("${mediaUrl(f.path)}") format("woff2")`, { weight: f.weight, style: f.style, ...(f.unicodeRange ? { unicodeRange: f.unicodeRange } : {}) })
+      document.fonts.add(face)
+      jobs.push(face.load().catch(() => registered.delete(key)))
+    } catch {
+      registered.delete(key)
+    }
+  }
+  if (jobs.length) {
+    await Promise.all(jobs)
+    clearTextCache()
+  }
+}
+
+/**
+ * Dự án dùng phông Google chưa có trong máy (vd mở dự án chép từ máy khác) → hỏi «Bạn có muốn tải không?» rồi tải.
+ * Trả thông báo cho người dùng (null = không thiếu gì / người dùng bỏ qua).
+ */
+export async function ensureProjectFonts(project: Project): Promise<string | null> {
+  const want = (project.fonts ?? []).filter((f) => f.source === 'google').map((f) => f.family)
+  if (!want.length || !isDesktop) return null
+  const have = new Set((await api.library.googleFonts().catch(() => [])).map((f) => f.family.toLowerCase()))
+  const miss = want.filter((f) => !have.has(f.toLowerCase()))
+  if (!miss.length) {
+    await registerGoogleFonts()
+    return null
+  }
+  if (!window.confirm(`Dự án dùng phông chưa có trong máy: ${miss.join(', ')}.\nBạn có muốn tải không? (Google Fonts, miễn phí — giấy phép SIL OFL)\n\nKhông tải thì chữ hiện bằng phông gần nhất có sẵn.`)) return null
+  const failed: string[] = []
+  for (const f of miss) await api.library.downloadGoogleFont(f).catch((e) => failed.push(`${f} (${cleanError(e)})`))
+  await registerGoogleFonts()
+  return failed.length ? `Chưa tải được phông: ${failed.join(' · ')}` : `Đã tải phông ${miss.join(', ')}`
+}
+
 export const useLibrary = create<LibraryState>((set, get) => ({
   loaded: false,
   textPresets: [],
@@ -67,6 +110,7 @@ export const useLibrary = create<LibraryState>((set, get) => ({
       stickers,
     })
     void registerBrandFonts(brands as BrandKit[])
+    void registerGoogleFonts()
   },
   async save(kind, item) {
     await api.library.save(kind, item)

@@ -14,6 +14,8 @@ export const QaProblemSchema = z.object({
   message: z.string(),
   /** thời điểm trên timeline (giây) */
   at: z.number().optional(),
+  /** (thiếu hình) số giây còn trống — để AI tạo / tìm footage lấp đúng chừng đó */
+  gapSec: z.number().optional(),
 })
 export type QaProblem = z.infer<typeof QaProblemSchema>
 

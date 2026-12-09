@@ -132,7 +132,7 @@ export async function planWhisper(d: WhisperInstallDeps): Promise<WhisperPlan> {
  * Tải một file về `dest`: ghi vào `dest.part`, có phần cũ thì xin tải tiếp (Range), xong kiểm cỡ + sha256 rồi mới đổi tên.
  * File hỏng (sai mã) → xoá phần đã tải để lần sau tải lại từ đầu.
  */
-export async function downloadAsset(d: WhisperInstallDeps, a: WhisperAsset, dest: string, onBytes: (got: number, total: number) => void, signal: AbortSignal): Promise<void> {
+export async function downloadAsset(d: Pick<WhisperInstallDeps, 'fetch' | 'stallMs'>, a: WhisperAsset, dest: string, onBytes: (got: number, total: number) => void, signal: AbortSignal): Promise<void> {
   await mkdir(dirname(dest), { recursive: true })
   const part = `${dest}.part`
   let start = await sizeOf(part)
