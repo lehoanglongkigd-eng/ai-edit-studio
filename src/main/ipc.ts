@@ -79,6 +79,7 @@ import { transcribeHost } from './brain/index/asr-v2'
 import { resolveFfmpeg, type FfmpegBins } from './media/ffmpeg'
 import { runFfmpegCapture } from './media/ffmpeg'
 import { analyzeMotion, analyzeVideo, detectBeats, visionFrames, type MotionAnalysis, type VideoAnalysis } from './media/analyze'
+import { learnFromProject } from './templates/learn'
 import { lookAt, type EyeServices } from './media/eye'
 import { computeWaveform, detectSceneCuts, kindFromExt, limiter, makeThumbnail, mapLimit, probeMedia, scanMediaFolder } from './media/probe'
 import { inspectVoiceSource, prepareARoll, prepareVoice } from './media/voice-prep'
@@ -328,7 +329,7 @@ export function registerIpc(): void {
   ipcMain.handle(IPC.thumbnail, async (_e, src: string, atSec?: number) => {
     try {
       const st = await stat(src)
-      const key = createHash('sha1').update(`${src}|${st.size}|${st.mtimeMs}|${atSec ?? 0.5}`).digest('hex').slice(0, 20)
+      const key = createHash('sha1').update(`${src}|${st.size}|${st.mtimeMs}|${atSec ?? 0.5}|sdr`).digest('hex').slice(0, 20) // |sdr (0.9.4): ảnh HDR làm lại đúng màu
       const dir = join(paths.cache, 'thumbs')
       const out = join(dir, `${key}.jpg`)
       if (!existsSync(out)) {
@@ -478,6 +479,8 @@ export function registerIpc(): void {
     await addRecent({ name: p.name, file: target, updatedAt: p.updatedAt })
     allowProjectAssets(p, target)
     await rm(recoveryFile(p.id), { force: true })
+    // (0.9.4) dự án Mẫu nhanh: học clip người dùng bỏ / chèn / đổi mở đầu (chạy nền, không chặn lưu)
+    void learnFromProject(target, p)
     return target
   })
   // ---------- Tự lưu & khôi phục ----------
@@ -659,7 +662,7 @@ export function registerIpc(): void {
             bins: b,
             signal: ctrl.signal,
             onProgress: (stage, progress, message, level = 'info') => send({ runId, stage, progress, message, level }),
-            motion: (p) => cached<MotionAnalysis>('motion', p, 'v1', () => analyzeMotion(b, p)),
+            motion: (p) => cached<MotionAnalysis>('motion', p, 'v2', () => analyzeMotion(b, p)),
             beats: (p) => cached<BeatInfo>('beats', p, 'v1', () => detectBeats(b, p)),
             claude: key ? { apiKey: key, model } : null,
             sfx: (id) => ensureSfx(b, id),
@@ -1058,6 +1061,7 @@ export function registerIpc(): void {
       true,
     )
     allowPath(dirname(req.outPath))
+    if (req.projectFile) void learnFromProject(req.projectFile, req.project)
     return { outPath: req.outPath }
   })
   ipcMain.handle(IPC.renderCancel, () => {

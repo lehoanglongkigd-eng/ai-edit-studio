@@ -15,6 +15,7 @@ import { renameRetry } from '../fs-retry'
 import { basename, join } from 'node:path'
 import type { HookSfx } from '@shared/brain/edl'
 import type { MediaEntry, TranscriptChunk } from '@shared/brain/media-index'
+import { spreadWords } from '@shared/brain/voice-ai'
 import type { BrandKit } from '@shared/library'
 import { autoPickable, chooseMusicWindow, pickTrack, type LibTrack, type MusicFeatures, type MusicMood } from '@shared/music-mood'
 import type { RecentProject } from '@shared/ipc'
@@ -33,15 +34,17 @@ import { generateVoices } from '../brain/voice/generate'
 import { ttsMediaEntry } from '../brain/voice/tts-stage'
 import type { MotionAnalysis } from '../media/analyze'
 import type { FfmpegBins } from '../media/ffmpeg'
-import type { ProbeResult } from '@shared/ipc'
+import type { ProbeResult, SourceFilterItem } from '@shared/ipc'
 import { fillMissing } from '../ai/fill-missing'
 import type { FootageClient } from '../ai/providers/types'
 import { buildCatalog, type Catalog, type CatalogDeps } from './catalog'
+import { applySourceFilter, offTopicCheck } from './source-filter'
 import { writeNarration } from './narration'
 import { directEdit, type Directives } from './directives'
+import { notesSfxRules } from '@shared/templates/sfx-cues'
 import { pickSpeech, type BrainCache, type SpeechClip, type SpeechPlan } from './editor'
 import type { ClipInfo } from './grid'
-import { gossipStyle, redSubStyle, smallSubStyle } from './look'
+import { gossipStyle, redSubStyle, smallSubStyle, wordRevealSubs } from './look'
 import { guessMood, pickMusic, shortlist } from './music-director'
 import { planNews, type PlannedCard, type PlannedInsert } from './news/plan'
 
@@ -65,6 +68,10 @@ export interface RunnerDeps {
   motion(path: string): Promise<MotionAnalysis | null>
   /** chuyển động + lưới khung hình trong một lượt giải mã (tuỳ chọn) */
   motionSheet?: CatalogDeps['motionSheet']
+  /** (0.9.4) Mắt Thần cho cả loạt clip source (cache theo file) — thiếu = bỏ qua */
+  eye?: CatalogDeps['eye']
+  /** (0.9.4) điểm đã học từ những lần người dùng sửa video Mẫu nhanh (theo đường dẫn file nguồn) */
+  prefs?(files: string[]): Promise<Map<string, { s: number; h: number }>>
   /** Claude (null = chưa kết nối) — model rẻ để xem khung hình */
   claude(): Promise<{ apiKey: string; model: string } | null>
   /** Claude làm «bộ não» biên tập (chọn lời, chọn nhạc, viết tít) — model chính trong Cài đặt AI; thiếu = dùng `claude` */
@@ -150,8 +157,78 @@ export class JobQueue {
   private lastSave = new Map<string, number>()
   /** source đã hiểu gần nhất (theo thư mục) — job sau cùng source dùng lại ngay */
   private catalogs = new Map<string, { at: number; cat: Catalog }>()
+  /** (0.9.4) catalog đang dựng — bước «Lọc source» và job cùng thư mục không đọc source hai lần */
+  private building = new Map<string, Promise<Catalog>>()
 
   constructor(private deps: RunnerDeps) {}
+
+  /** (0.9.4) hiểu source (giữ 10 phút trong bộ nhớ, dùng chung giữa job và bước «Lọc source») */
+  private async catalogFor(
+    folders: string[],
+    claude: { apiKey: string; model: string } | null,
+    o: { meter: UsageMeter; tmpDir: string; signal?: AbortSignal; say?(p: number, m: string): void; warn?(m: string): void },
+  ): Promise<Catalog> {
+    const catKey = [...folders].sort().join('|') + `|${claude ? 'c' : 'h'}`
+    const hit = this.catalogs.get(catKey)
+    if (hit && Date.now() - hit.at < 10 * 60_000 && hit.cat.folders.every((f) => existsSync(f))) return hit.cat
+    const run = this.building.get(catKey)
+    if (run) {
+      o.say?.(0.5, 'Đang đọc source (bước «Lọc source» đang đọc dở)…')
+      return run
+    }
+    const p = buildCatalog(folders, {
+      bins: this.deps.bins,
+      probe: this.deps.probe,
+      motion: this.deps.motion,
+      motionSheet: this.deps.motionSheet,
+      eye: this.deps.eye,
+      claude: claude ? { ...claude, meter: o.meter } : null,
+      tmpDir: o.tmpDir,
+      signal: o.signal,
+      say: o.say,
+      warn: o.warn,
+    })
+    this.building.set(catKey, p)
+    try {
+      const cat = await p
+      this.catalogs.set(catKey, { at: Date.now(), cat })
+      return cat
+    } finally {
+      this.building.delete(catKey)
+    }
+  }
+
+  /**
+   * (0.9.4) Bước «Lọc source» trên giao diện: hiểu source (dùng lại cho job ngay sau) → gợi ý file nên bỏ + lý do.
+   * Có hook + Claude → thêm clip lạc đề. Kết quả theo thứ tự file trong source.
+   */
+  async filterSource(folders: string[], hook?: string, useClaude = true): Promise<SourceFilterItem[]> {
+    const claude = useClaude ? await this.deps.claude() : null
+    const meter = new UsageMeter()
+    const tmpDir = join(this.deps.dataDir, `_filter-${Date.now().toString(36)}`)
+    try {
+      const cat = await this.catalogFor(folders, claude, { meter, tmpDir })
+      const off =
+        claude && hook?.trim()
+          ? await offTopicCheck(cat.clips.map((c) => ({ id: c.id, name: c.name, subject: c.subject ?? '' })), hook, cat.topic, { claude: { ...claude, meter }, cache: this.deps.brainCache })
+          : new Map<string, string>()
+      return cat.verdicts.map((v, i) => {
+        const c = cat.clips[i]
+        const offWhy = v.keep ? off.get(v.id) : undefined
+        return {
+          path: v.path,
+          name: v.name,
+          kind: c?.kind ?? 'video',
+          durationSec: Math.round((c?.durationSec ?? 0) * 10) / 10,
+          keep: v.keep && !offWhy,
+          why: offWhy ? `lạc đề: ${offWhy.slice(0, 80)}` : v.why,
+          ...(v.note ? { note: v.note } : {}),
+        }
+      })
+    } finally {
+      await rm(tmpDir, { recursive: true, force: true }).catch(() => undefined)
+    }
+  }
 
   /** Đọc job đã lưu; job đang chạy dở khi app tắt → xếp hàng lại */
   async init(): Promise<void> {
@@ -300,6 +377,49 @@ export class JobQueue {
     this.update(s, { status, message, stage: status, finishedAt: Date.now(), ...(status === 'done' ? { progress: 1 } : {}), ...(error ? { error } : {}) }, true)
   }
 
+  /**
+   * (0.9.4) file giọng thu sẵn cho lời thân → mục media «voice»: nghe lại bằng whisper để phụ đề khớp từng chữ; chưa cài
+   * whisper thì rải chữ người dùng gõ đều theo độ dài file (báo rõ có thể lệch nhịp)
+   */
+  private async recordedVoice(path: string, typed: string, signal: AbortSignal, warnings: string[]): Promise<MediaEntry> {
+    if (!existsSync(path)) throw new Error(`Không thấy file giọng thu sẵn «${basename(path)}» — file bị dời hoặc xoá?`)
+    const pr = await this.deps.probe(path)
+    const dur = (pr.meta.duration ?? 0) / 1e6
+    if (!pr.meta.hasAudio || dur < 0.5) throw new Error(`File «${basename(path)}» không có tiếng để làm giọng lời thân.`)
+    let tr: TranscriptChunk[] | null = null
+    if (this.deps.asr) {
+      try {
+        tr = await this.deps.asr(path, signal)
+      } catch (e) {
+        if (signal.aborted) throw e
+        warnings.push(`Không nghe được lời trong «${basename(path)}»: ${(e as Error).message.split('\n')[0].slice(0, 120)}`)
+      }
+    }
+    let chunk: TranscriptChunk
+    if (tr?.length) {
+      const words = tr.flatMap((c) => (c.words.length ? c.words : spreadWords(c.text, c.in, c.out)))
+      chunk = { in: tr[0].in, out: tr[tr.length - 1].out, text: tr.map((c) => c.text.trim()).join(' ').trim(), words, flags: [] }
+    } else {
+      const t = typed.trim()
+      if (t) warnings.push('Chưa cài nhận lời nói (whisper) — phụ đề của giọng thu sẵn được rải đều theo lời bạn gõ, có thể lệch nhịp. Bấm «Tự cài nhận lời nói» để phụ đề khớp từng chữ.')
+      else warnings.push('Chưa cài nhận lời nói (whisper) và chưa gõ lời cho giọng thu sẵn — video không có phụ đề phần thân.')
+      chunk = { in: 0, out: dur, text: t, words: t ? spreadWords(t, 0.15, Math.max(0.3, dur - 0.15)) : [], flags: [] }
+    }
+    return {
+      id: `vf${hashId(path)}`,
+      path,
+      name: basename(path),
+      kind: 'audio',
+      role: 'voice',
+      roleWhy: 'giọng thu sẵn người dùng nhập',
+      durationSec: dur,
+      hasAudio: true,
+      codes: [],
+      description: chunk.text.slice(0, 200),
+      transcript: [chunk],
+    }
+  }
+
   private pump(): void {
     if (this.running || this.closing) return
     const next = this.order.map((id) => this.jobs.get(id)!).find((s) => s?.status === 'queued')
@@ -340,25 +460,27 @@ export class JobQueue {
 
     // ── 1. SOURCE: hiểu một lần cho cả mẻ ──
     const claude = job.useClaude ? await this.deps.claude() : null
-    const catKey = [...job.sourceFolders].sort().join('|') + `|${claude ? 'c' : 'h'}`
-    const hit = this.catalogs.get(catKey)
-    let cat: Catalog
-    if (hit && Date.now() - hit.at < 10 * 60_000 && hit.cat.folders.every((f) => existsSync(f))) cat = hit.cat
-    else {
-      cat = await buildCatalog(job.sourceFolders, {
-        bins: this.deps.bins,
-        probe: this.deps.probe,
-        motion: this.deps.motion,
-        motionSheet: this.deps.motionSheet,
-        claude: claude ? { ...claude, meter } : null,
-        tmpDir: join(this.deps.dataDir, s.id, 'tmp'),
-        signal,
-        say: (pr, m) => say(0.02 + pr * 0.28, 'source', m),
-        warn: (m) => warnings.push(m),
-      })
-      this.catalogs.set(catKey, { at: Date.now(), cat })
-    }
+    const cat0 = await this.catalogFor(job.sourceFolders, claude, {
+      meter,
+      tmpDir: join(this.deps.dataDir, s.id, 'tmp'),
+      signal,
+      say: (pr, m) => say(0.02 + pr * 0.27, 'source', m),
+      warn: (m) => warnings.push(m),
+    })
     if (job.useClaude && !claude) warnings.push('Chưa kết nối Claude → chọn khoảnh khắc theo chuyển động hình (kết nối Claude để AI xem và hiểu từng clip).')
+    // (0.9.4) LỌC SOURCE + ĐIỂM ĐÃ HỌC: clip hỏng / đã dựng sẵn / trùng cảnh / lạc đề (hoặc người dùng bỏ chọn ở bước
+    // «Lọc source») không dùng; clip người dùng hay bỏ / hay chèn ở lần sửa trước được chấm lại khi chọn cảnh
+    say(0.29, 'source', job.excludeFiles ? 'Áp danh sách lọc source…' : claude && p.hook.text.trim() ? 'Lọc source: Claude soát clip lạc đề…' : 'Đang lọc source…')
+    const [offTopic, prefs] = await Promise.all([
+      claude && !job.excludeFiles && p.hook.text.trim()
+        ? offTopicCheck(cat0.clips.map((c) => ({ id: c.id, name: c.name, subject: c.subject ?? '' })), p.hook.text, cat0.topic, { claude: { ...claude, meter }, cache: this.deps.brainCache, signal })
+        : Promise.resolve(new Map<string, string>()),
+      this.deps.prefs ? this.deps.prefs(cat0.media.map((m) => m.path)).catch(() => new Map<string, { s: number; h: number }>()) : Promise.resolve(new Map<string, { s: number; h: number }>()),
+    ])
+    const filtered = applySourceFilter(cat0, { exclude: job.excludeFiles, offTopic, prefs, keep: p.hook.clip.mode === 'file' ? [p.hook.clip.path] : [] })
+    const cat = filtered.cat
+    if (filtered.warning) warnings.push(filtered.warning)
+    if (prefs.size) this.deps.log?.(`[job ${s.id}] đã học từ lần sửa trước: ${prefs.size} clip có điểm riêng`)
     lap('source')
     check()
 
@@ -373,7 +495,15 @@ export class JobQueue {
     const hookEst = estimateSpeechSec(p.hook.text)
     // (0.9.2) thân «giọng AI đọc tiếp» + «AI viết»: Claude viết lời thân theo hook + footage + ghi chú, đúng độ dài
     let narr = p.body.form === 'voice' ? p.body.narration : ''
-    if (p.body.form === 'voice' && !narr && p.body.ai) {
+    // (0.9.4) lời thân bằng file giọng thu sẵn → không cần giọng AI / Claude viết; đo độ dài để chọn nhạc đủ dài
+    const voiceFile = p.body.form === 'voice' ? p.body.voiceFile : undefined
+    // nghe file ngay từ đầu: Claude (chọn nhạc, đọc ghi chú, chọn chỗ SFX) cần biết lời trong file
+    if (voiceFile) say(0.35, 'voice', 'Đang nghe file giọng thu sẵn…')
+    const recBody = voiceFile ? await this.recordedVoice(voiceFile, narr, signal, warnings) : null
+    const voiceFileSec = recBody?.durationSec ?? 0
+    // lời người dùng gõ cho giọng thu sẵn để trống → dùng lời nghe được trong file
+    if (recBody && !narr.trim()) narr = recBody.transcript?.[0]?.text ?? ''
+    if (p.body.form === 'voice' && !narr && p.body.ai && !voiceFile) {
       if (!brainC) throw new Error('«AI viết lời thân» cần kết nối Claude (Cài đặt → Kết nối Claude) — hoặc chọn «Tự ghi» rồi gõ lời.')
       say(0.355, 'brain', 'Claude đang viết lời thân theo hook + footage…')
       const target = Math.max(6, (p.durationSec ?? 30) - hookEst - 0.95 - (p.cta.on ? 3 : 0))
@@ -442,11 +572,52 @@ export class JobQueue {
       check()
     }
 
-    // ── 3. NHẠC: Claude chọn theo hook (kho → thiếu thì tìm Openverse bằng câu Claude viết); không có Claude → theo mood ──
-    say(0.36, 'music', brainC ? 'Claude đang chọn nhạc theo hook…' : 'Đang chọn nhạc theo mood…')
     const ctaEst = p.cta.on ? 3 : 0
     const needSec0 =
-      p.body.form === 'music' ? p.durationSec! : p.body.form === 'speech' ? hookEst + 0.35 + (speechPlan?.cuts[0]?.sec ?? 20) + ctaEst : hookEst + 0.35 + estimateSpeechSec(narr) + 0.6 + ctaEst
+      p.body.form === 'music' ? p.durationSec! : p.body.form === 'speech' ? hookEst + 0.35 + (speechPlan?.cuts[0]?.sec ?? 20) + ctaEst : hookEst + 0.35 + (voiceFileSec || estimateSpeechSec(narr)) + 0.6 + ctaEst
+
+    // ── 5a. (0.9.4) ĐẠO DIỄN THEO GHI CHÚ chạy SONG SONG với chọn nhạc (hai lượt Claude độc lập — trước đây nối đuôi nhau).
+    // Tít đưa cho đạo diễn: tít người dùng gõ / Claude viết khi chọn lời mẫu (tít Claude viết lúc chọn nhạc chưa có ở đây).
+    let forceHook: { clipId: string; from?: number; what?: string } | undefined
+    const hc = p.hook.clip
+    if (hc.mode === 'file') {
+      const want = hc.path.normalize('NFC')
+      const m = cat.media.find((x) => x.path.normalize('NFC') === want) ?? cat.media.find((x) => basename(x.path).normalize('NFC') === basename(want))
+      if (m) forceHook = { clipId: m.id, ...(hc.from !== undefined ? { from: hc.from } : {}) }
+      else warnings.push(`Không thấy file mở đầu «${basename(hc.path)}» trong thư mục source → AI tự chọn cảnh mở đầu.`)
+    }
+    const ai = this.deps.aiFootage ? await this.deps.aiFootage().catch(() => null) : null
+    const wantTexts = p.texts.on && p.texts.ai ? Math.max(3, Math.min(8, Math.round((p.durationSec ?? needSec0) / 6))) : 0
+    const wantDirect = Boolean(notes || wantTexts || (hc.mode === 'auto' && brainC))
+    const directT0 = Date.now()
+    const dirP: Promise<Directives | null> = wantDirect
+      ? directEdit(
+          {
+            hook: p.hook.text,
+            ...((p.hook.card.headline?.trim() || speechPlan?.headline) ? { headline: p.hook.card.headline?.trim() || speechPlan?.headline } : {}),
+            ...(notes ? { notes } : {}),
+            bodyForm: p.body.form,
+            ...((p.body.form === 'voice' ? narr : speechPlan?.cuts[0]?.segments.map((x) => x.text).join(' ')) ? { bodyText: p.body.form === 'voice' ? narr : speechPlan?.cuts[0]?.segments.map((x) => x.text).join(' ') } : {}),
+            totalSec: needSec0,
+            wantTexts,
+            wantHook: hc.mode === 'auto' && !forceHook,
+            clips: cat.clips,
+            ...(cat.topic ? { topic: cat.topic } : {}),
+            // chưa bật nguồn AI vẫn cho Claude chỉ ra chỗ thiếu cảnh → báo rõ cần bật Seedance / OpenAI (không tạo gì)
+            maxMissing: ai ? ai.maxAi : 3,
+          },
+          { claude: brainC, ...(this.deps.brainCache ? { cache: this.deps.brainCache } : {}), signal, warn: (m) => warnings.push(m) },
+        ).finally(() => (timings.notes = Math.round((Date.now() - directT0) / 100) / 10))
+      : Promise.resolve(null)
+    // chọn nhạc lỗi trước khi đạo diễn xong → không để lời hứa bị bỏ rơi
+    dirP.catch(() => undefined)
+
+    // ── 3. NHẠC: Claude chọn theo hook (kho → thiếu thì tìm Openverse bằng câu Claude viết); không có Claude → theo mood ──
+    say(
+      0.36,
+      'music',
+      brainC ? (wantDirect ? `Claude đang chọn nhạc + ${notes ? 'đọc ghi chú' : wantTexts ? 'viết chữ thân' : 'chọn cảnh mở đầu'} (song song)…` : 'Claude đang chọn nhạc theo hook…') : 'Đang chọn nhạc theo mood…',
+    )
     const userMood = p.mood === 'auto' ? undefined : p.mood
     let mood: MusicMood = userMood ?? guessMood(`${p.hook.text} ${p.hook.card.headline ?? ''}`)
     let hookSfx: HookSfx | undefined
@@ -524,7 +695,8 @@ export class JobQueue {
     say(0.38, 'voice', 'Đang tạo voice AI…')
     const { client, cfg } = await this.deps.tts(p.hook.voice)
     const emotion: VoiceEmotion = p.hook.emotion === 'auto' ? EMOTION_BY_MOOD[mood] : p.hook.emotion
-    const bodyText = p.body.form === 'voice' ? narr : ''
+    // giọng AI chỉ đọc lời thân khi KHÔNG có file giọng thu sẵn
+    const bodyText = p.body.form === 'voice' && !voiceFile ? narr : ''
     const lines = [
       { text: p.hook.text, lineId: 'hook', scene: 'hook', emotion, ...(bodyText ? { nextText: bodyText.slice(0, 300) } : {}) },
       ...(bodyText ? [{ text: bodyText, lineId: 'body', scene: 'body', emotion, previousText: p.hook.text }] : []),
@@ -533,7 +705,9 @@ export class JobQueue {
     if (!vr.items[0]) throw new Error(`Không tạo được voice hook: ${vr.errors[0] ?? 'lỗi giọng AI'}`)
     if (bodyText && !vr.items[1]) throw new Error(`Không tạo được voice lời thân: ${vr.errors[0] ?? 'lỗi giọng AI'}`)
     const hookEntry = ttsMediaEntry(this.deps.voiceDir, vr.items[0])
-    const bodyEntry = bodyText && vr.items[1] ? ttsMediaEntry(this.deps.voiceDir, vr.items[1]) : null
+    const bodyEntry = recBody ?? (bodyText && vr.items[1] ? ttsMediaEntry(this.deps.voiceDir, vr.items[1]) : null)
+    // giọng thu sẵn: phụ đề theo lời người dùng gõ (đúng chính tả) nếu có, mốc từng chữ theo lời nghe được
+    const bodyShown = voiceFile ? narr : bodyText
     const speechOf = (m: MediaEntry): number => {
       const ch = m.transcript?.[0]
       return ch ? Math.min(m.durationSec ?? ch.out + 0.1, ch.out + 0.1) - Math.max(0, ch.in - 0.04) : (m.durationSec ?? estimateSpeechSec(m.description ?? ''))
@@ -546,43 +720,19 @@ export class JobQueue {
     const style0 = await this.deps.style(job.styleId)
     const style1 = p.look === 'gossip' && p.subtitleSize === 'big' ? gossipStyle(style0, brand) : style0
     // phụ đề đỏ viền trắng như mẫu (0.9.1, mặc định) · nhỏ gọn trắng (0.9) · «big» = kiểu hóng biến to từng cụm như 0.8
-    const style = p.subtitleSize === 'red' ? redSubStyle(style1) : p.subtitleSize === 'small' ? smallSubStyle(style1, brand) : style1
+    const style2 = p.subtitleSize === 'red' ? redSubStyle(style1) : p.subtitleSize === 'small' ? smallSubStyle(style1, brand) : style1
+    // (0.9.4) nói tới đâu hiện tới đó, mỗi cụm một dòng ngắn
+    const style = p.subtitleWordByWord ? wordRevealSubs(style2) : style2
 
     // ── 5. ĐẠO DIỄN THEO GHI CHÚ (0.9): cảnh mở đầu, nhịp, hiệu ứng, chữ thân AI, cảnh thiếu → tạo bằng AI ──
-    let forceHook: { clipId: string; from?: number; what?: string } | undefined
-    const hc = p.hook.clip
-    if (hc.mode === 'file') {
-      const want = hc.path.normalize('NFC')
-      const m = cat.media.find((x) => x.path.normalize('NFC') === want) ?? cat.media.find((x) => basename(x.path).normalize('NFC') === basename(want))
-      if (m) forceHook = { clipId: m.id, ...(hc.from !== undefined ? { from: hc.from } : {}) }
-      else warnings.push(`Không thấy file mở đầu «${basename(hc.path)}» trong thư mục source → AI tự chọn cảnh mở đầu.`)
-    }
-    const ai = this.deps.aiFootage ? await this.deps.aiFootage().catch(() => null) : null
-    const wantTexts = p.texts.on && p.texts.ai ? Math.max(3, Math.min(8, Math.round((p.durationSec ?? needSec0) / 6))) : 0
-    let dir: Directives = { pace: 'normal', fx: 'normal', texts: [], missing: [], todo: [], by: 'none' }
-    if (notes || wantTexts || (hc.mode === 'auto' && brainC)) {
+    // (0.9.4) đã chạy song song với chọn nhạc (5a) — ở đây chỉ chờ kết quả
+    let dir: Directives = { pace: 'normal', fx: 'normal', texts: [], missing: [], sfx: [], todo: [], by: 'none' }
+    if (wantDirect) {
       say(0.39, 'brain', notes ? 'Claude đang đọc ghi chú khi dựng…' : wantTexts ? 'Claude đang viết chữ thân…' : 'Claude đang chọn cảnh mở đầu khớp hook…')
-      const bodyBrief = p.body.form === 'voice' ? narr : speechPlan?.cuts[0]?.segments.map((x) => x.text).join(' ')
-      dir = await directEdit(
-        {
-          hook: p.hook.text,
-          ...(card?.headline ? { headline: card.headline } : {}),
-          ...(notes ? { notes } : {}),
-          bodyForm: p.body.form,
-          ...(bodyBrief ? { bodyText: bodyBrief } : {}),
-          totalSec: needSec0,
-          wantTexts,
-          wantHook: hc.mode === 'auto' && !forceHook,
-          clips: cat.clips,
-          ...(cat.topic ? { topic: cat.topic } : {}),
-          // chưa bật nguồn AI vẫn cho Claude chỉ ra chỗ thiếu cảnh → báo rõ cần bật Seedance / OpenAI (không tạo gì)
-          maxMissing: ai ? ai.maxAi : 3,
-        },
-        { claude: brainC, ...(this.deps.brainCache ? { cache: this.deps.brainCache } : {}), signal, warn: (m) => warnings.push(m) },
-      )
+      dir = (await dirP) ?? dir
       for (const t of dir.todo) warnings.push(`Ghi chú chưa tự làm được: ${t}`)
       if (dir.pace !== 'normal' || dir.fx !== 'normal') this.deps.log?.(`[job ${s.id}] ghi chú → nhịp ${dir.pace}, hiệu ứng ${dir.fx}`)
-      lap('notes')
+      mark = Date.now()
       check()
     }
     // cảnh mở đầu Claude chọn → bản 1; các bản sau tự chọn khác đi (mỗi bản một mở đầu). File người dùng chọn → mọi bản
@@ -689,7 +839,7 @@ export class JobQueue {
         clips: cat.clips,
         media: cat.media,
         hook: { entry: hookEntry, text: p.hook.text },
-        body: bodyEntry ? { entry: bodyEntry, text: bodyText } : null,
+        body: bodyEntry ? { entry: bodyEntry, text: bodyShown } : null,
         music: musicEntry && window ? { entry: musicEntry, window } : null,
         timing,
         beats: tlBeats,
@@ -698,6 +848,8 @@ export class JobQueue {
         ...(forceHook ? { forceHook } : k === 0 && claudeHook ? { forceHook: claudeHook } : {}),
         pace: dir.pace,
         fx: dir.fx,
+        // (0.9.4) SFX theo nội dung: luật trong ghi chú («khi nhắc đến giá có sfx tiền») + chữ Claude chọn theo lời
+        sfxRules: [...notesSfxRules(p.notes), ...dir.sfx],
         ...(dir.texts.length ? { textLines: dir.texts } : {}),
         ...(inserts.length ? { inserts } : {}),
       })

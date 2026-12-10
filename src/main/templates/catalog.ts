@@ -4,6 +4,9 @@
  *   → (có Claude) Claude xem lưới khung hình từng clip, chỉ ra khoảnh khắc đáng giữ — CACHE THEO TỪNG CLIP,
  *     lần sau / bản sau chỉ gửi clip mới → không tốn lượt nhìn lại.
  * Không có Claude: khoảnh khắc dò theo chuyển động + chất lượng hình.
+ * (0.9.4) Nhanh hơn: đo chuyển động chỉ giải mã khung khoá (xem motionDecodePlan) · Claude xem từng nhóm 6 clip NGAY khi
+ *   lưới khung hình của nhóm xong (chồng lên lúc giải mã, tối đa 4 nhóm cùng lúc) · Mắt Thần (Apple Vision) nhìn cả loạt
+ *   song song. Kết quả thêm: chất lượng hình, mặt người, chữ trên hình, LỌC SOURCE (verdicts — chưa tính lạc đề, cần hook).
  */
 import { mkdir, readFile, rm } from 'node:fs/promises'
 import { basename, join, resolve } from 'node:path'
@@ -21,6 +24,8 @@ import { mapLimit, scanMediaFolderDetailed } from '../media/probe'
 import { contactSheet, type SheetGrid } from '../media/sheets'
 import { framesToRange, type Highlight } from '../ai/montage-plan'
 import type { ClipInfo } from './grid'
+import type { ClipEye, EyeClip } from './source-eye'
+import { filterVerdicts, type SourceVerdict } from './source-filter'
 
 export interface CatalogDeps {
   bins: FfmpegBins
@@ -31,6 +36,8 @@ export interface CatalogDeps {
   motionSheet?(path: string, durSec: number, out: string, signal?: AbortSignal): Promise<{ motion: MotionAnalysis | null; grid: SheetGrid | null }>
   /** Claude xem khung hình (null = không có key / không dùng) */
   claude?: { apiKey: string; model: string; meter: UsageMeter } | null
+  /** (0.9.4) Mắt Thần cho cả loạt clip (cache theo file) — không có = bỏ qua */
+  eye?(clips: EyeClip[], signal?: AbortSignal): Promise<Map<string, ClipEye>>
   tmpDir: string
   signal?: AbortSignal
   say?(progress: number, message: string): void
@@ -51,6 +58,10 @@ export interface Catalog {
   seen: number
   fresh: number
   timings: Record<string, number>
+  /** (0.9.4) Mắt Thần từng clip (theo id) */
+  eyes: Record<string, ClipEye>
+  /** (0.9.4) lọc source theo thứ tự `clips` (chưa tính lạc đề — cần hook, xem offTopicCheck) */
+  verdicts: SourceVerdict[]
 }
 
 const KINDS = ['action', 'detail', 'result', 'reveal', 'people', 'establishing'] as const
@@ -155,113 +166,177 @@ export async function buildCatalog(folders: string[], deps: CatalogDeps): Promis
   const motions = new Map<string, MotionAnalysis | null>()
   const vids = visual.filter((m) => m.kind === 'video')
   if (todo.length) await mkdir(dir, { recursive: true })
+
+  // Mắt Thần nhìn cả loạt — song song với giải mã (Neural Engine, không tranh CPU)
+  let eyeDone = !deps.eye
+  const eyeP = deps.eye
+    ? deps
+        .eye(visual.map((m) => ({ id: m.id, path: m.path, kind: m.kind === 'image' ? ('image' as const) : ('video' as const), durationSec: m.durationSec ?? 0 })), deps.signal)
+        .catch(() => new Map<string, ClipEye>())
+        .finally(() => (eyeDone = true))
+    : Promise.resolve(new Map<string, ClipEye>())
+
+  // Claude xem từng nhóm 6 clip NGAY khi lưới của nhóm xong (chồng lên lúc giải mã), tối đa 4 nhóm cùng lúc
+  let decoded = 0
+  let looked = 0
+  const total = vids.length
+  const progress = (): void => {
+    const parts = [`Đo hình ${decoded}/${total}`]
+    if (todo.length) parts.push(`Claude đã xem ${looked}/${todo.length}`)
+    if (deps.eye) parts.push(eyeDone ? 'Mắt Thần xong' : 'Mắt Thần đang nhìn')
+    const dec = decoded / Math.max(1, total)
+    say(0.2 + 0.75 * (todo.length ? 0.6 * dec + 0.4 * (looked / todo.length) : dec), parts.join(' · '))
+  }
+  const askGroup = async (g: MediaEntry[]): Promise<void> => {
+    check()
+    const content: Anthropic.ContentBlockParam[] = []
+    for (const [i, m] of g.entries()) {
+      const sh = sheets.get(m.id)!
+      const data = await readFile(sh.file).catch(() => null)
+      if (!data) continue
+      content.push({
+        type: 'text',
+        text:
+          m.kind === 'video'
+            ? `Clip ${i + 1} — video ${(m.durationSec ?? 0).toFixed(1)}s, file "${m.name}". Lưới ${sh.frames} khung (${sh.cols} cột × ${sh.rows} hàng, đọc theo hàng trái→phải, trên→dưới); khung 1 ở giây 0, mỗi khung cách ${sh.delta.toFixed(2)}s.`
+            : `Clip ${i + 1} — ẢNH TĨNH, file "${m.name}".`,
+      })
+      content.push({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: data.toString('base64') } })
+    }
+    if (!content.length) return
+    content.push({
+      type: 'text',
+      text: [
+        'Bạn là biên tập viên video tin tức / mạng xã hội. Các clip này là source thô để dựng video ngắn (nhạc + voice + chữ), hình làm B-roll.',
+        'Với MỖI clip: cho biết clip quay gì, rồi chỉ ra các KHOẢNH KHẮC ĐÁNG GIỮ bằng số khung (fromFrame–toFrame).',
+        'importance 5 = hình hút mắt nhất (hành động mạnh, biểu cảm, khoảnh khắc lộ diện, cảnh toàn ấn tượng) — đáng làm 2 giây mở đầu video. Cảnh chờ đợi, khung trống, máy rung lắc, chuyển máy = bỏ.',
+        'kind: action (hành động) · detail (cận chi tiết) · result (kết quả/thành phẩm) · reveal (lộ diện) · people (người, biểu cảm) · establishing (toàn cảnh).',
+        'Mỗi khoảnh khắc thường 1–4 khung. Clip không có gì đáng giữ → highlights rỗng; unusable=true nếu cả clip hỏng.',
+      ].join('\n'),
+    })
+    try {
+      const r = await askClaude(deps.claude!, content, deps.signal)
+      if (r.topicGuess) topic ||= r.topicGuess
+      for (const x of r.clips) {
+        const m = g[x.clip - 1]
+        if (!m) continue
+        const sh = sheets.get(m.id)!
+        const dur = m.durationSec ?? 0
+        const cs: ClipSense = {
+          v: 1,
+          subject: x.subject,
+          unusable: x.unusable,
+          people: x.people,
+          topic: r.topicGuess,
+          highlights: x.highlights.map((h) => {
+            const [from, to] = m.kind === 'video' ? framesToRange(h.fromFrame, h.toFrame, sh.delta, dur) : [0, 0]
+            return { from, to, what: h.what, importance: Math.max(1, Math.min(5, h.importance)), kind: h.kind }
+          }),
+        }
+        sense.set(m.id, cs)
+        fresh++
+        await cacheSet('clipsense', keys.get(m.id)!, cs)
+      }
+    } catch (e) {
+      if ((e as Error).name === 'AbortError' || deps.signal?.aborted) throw e
+      deps.warn?.(`Claude xem clip lỗi — dùng phân tích chuyển động cho ${g.length} clip: ${(e as Error).message.slice(0, 140)}`)
+    }
+    looked += g.length
+    progress()
+  }
+  const asking: Promise<void>[] = []
+  let slots = 4
+  const waiting: (() => void)[] = []
+  const limited = (fn: () => Promise<void>): Promise<void> =>
+    new Promise<void>((res) => (slots > 0 ? (slots--, res()) : waiting.push(res))).then(() =>
+      fn().finally(() => {
+        const next = waiting.shift()
+        if (next) next()
+        else slots++
+      }),
+    )
+  const ready: MediaEntry[] = []
+  const dispatch = (all: boolean): void => {
+    while (ready.length >= 6 || (all && ready.length)) {
+      // phần dư cuối chia đều (7 → 4 + 3) thay vì 6 + 1
+      const n = !all || ready.length <= 6 ? Math.min(6, ready.length) : Math.ceil(ready.length / Math.ceil(ready.length / 6))
+      const g = ready.splice(0, n)
+      asking.push(limited(() => askGroup(g)))
+    }
+  }
   try {
-    // chuyển động (cache) — để biết giây nào có hành động. Clip cần lưới khung hình cho Claude:
-    // đo chuyển động + dựng lưới trong CÙNG MỘT lượt giải mã (footage 4K: nhanh gấp đôi)
-    const needSheet = new Set(todo.filter((m) => m.kind === 'video').map((m) => m.id))
-    let done = 0
-    await mapLimit(vids, 3, async (m) => {
+    // ảnh tĩnh cần cho Claude: thu nhỏ (nhanh) trước để nhóm đầu gửi sớm
+    const stills = todo.filter((m) => m.kind !== 'video')
+    await mapLimit(stills, 4, async (m) => {
       check()
-      if (needSheet.has(m.id) && deps.motionSheet) {
+      const file = join(dir, `${m.id}.jpg`)
+      try {
+        await runFfmpegCapture(deps.bins, ['-loglevel', 'error', '-i', m.path, '-frames:v', '1', '-vf', 'scale=480:480:force_original_aspect_ratio=decrease', '-q:v', '5', file], deps.signal)
+        sheets.set(m.id, { file, delta: 0, frames: 1, cols: 1, rows: 1 })
+        ready.push(m)
+      } catch {
+        // ảnh lỗi → bỏ qua
+      }
+    })
+    dispatch(false)
+    // chuyển động (cache) — để biết giây nào có hành động. Clip cần lưới khung hình cho Claude:
+    // đo chuyển động + dựng lưới trong CÙNG MỘT lượt giải mã; clip cần Claude xem đi trước
+    const needSheet = new Set(todo.filter((m) => m.kind === 'video').map((m) => m.id))
+    const order = [...vids].sort((a, b) => Number(needSheet.has(b.id)) - Number(needSheet.has(a.id)))
+    await mapLimit(order, 4, async (m) => {
+      check()
+      if (needSheet.has(m.id)) {
         const file = join(dir, `${m.id}.jpg`)
-        const r = await deps.motionSheet(m.path, m.durationSec ?? 1, file, deps.signal).catch(() => null)
-        motions.set(m.id, r?.motion ?? null)
+        const r = deps.motionSheet ? await deps.motionSheet(m.path, m.durationSec ?? 1, file, deps.signal).catch(() => null) : null
+        motions.set(m.id, r?.motion ?? (deps.motionSheet ? null : await deps.motion(m.path).catch(() => null)))
         if (r?.grid) sheets.set(m.id, { file, ...r.grid })
+        else {
+          // lượt gộp lỗi → dựng lưới riêng
+          try {
+            sheets.set(m.id, { file, ...(await contactSheet(deps.bins, m.path, m.durationSec ?? 1, file, deps.signal)) })
+          } catch {
+            // clip lỗi → dò theo chuyển động
+          }
+        }
+        if (sheets.has(m.id)) {
+          ready.push(m)
+          dispatch(false)
+        }
       } else motions.set(m.id, await deps.motion(m.path).catch(() => null))
-      done++
-      say(0.2 + 0.4 * (done / Math.max(1, vids.length)), `Đo chuyển động ${done}/${vids.length}`)
+      decoded++
+      progress()
     })
     lap('motion')
-
-    if (todo.length) {
-      // lưới còn thiếu: ảnh tĩnh, clip mà lượt gộp bị lỗi
-      const rest = todo.filter((m) => !sheets.has(m.id))
-      done = 0
-      await mapLimit(rest, 3, async (m) => {
-        check()
-        const file = join(dir, `${m.id}.jpg`)
-        try {
-          if (m.kind === 'video') sheets.set(m.id, { file, ...(await contactSheet(deps.bins, m.path, m.durationSec ?? 1, file, deps.signal)) })
-          else {
-            await runFfmpegCapture(deps.bins, ['-loglevel', 'error', '-i', m.path, '-frames:v', '1', '-vf', 'scale=480:480:force_original_aspect_ratio=decrease', '-q:v', '5', file], deps.signal)
-            sheets.set(m.id, { file, delta: 0, frames: 1, cols: 1, rows: 1 })
-          }
-        } catch {
-          // clip lỗi → dò theo chuyển động
-        }
-        done++
-        say(0.6 + 0.1 * (done / rest.length), `Chuẩn bị khung hình ${done}/${rest.length}`)
-      })
-      const withSheet = todo.filter((m) => sheets.has(m.id))
-      const groups: MediaEntry[][] = []
-      for (let i = 0; i < withSheet.length; i += 6) groups.push(withSheet.slice(i, i + 6))
-      done = 0
-      await mapLimit(groups, 3, async (g) => {
-        check()
-        const content: Anthropic.ContentBlockParam[] = []
-        for (const [i, m] of g.entries()) {
-          const sh = sheets.get(m.id)!
-          const data = await readFile(sh.file).catch(() => null)
-          if (!data) continue
-          content.push({
-            type: 'text',
-            text:
-              m.kind === 'video'
-                ? `Clip ${i + 1} — video ${(m.durationSec ?? 0).toFixed(1)}s, file "${m.name}". Lưới ${sh.frames} khung (${sh.cols} cột × ${sh.rows} hàng, đọc theo hàng trái→phải, trên→dưới); khung 1 ở giây 0, mỗi khung cách ${sh.delta.toFixed(2)}s.`
-                : `Clip ${i + 1} — ẢNH TĨNH, file "${m.name}".`,
-          })
-          content.push({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: data.toString('base64') } })
-        }
-        if (!content.length) return
-        content.push({
-          type: 'text',
-          text: [
-            'Bạn là biên tập viên video tin tức / mạng xã hội. Các clip này là source thô để dựng video ngắn (nhạc + voice + chữ), hình làm B-roll.',
-            'Với MỖI clip: cho biết clip quay gì, rồi chỉ ra các KHOẢNH KHẮC ĐÁNG GIỮ bằng số khung (fromFrame–toFrame).',
-            'importance 5 = hình hút mắt nhất (hành động mạnh, biểu cảm, khoảnh khắc lộ diện, cảnh toàn ấn tượng) — đáng làm 2 giây mở đầu video. Cảnh chờ đợi, khung trống, máy rung lắc, chuyển máy = bỏ.',
-            'kind: action (hành động) · detail (cận chi tiết) · result (kết quả/thành phẩm) · reveal (lộ diện) · people (người, biểu cảm) · establishing (toàn cảnh).',
-            'Mỗi khoảnh khắc thường 1–4 khung. Clip không có gì đáng giữ → highlights rỗng; unusable=true nếu cả clip hỏng.',
-          ].join('\n'),
-        })
-        try {
-          const r = await askClaude(deps.claude!, content, deps.signal)
-          if (r.topicGuess) topic ||= r.topicGuess
-          for (const x of r.clips) {
-            const m = g[x.clip - 1]
-            if (!m) continue
-            const sh = sheets.get(m.id)!
-            const dur = m.durationSec ?? 0
-            const cs: ClipSense = {
-              v: 1,
-              subject: x.subject,
-              unusable: x.unusable,
-              people: x.people,
-              topic: r.topicGuess,
-              highlights: x.highlights.map((h) => {
-                const [from, to] = m.kind === 'video' ? framesToRange(h.fromFrame, h.toFrame, sh.delta, dur) : [0, 0]
-                return { from, to, what: h.what, importance: Math.max(1, Math.min(5, h.importance)), kind: h.kind }
-              }),
-            }
-            sense.set(m.id, cs)
-            fresh++
-            await cacheSet('clipsense', keys.get(m.id)!, cs)
-          }
-        } catch (e) {
-          if ((e as Error).name === 'AbortError' || deps.signal?.aborted) throw e
-          deps.warn?.(`Claude xem clip lỗi — dùng phân tích chuyển động cho ${g.length} clip: ${(e as Error).message.slice(0, 140)}`)
-        }
-        done++
-        say(0.7 + 0.28 * (done / groups.length), `Claude đang xem clip (${Math.min(withSheet.length, done * 6)}/${withSheet.length})`)
-      })
-    }
+    dispatch(true)
+    await Promise.all(asking)
     if (deps.claude) topic ||= [...sense.values()].find((s) => s.topic)?.topic ?? ''
   } finally {
     if (todo.length) await rm(dir, { recursive: true, force: true }).catch(() => undefined)
   }
   lap('sense')
+  const eyes = await eyeP
+  lap('eye')
 
+  // lọc source (hàm thuần): quá ngắn / tối / cháy sáng / nhoè / Claude thấy hỏng / đã dựng sẵn / quay màn hình / trùng cảnh
+  const verdicts = filterVerdicts(
+    visual.map((m) => {
+      const s = sense.get(m.id)
+      return {
+        id: m.id,
+        path: m.path,
+        name: m.name,
+        kind: m.kind === 'image' ? ('image' as const) : ('video' as const),
+        durationSec: m.kind === 'video' ? (m.durationSec ?? 0) : 0,
+        motion: motions.get(m.id) ?? null,
+        eye: eyes.get(m.id) ?? null,
+        ai: s ? { unusable: s.unusable, subject: s.subject } : null,
+        best: s?.highlights.reduce((a, h) => Math.max(a, h.importance), 0) ?? 0,
+      }
+    }),
+  )
   const clips: ClipInfo[] = visual.map((m, order) => {
     const s = sense.get(m.id)
+    const e = eyes.get(m.id)
     if (s?.subject) m.description = s.subject
     return {
       id: m.id,
@@ -270,13 +345,17 @@ export async function buildCatalog(folders: string[], deps: CatalogDeps): Promis
       durationSec: m.kind === 'video' ? (m.durationSec ?? 0) : 0,
       order,
       unusable: s?.unusable ?? false,
-      people: s?.people ?? false,
+      people: s?.people ?? (e ? e.face >= 0.5 : false),
       subject: s?.subject ?? '',
       highlights: s?.highlights ?? [],
       motion: motions.get(m.id) ?? null,
+      path: m.path,
+      quality: verdicts[order].quality,
+      ...(e ? { face: e.face, ...(e.text.length ? { onScreenText: e.text.slice(0, 4) } : {}) } : {}),
     }
   })
   if (clips.every((c) => c.unusable)) for (const c of clips) c.unusable = false
-  say(1, `Đã hiểu ${clips.length} clip${sense.size ? ` (Claude xem ${sense.size}, mới ${fresh})` : ''}`)
-  return { folders: roots, clips, media: visual, audio, ignored: idx.ignored, topic, seen: sense.size, fresh, timings }
+  const dropped = verdicts.filter((v) => !v.keep).length
+  say(1, `Đã hiểu ${clips.length} clip${sense.size ? ` (Claude xem ${sense.size}, mới ${fresh})` : ''}${eyes.size ? ` · Mắt Thần ${eyes.size}` : ''}${dropped ? ` · ${dropped} clip nên bỏ` : ''}`)
+  return { folders: roots, clips, media: visual, audio, ignored: idx.ignored, topic, seen: sense.size, fresh, timings, eyes: Object.fromEntries(eyes), verdicts }
 }

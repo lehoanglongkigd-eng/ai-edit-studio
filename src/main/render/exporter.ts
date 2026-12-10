@@ -3,6 +3,7 @@
  * Không giới hạn thời lượng: khúc mặc định 60s, tự chia nhỏ khi một khúc mở quá nhiều media.
  */
 import { expandMotions } from '@shared/motion'
+import { existsSync } from 'node:fs'
 import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { cpus } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -11,6 +12,7 @@ import type { Asset, HslAdjust, Project } from '@shared/schema/project'
 import { cubeFile, hslKey, isNeutralHsl } from '@shared/hsl'
 import { projectDuration } from '@shared/timeline/ops'
 import { filterScriptArgs, runFfmpeg, type FfmpegBins } from '../media/ffmpeg'
+import { hdrMap, tonemapFilter, type HdrKind } from '../media/hdr'
 import { buildAudioJob, buildVideoJob, countInputs, planWindows, type OverlayFile, type Window } from './graph'
 import { encoderArgs, softwareArgs, type HwEncoder } from './hw'
 
@@ -134,6 +136,13 @@ export async function exportProject(o: ExportOptions): Promise<string> {
         luts.set(key, file)
       }
     const lutFile = (adj: HslAdjust): string | null => luts.get(hslKey(adj)) ?? null
+    // (0.9.4) video HDR điện thoại → chuyển về SDR khi dựng (màu giống trên điện thoại, không cháy sáng)
+    const videoPaths = p.assets.filter((a) => a.kind === 'video' && a.origin.type !== 'placeholder').map((a) => o.resolvePath(a))
+    const hdrs = await hdrMap(o.bins, videoPaths.filter((x) => existsSync(x))).catch(() => new Map<string, HdrKind>())
+    const hdr = (path: string): string | null => {
+      const k = hdrs.get(path)
+      return k ? tonemapFilter(k) : null
+    }
 
     // 3) Video theo khúc — dựng SONG SONG nhiều khúc (ffmpeg dựng hình gần như chỉ dùng 1 nhân CPU cho mỗi tiến trình)
     const fps = p.settings.fps
@@ -160,7 +169,7 @@ export async function exportProject(o: ExportOptions): Promise<string> {
       const script = join(o.tmpDir, `chunk_${String(i).padStart(4, '0')}.ffgraph`)
       const encode = async (): Promise<void> => {
         doneUs[i] = 0
-        const job = buildVideoJob(p, w, o.resolvePath, overlays, { hwDecode, decodeThreads, lutFile })
+        const job = buildVideoJob(p, w, o.resolvePath, overlays, { hwDecode, decodeThreads, lutFile, hdr })
         await writeFile(script, job.graph)
         await runFfmpeg(
           o.bins,

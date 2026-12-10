@@ -15,10 +15,12 @@ import { clipEnd } from '@shared/timeline/ops'
 import { textBlockHeight } from '@shared/eye'
 import { setClaudeFactory, UsageMeter } from '../src/main/brain/claude/client'
 import { compileEdl } from '../src/main/brain/compile/compile'
-import { cleanDirectives, directEdit, rulesDirectives, type DirectInput } from '../src/main/templates/directives'
+import { cleanDirectives, directEdit, directPrompt, rulesDirectives, type DirectInput } from '../src/main/templates/directives'
+import { notesAskForScenes } from '@shared/templates/notes'
 import { assignClips, cutGrid, type ClipInfo } from '../src/main/templates/grid'
-import { redSubStyle, smallSubStyle, SUB_RED } from '../src/main/templates/look'
+import { redSubStyle, smallSubStyle, SUB_RED, wordRevealSubs } from '../src/main/templates/look'
 import { BrandKitSchema, type BrandKit } from '@shared/library'
+import { notesSfxRules } from '@shared/templates/sfx-cues'
 import { applyInserts, planNews, type PlannedInsert } from '../src/main/templates/news/plan'
 import { fakeClaude, type FakeTurn } from './helpers/fake-claude'
 
@@ -340,6 +342,11 @@ describe('ghi chú khi dựng', () => {
       { section: 'body', at: 0.2, sec: 4, prompt: 'đám đông', promptEn: '' },
       { section: 'cta', at: 0.5, sec: 4, prompt: 'thứ ba vượt trần', promptEn: 'x' },
     ],
+    // (0.9.4) chữ trích phải có thật trong lời — «giá vé» không có → bỏ
+    sfx: [
+      { words: 'Cháy lớn', sound: 'whoosh-deep', why: 'nhấn lửa' },
+      { words: 'giá vé', sound: 'cash', why: 'bịa' },
+    ],
     todo: ['Đổi phông chữ'],
   }
 
@@ -354,6 +361,20 @@ describe('ghi chú khi dựng', () => {
     expect(cleanDirectives(reply as Parameters<typeof cleanDirectives>[0], inp({ wantHook: false, wantTexts: 0 }))).toMatchObject({ texts: [] })
   })
 
+  it('(0.9.4) cảnh AI (tốn phí) CHỈ khi ghi chú yêu cầu chèn / tạo cảnh — Claude tự đề xuất cũng bỏ', () => {
+    const r = reply as Parameters<typeof cleanDirectives>[0]
+    // ghi chú thử thật: lời đọc nói «nổ bình ga», không có clip nổ, ghi chú không nhắc chèn cảnh → không tạo
+    expect(cleanDirectives(r, inp({ notes: 'Ít hiệu ứng, sạch, khi nhắc đến giá có sfx tiền' })).missing).toEqual([])
+    expect(cleanDirectives(r, inp({ notes: undefined })).missing).toEqual([])
+    expect(directPrompt(inp({ notes: 'Ít hiệu ứng, sạch' }))).toMatch(/missing: \[\] \(ghi chú không yêu cầu chèn cảnh/)
+    expect(directPrompt(inp())).toMatch(/missing: CHỈ những cảnh ghi chú yêu cầu/)
+    for (const ask of ['khúc giữa thiếu cảnh xe cứu hoả', 'Chèn thêm cảnh khói bốc cao', 'tìm và chèn giúp cảnh biển', 'tạo cảnh bếp từ bằng AI', 'thêm 1 cảnh người dân sơ tán', 'Bổ sung hình đám cháy', 'dùng Seedance tạo đoạn mở đầu'])
+      expect(notesAskForScenes(ask), ask).toBe(true)
+    for (const no of ['Ít hiệu ứng, sạch, khi nhắc đến giá có sfx tiền', 'Nhịp nhanh, bắt mắt', 'mở đầu bằng cảnh khói bốc cao', 'chữ to, màu đỏ', 'cắt bỏ cảnh tối', ''])
+      expect(notesAskForScenes(no), no).toBe(false)
+    expect(rulesDirectives('Ít hiệu ứng, sạch. Mở đầu bằng cảnh khói bốc cao', 4).missing).toEqual([])
+  })
+
   it('directEdit: gửi ghi chú + danh sách clip cho Claude, cache theo nội dung, không gọi khi không cần', async () => {
     const fake = fakeClaude((): FakeTurn => ({ content: [{ type: 'text', text: JSON.stringify(reply) }] }))
     setClaudeFactory(fake.factory)
@@ -362,6 +383,7 @@ describe('ghi chú khi dựng', () => {
     const claude = { apiKey: 'k', model: 'claude-opus-5-5', meter: new UsageMeter() }
     const d = await directEdit(inp(), { claude, cache })
     expect(d).toMatchObject({ pace: 'fast', fx: 'more', by: 'claude' })
+    expect(d.sfx).toEqual([{ terms: ['chay lon'], kind: 'whoosh-deep', fold: true, by: 'claude' }])
     const body = JSON.stringify(fake.requests[0].body)
     expect(body).toContain('thiếu cảnh xe cứu hoả')
     expect(body).toContain('C005.MP4')
@@ -457,5 +479,65 @@ describe('chèn cảnh AI vào chỗ thiếu', () => {
   it('thân «giọng của mẫu» không có B-roll → báo không chèn được vào thân', () => {
     const { plan } = build(params(), { inserts: [aiClip('aiV', 'video', 5)], speech: { segments: [{ clipId: 'c1', in: 0.5, out: 5, text: 'Lời thật', why: '' }], media: [] } })
     expect(plan.warnings.join(' ')).toMatch(/hook \/ CTA/)
+  })
+})
+
+describe('Mẫu nhanh 0.9.4', () => {
+  const VOICE = { body: { form: 'voice', narration: 'Lo ngại nguy cơ cháy nổ bình ga sau hàng loạt sự cố liên tiếp trong tuần, nhiều người dân đã chuyển sang dùng bếp từ cho an toàn.' }, durationSec: undefined }
+
+  it('phụ đề nói tới đâu hiện tới đó: mỗi cụm một dòng ngắn ≤ 4 chữ, chữ hiện theo mốc giọng, không bật cả cụm', () => {
+    const style = wordRevealSubs(redSubStyle(BUILTIN_STYLES[0]))
+    expect(style.text.subtitles).toMatchObject({ maxLines: 1, reveal: 'word', wordsPerChunk: { min: 2, max: 4 } })
+    const { r } = build(params(VOICE), {}, style)
+    const subs = texts(r).filter((c) => c.kind === 'subtitle')
+    expect(subs.length).toBeGreaterThan(5)
+    for (const c of subs) {
+      expect(c.text.split(/\s+/).length).toBeLessThanOrEqual(4)
+      expect(c.text).not.toContain('\n')
+      expect(c.reveal).toEqual({ unit: 'word' })
+      expect(c.animationIn).toBeUndefined()
+    }
+    // có mốc từng chữ của giọng → chữ thứ 2 trở đi hiện muộn hơn chữ đầu
+    const timed = subs.filter((c) => c.words?.length && c.words.length > 1)
+    expect(timed.length).toBeGreaterThan(0)
+    for (const c of timed) expect(c.words![1].start).toBeGreaterThan(c.words![0].start)
+    // phụ đề nhỏ gọn: tối đa 6 chữ, một dòng
+    const small = wordRevealSubs(smallSubStyle(BUILTIN_STYLES[0], null))
+    expect(small.text.subtitles).toMatchObject({ maxLines: 1, wordsPerChunk: { min: 3, max: 6 } })
+  })
+
+  it('màu: «Giữ màu gốc» → không look, không tự cân; «Tự cân» (mặc định) → look nhẹ ≤ 0,3', () => {
+    const orig = build(params({ color: 'original' })).plan.edl.grade!
+    expect(orig.look).toBeUndefined()
+    expect(orig.autoBalance).toBe(false)
+    expect(orig.amount).toBe(0)
+    const auto = build(params()).plan.edl.grade!
+    expect(params().color).toBe('auto')
+    expect(auto.autoBalance).toBe(true)
+    expect(auto.amount).toBeLessThanOrEqual(0.3)
+  })
+
+  it('SFX theo nội dung: lời đọc nhắc giá → ka-ching đúng chữ «giá»; ghi chú «ít hiệu ứng» vẫn giữ tiếng tiền, bỏ whoosh điểm cắt', () => {
+    const narr = 'Sau hàng loạt vụ việc, giá bếp từ chỉ còn 990 nghìn đồng, người dân đổ xô đi mua ngay trong tuần này.'
+    const p = params({ body: { form: 'voice', narration: narr }, durationSec: undefined, notes: 'Ít hiệu ứng, sạch, khi nhắc đến giá có sfx tiền' })
+    const { plan, r } = build(p, { fx: 'less', sfxRules: notesSfxRules(p.notes) })
+    const body = plan.edl.scenes.find((x) => x.sceneId === 'body')!
+    const cash = body.fx.filter((f) => f.kind === 'cash')
+    expect(cash.length).toBeGreaterThan(0)
+    expect(cash.length).toBeLessThanOrEqual(2)
+    const first = cash[0].anchor
+    expect(first.at).toBe('line')
+    const ws = narr.split(/\s+/)
+    expect(first.at === 'line' && ws[first.word ?? 0].toLowerCase()).toBe('giá')
+    expect(body.fx.some((f) => f.kind === 'whoosh-double' || f.kind === 'swipe' || f.kind === 'zoom')).toBe(false)
+    // ra timeline: có clip SFX «cash» (asset SFX giả lập không có → compile bỏ qua, nhưng EDL đã đúng)
+    expect(r.project).toBeTruthy()
+  })
+
+  it('lời thân bằng file giọng thu sẵn: không cần gõ lời; không có cả lời lẫn file → báo thiếu', () => {
+    const ok = TemplateJobSchema.safeParse({ sourceFolders: ['/src'], template: { id: 'news', params: { hook: { text: 'Tin nóng' }, body: { form: 'voice', narration: '', voiceFile: '/v/video1.m4a' } } } })
+    expect(ok.success).toBe(true)
+    const bad = TemplateJobSchema.safeParse({ sourceFolders: ['/src'], template: { id: 'news', params: { hook: { text: 'Tin nóng' }, body: { form: 'voice', narration: '' } } } })
+    expect(bad.success).toBe(false)
   })
 })

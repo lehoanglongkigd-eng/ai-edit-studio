@@ -590,6 +590,20 @@ export interface HwInfo {
   tried: string[]
 }
 
+/** (0.9.4) gợi ý của bước «Lọc source» cho một file */
+export interface SourceFilterItem {
+  path: string
+  name: string
+  kind: 'video' | 'image'
+  durationSec: number
+  /** true = nên dùng · false = nên bỏ */
+  keep: boolean
+  /** lý do nên bỏ (tiếng Việt, ngắn) — rỗng khi giữ */
+  why: string
+  /** lưu ý khi vẫn giữ (VD có logo TikTok — video tải về) */
+  note?: string
+}
+
 export interface ExportRequest {
   project: Project
   projectFile: string | null
@@ -954,6 +968,14 @@ export interface StudioApi {
     scanSource(folder: string): Promise<SourceScan>
     /** (0.9.2) đọc file kịch bản từng video (Word / Excel / txt) → hook + tít + lời thân mỗi video */
     readScript(path: string): Promise<HookScriptItem[]>
+    /** (0.9.4) đọc nguyên chữ một file kịch bản (Word / Excel / txt / md / csv) — lời thân của một video */
+    readText(path: string): Promise<string>
+    /**
+     * (0.9.4) bước «Lọc source»: đọc hiểu thư mục (dùng lại luôn cho job ngay sau) → gợi ý file nên bỏ + lý do
+     * (quá ngắn, tối, cháy sáng, nhoè, đã dựng sẵn, quay màn hình, trùng cảnh, lạc đề so với hook).
+     * Gửi danh sách bỏ vào `excludeFiles` của job.
+     */
+    filterSource(folders: string[], hook?: string): Promise<SourceFilterItem[]>
   }
   /** Kho nhạc theo mood */
   musicLib: {
@@ -1175,6 +1197,8 @@ export const IPC = {
   jobsEvent: 'jobs:event',
   jobsScanSource: 'jobs:scan-source',
   jobsReadScript: 'jobs:read-script',
+  jobsFilterSource: 'jobs:filter-source',
+  jobsReadText: 'jobs:read-text',
   musicLibList: 'musiclib:list',
   musicLibSetMood: 'musiclib:set-mood',
   musicLibSave: 'musiclib:save',

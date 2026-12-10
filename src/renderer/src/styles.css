@@ -3176,6 +3176,23 @@ label.check {
   font-size: 11px;
   color: var(--muted);
 }
+/* 0.9.4 — lời thân từng video: nút nhập file + chip giọng thu sẵn dưới mỗi ô */
+.pv-actions {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.pv-actions .path-chip {
+  max-width: 100%;
+  font-size: 11px;
+}
+.pv-actions .hint {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 11px;
+}
 /* 0.9 — cảnh mở đầu: lưới ảnh nhỏ các clip trong thư mục source */
 .hook-pick {
   margin-top: 8px;

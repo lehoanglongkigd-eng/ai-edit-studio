@@ -128,10 +128,19 @@ export const FxKindSchema = z.enum([
   'bubble',
   'tap',
   'sparkle',
+  // 0.9.4: tiếng theo NỘI DUNG lời đọc (giá → ka-ching, cảnh báo → còi…) — xem shared/templates/sfx-cues.ts
+  'cash',
+  'coin',
+  'alarm',
+  'wrong',
+  'ticktock',
+  'notify',
+  'shutter',
+  'drop',
 ])
 export type FxKind = z.infer<typeof FxKindSchema>
 /** fx là tiếng (SFX) — id trùng id trong src/shared/sfx.ts */
-export const SOUND_FX: readonly FxKind[] = ['whoosh', 'pop', 'swoosh', 'riser', 'riser-short', 'hit', 'boom', 'cine-hit', 'bass-drop', 'ding', 'punch', 'whoosh-deep', 'tape-stop', 'glitch', 'heartbeat', 'drum-roll', 'whoosh-double', 'swipe', 'zoom', 'bubble', 'tap', 'sparkle']
+export const SOUND_FX: readonly FxKind[] = ['whoosh', 'pop', 'swoosh', 'riser', 'riser-short', 'hit', 'boom', 'cine-hit', 'bass-drop', 'ding', 'punch', 'whoosh-deep', 'tape-stop', 'glitch', 'heartbeat', 'drum-roll', 'whoosh-double', 'swipe', 'zoom', 'bubble', 'tap', 'sparkle', 'cash', 'coin', 'alarm', 'wrong', 'ticktock', 'notify', 'shutter', 'drop']
 /** (0.9.3) tiếng "vút" ở điểm cắt — xoay vòng cho đỡ nhàm (whoosh vẫn chiếm nửa) */
 export const CUT_SFX: readonly FxKind[] = ['whoosh', 'swipe', 'whoosh', 'whoosh-double', 'whoosh', 'zoom']
 /** (0.9.3) tiếng khi chữ hiện ra — xoay vòng */

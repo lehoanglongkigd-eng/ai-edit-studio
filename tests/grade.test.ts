@@ -212,4 +212,19 @@ describe('Màu toàn bài — xuất & đo màu (FFmpeg thật)', () => {
     const fix = balanceFromStats(rgbStats(mid))
     expect(Math.abs(fix.exposure ?? 0)).toBeLessThan(0.3)
   })
+
+  it('(0.9.4) cảnh tối có vùng rất sáng (đám cháy, đèn đêm) → không đẩy sáng, không làm cháy thêm', () => {
+    // 85% điểm ảnh tối (~30), 15% vùng lửa gần trắng (~250) — trước đây bị +1 stop theo độ sáng trung bình
+    const px = 48 * 48
+    const fire = new Uint8Array(px * 3).map((_, i) => (Math.floor(i / 3) < px * 0.15 ? (i % 3 === 2 ? 200 : 252) : i % 3 === 0 ? 40 : 28))
+    const st = rgbStats(fire)
+    expect(st.clip!).toBeGreaterThan(0.1)
+    const fix = balanceFromStats(st)
+    expect(fix.exposure ?? 0).toBeLessThanOrEqual(0)
+    expect(fix.contrast ?? 1).toBeLessThanOrEqual(1)
+    // cảnh tối đều (không vùng cháy) → chỉ sáng lên nhẹ, có trần
+    const dim = balanceFromStats(rgbStats(new Uint8Array(px * 3).fill(35)))
+    expect(dim.exposure ?? 0).toBeGreaterThan(0)
+    expect(dim.exposure ?? 0).toBeLessThanOrEqual(0.35)
+  })
 })

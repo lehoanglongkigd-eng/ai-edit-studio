@@ -3,6 +3,33 @@
 Mỗi lần phát hành, thêm một mục `## [x.y.z] — ngày` ở trên cùng. Nội dung mục đó được đăng làm
 ghi chú phát hành trên GitHub và hiện trong app của người dùng ("Có gì mới").
 
+## [0.9.4] — 2026-12-10
+**Mẫu nhanh: lời thân riêng cho từng video (gõ, nhập file kịch bản hoặc file giọng thu sẵn), màu không còn cháy sáng (giữ màu gốc / tự cân an toàn, video HDR iPhone đúng màu), phụ đề nói tới đâu hiện tới đó, SFX hiểu nội dung (nhắc giá → tiếng tiền).**
+
+- **Lời thân riêng cho từng video** (phần Thân → «Nhạc + giọng AI đọc tiếp»):
+  - Dựng N video thì có N ô lời thân. Mỗi ô: gõ lời, **Nhập file…** kịch bản (Word / Excel / txt / md) hoặc **file giọng thu sẵn** (mp3 / wav / m4a…) thay giọng AI.
+  - **Nhập 1 file cho cả N video** (mỗi video một khối «Video 1 — Nội dung: …») hoặc **Dán** cả danh sách.
+  - Chọn được «Một lời thân cho cả N video». Một hook chung vẫn dùng được với lời thân riêng.
+  - Giọng thu sẵn: app nghe lại bằng whisper để phụ đề khớp từng chữ. Chưa cài whisper thì rải chữ bạn gõ theo độ dài file và báo có thể lệch.
+- **Màu không còn cháy sáng**:
+  - Lựa chọn mới ở bước 1: **Giữ màu gốc** (không lọc màu, không tự cân) hoặc **Tự cân (an toàn)**.
+  - Tự cân không đẩy sáng làm cháy vùng sáng (đèn, lửa, trời): đo vùng sáng nhất, khung đã có chỗ cháy thì không đẩy sáng, cảnh tối chỉ sáng lên nhẹ. Cân trắng theo vùng gần xám (tường, mặt bàn) nên băng rôn đỏ, lá cây không còn kéo lệch màu. Tông màu theo mood nhẹ hơn.
+  - **Video HDR của điện thoại** (iPhone «Video HDR», HLG / PQ) được chuyển về màu thường đúng cách ở mọi chỗ: xuất video, bản xem trước, ảnh thu nhỏ, đo màu. Hết bạc màu / chói.
+- **Phụ đề nói tới đâu hiện tới đó**: mỗi lần một dòng ngắn (chữ đỏ 2–4 chữ, chữ nhỏ tối đa 6 chữ), chữ hiện đúng lúc giọng đọc tới. Không hiện cả cụm dài, không xuống dòng. Tắt được bằng ô «Nói tới đâu hiện tới đó».
+- **SFX hiểu nội dung**:
+  - App đọc lời đọc / lời nói và chữ trên màn hình, đặt tiếng đúng chữ: nhắc giá, số tiền, mua, chốt đơn → **ka-ching** · giảm giá, sale, % → đồng xu · quà, miễn phí → lấp lánh · nổ → boom · sốc, chấn động → hit · cảnh báo → còi nhẹ · lừa đảo, hàng giả → buzzer · chính hãng, an toàn → ding · chỉ còn, sắp hết → tích tắc…
+  - Ghi chú khi dựng kiểu «khi nhắc đến giá có sfx tiền» được làm đúng, kể cả khi ghi chú «ít hiệu ứng».
+  - Có Claude: Claude đọc lời và chọn thêm chỗ hợp tiếng (chỉ chọn chữ có thật trong lời).
+  - Tiếng giãn cách hợp lý, không dày đặc; tiếng điểm cắt tự né chỗ đã có tiếng theo nội dung.
+- **Mắt Thần + bộ não nhanh hơn, thông minh hơn**:
+  - Đọc source nhanh hơn nhiều: clip dài chỉ giải mã khung chính, video HEVC từ ~1080p trở lên dùng giải mã phần cứng. Thư mục 28 clip 4K (~27 phút) từ khoảng 4–6 phút còn khoảng 25–45 giây; lần sau gần như tức thì.
+  - Claude xem clip theo từng nhóm ngay khi có ảnh, chạy song song; Mắt Thần xem tất cả clip một lần. Claude đọc ghi chú chạy cùng lúc với chọn nhạc.
+  - Sửa lỗi video iPhone 10-bit bị đo độ sáng sai (cảnh nào cũng bị coi là cháy sáng khi chọn cảnh).
+  - Hiện rõ đang làm gì: «Đo hình 5/26 · Claude đã xem 6/26 · Mắt Thần xong».
+- **Lọc source** (bước 1 Mẫu nhanh): app xem từng clip và gợi ý bỏ kèm lý do — quá ngắn, tối quá, cháy sáng, mờ nhoè, hỏng / quay nhầm, video đã dựng sẵn (phụ đề cháy, nhiều điểm cắt), quay màn hình, cảnh quay trùng (giữ bản tốt hơn), lạc đề so với hook. Bật / tắt từng clip; video tải từ TikTok được nhắc về bản quyền. Không bấm lọc thì app tự bỏ clip hỏng rõ khi dựng. Cảnh mở đầu bạn chọn không bao giờ bị lọc. Clip bị bỏ được liệt kê trong lưu ý của video.
+- **Cảnh AI chỉ tạo khi ghi chú yêu cầu**: tạo cảnh bằng Seedance / ảnh AI (tốn phí) chỉ khi ghi chú khi dựng nói rõ chèn / tạo cảnh (VD «khúc giữa thiếu cảnh xe cứu hoả, tìm và chèn»). Lời đọc nhắc tới thứ source không có thì app dùng clip có sẵn gần nghĩa nhất, không tự tạo cảnh. Ô ghi chú báo ngay ghi chú hiện tại có tạo cảnh AI hay không.
+- **Học trong lúc dùng**: khi bạn lưu / xuất dự án Mẫu nhanh đã sửa, app so với bản AI dựng — clip bạn bỏ / thay bị chấm thấp, clip bạn chèn / giữ làm mở đầu được chấm cao — và nhớ theo thư mục source. Lần dựng sau chọn cảnh và Claude chọn mở đầu theo điểm đã học.
+
 ## [0.9.3] — 2026-12-10
 **Sửa hàng loạt chữ từ cỡ chữ tới hiệu ứng, thay thế clip kiểu CapCut, xem trước video trong bảng Media, kéo đầu phát ở bất cứ đâu, nhạc nền tự lưu vào app, SFX sinh động hơn.**
 

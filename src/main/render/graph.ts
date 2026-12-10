@@ -190,7 +190,15 @@ export function buildVideoJob(
   win: Window,
   resolvePath: (a: Asset) => string,
   overlays: Map<string, OverlayFile>,
-  opts: { hwDecode?: string | null; decodeThreads?: number; lutFile?: (adj: HslAdjust) => string | null; /** false = không cắt phần ngoài khung (để so sánh / gỡ lỗi) */ visibleCrop?: boolean } = {},
+  opts: {
+    hwDecode?: string | null
+    decodeThreads?: number
+    lutFile?: (adj: HslAdjust) => string | null
+    /** false = không cắt phần ngoài khung (để so sánh / gỡ lỗi) */
+    visibleCrop?: boolean
+    /** (0.9.4) file video HDR (HLG / PQ) → chuỗi filter chuyển về SDR BT.709 (xem media/hdr.ts) */
+    hdr?: (path: string) => string | null
+  } = {},
 ): VideoJob {
   const W = p.settings.width
   const H = p.settings.height
@@ -279,13 +287,18 @@ export function buildVideoJob(
     const cropF = vis ? `crop=w=${vis.w}:h=${vis.h}:x=${vis.sx}:y=${vis.sy}:exact=1` : null
     // họa tiết tối góc (vignette) tính theo khung của lớp → cắt SAU chỉnh màu để giữ đúng hình cũ
     const cropAfterColor = (c.color?.vignette ?? 0) > 0.001
+    // (0.9.4) video HDR điện thoại (HLG / PQ, BT.2020) → SDR BT.709 trước mọi chỉnh màu — làm ngay SAU lần thu nhỏ đầu
+    // (ít điểm ảnh hơn) và TRƯỚC zoompan (sau zoompan zscale báo «no path between colorspaces»); không chuyển thì màu nhạt
+    // và vùng sáng cháy khi chỉnh thêm
+    const sdr = c.type === 'video' && opts.hdr ? opts.hdr(path) : null
+    const sdrF = sdr ? `,${sdr}` : ''
     // ảnh tĩnh: thu phóng một lần (ở cỡ cần cho Ken Burns nếu có) rồi lặp thành chuỗi khung
     const loopStill = (w: number, h: number): void => {
       // Ken Burns: đổi sang YUV MỘT lần trước khi lặp khung (xem ghi chú zoompan bên dưới)
       const fmt = c.kenBurns ? `,format=${zoomFormat(c.type, asset.meta.codec, path)}` : ''
       // không Ken Burns: cắt phần ngoài khung một lần, trước khi lặp
       const crop = !c.kenBurns && cropF && !cropAfterColor ? `,${cropF}` : ''
-      f.push(`scale=${w}:${h}:flags=bicubic,setsar=1${fmt}${crop}`, `loop=loop=${stillFrames - 1}:size=1:start=0`, `setpts=N/${F}/TB`)
+      f.push(`scale=${w}:${h}:flags=bicubic,setsar=1${sdrF}${fmt}${crop}`, `loop=loop=${stillFrames - 1}:size=1:start=0`, `setpts=N/${F}/TB`)
     }
     if (stillOnce) loopStill(c.kenBurns ? dw * 2 : dw, c.kenBurns ? dh * 2 : dh)
     else {
@@ -300,14 +313,14 @@ export function buildVideoJob(
       const kb1 = kenBurnsAt(c.kenBurns, 1)
       // zoompan thu phóng từng khung bằng swscale; để ffmpeg tự chọn định dạng thì hay rơi vào RGB ở cỡ 2× → chậm gần 3 lần.
       // Ép YUV (giữ alpha khi nguồn có thể trong suốt) — hình như cũ (SSIM 0,99), xuất nhanh hơn ~2,6×.
-      if (!stillOnce) f.push(`scale=${dw * 2}:${dh * 2}:flags=bicubic,setsar=1,format=${zoomFormat(c.type, asset.meta.codec, path)}`)
+      if (!stillOnce) f.push(`scale=${dw * 2}:${dh * 2}:flags=bicubic,setsar=1${sdrF},format=${zoomFormat(c.type, asset.meta.codec, path)}`)
       f.push(
         `zoompan=z='${N(kb0.zoom)}+${N(kb1.zoom - kb0.zoom)}*${pr}':` +
           `x='(iw-iw/zoom)*(${N(kb0.fx)}+${N(kb1.fx - kb0.fx)}*${pr})':` +
           `y='(ih-ih/zoom)*(${N(kb0.fy)}+${N(kb1.fy - kb0.fy)}*${pr})':d=1:s=${dw}x${dh}:fps=${F}`,
       )
     } else if (!stillOnce) {
-      f.push(`scale=${dw}:${dh}:flags=bicubic,setsar=1`)
+      f.push(`scale=${dw}:${dh}:flags=bicubic,setsar=1${sdrF}`)
     }
     if (cropF && !cropAfterColor && (c.kenBurns || !stillOnce)) f.push(cropF)
     // HSL theo dải màu (LUT 3D) — trước các chỉnh màu khác, cùng thứ tự với Preview

@@ -28,7 +28,7 @@ import { measureVoice } from '../media/voice-traits'
 import { listSystemVoices } from '../ai/providers/speech'
 import { ttsMissingReason } from '../brain/voice/ipc-voice'
 import { DEFAULT_CLAUDE_MODEL } from '../ai/providers/llm'
-import { readHookScript } from './script-file'
+import { readHookScript, readPlainScript } from './script-file'
 import { transcribeHost } from '../brain/index/asr-v2'
 import { cached, cacheGet, cacheSet } from '../cache'
 import { lookUpright, uprightProject, type UprightCheck } from '../media/upright'
@@ -36,9 +36,8 @@ import { visionBin } from '../resources'
 import { buildServerEntry, claudeCodeCommand, claudeDesktopConfigPath, claudeDesktopEntry, installClaudeDesktop, uninstallClaudeDesktop } from '../control/install'
 import { startControlServer, type ControlServer } from '../control/server'
 import { listLibrary } from '../library'
-import { analyzeMotion, type MotionAnalysis } from '../media/analyze'
+import { analyzeMotion, motionDecodePlan, type MotionAnalysis } from '../media/analyze'
 import { contactSheet, type SheetGrid } from '../media/sheets'
-import { hwDecodable } from '../render/graph'
 import { rasterHost } from '../render/service'
 import { makePlatformThumbnail, thumbImageCfg } from '../render/thumbnail'
 import { thumbTitleProject } from '@shared/thumbnail'
@@ -57,6 +56,8 @@ import { ensureSfx } from '../sfx'
 import { addRecent, getSecret, listStyles, loadSettings, paths, safeGetPath, secretSnapshot, updateSettings } from '../store'
 import { speechExcerpt } from './editor'
 import { JobQueue, estimateJobSec } from './runner'
+import { prefsFor } from './learn'
+import { lookClips } from './source-eye'
 
 export interface TemplateHooks {
   /** gửi sự kiện tới mọi cửa sổ giao diện */
@@ -431,31 +432,34 @@ async function binsPatient(): Promise<FfmpegBins> {
 
 async function startQueue(h: TemplateHooks): Promise<JobQueue> {
   hooks = h
-  // HEVC 4K (quay điện thoại) giải mã phần cứng nhanh ~1,4× (đo: 4K60 23s 15,8 → 11,2s, kết quả giống hệt).
-  // HEVC 1080p: CPU nhanh hơn; H.264: VideoToolbox còn rơi khung → phần mềm
-  const hwFor = async (p: string): Promise<string | undefined> => {
-    if (process.platform !== 'darwin') return undefined
+  // (0.9.4) cách giải mã khi đo hình: clip dài chỉ giải mã khung khoá, HEVC từ ~1080p giải mã phần cứng (motionDecodePlan).
+  // Cache 'motion' v2: bản cũ (v1) đo độ sáng footage 10-bit sai thang (~520 thay vì ~130) và chưa có độ nhoè / vân tay hình.
+  const planFor = async (p: string, forSheet = false): Promise<ReturnType<typeof motionDecodePlan> & { durationSec: number }> => {
     const pr = await probe(await bins(), p).catch(() => null)
-    const px = (pr?.meta.width ?? 0) * (pr?.meta.height ?? 0)
-    return hwDecodable(pr?.meta.codec) && px >= 3840 * 2160 * 0.9 ? 'videotoolbox' : undefined
+    const durationSec = (pr?.meta.duration ?? 0) / 1e6
+    return { ...motionDecodePlan({ codec: pr?.meta.codec, width: pr?.meta.width, height: pr?.meta.height, durationSec }, process.platform, forSheet), durationSec }
   }
   const motionOf = async (p: string): Promise<MotionAnalysis | null> => {
     const b = await bins()
-    return cached<MotionAnalysis>('motion', p, 'v1', async () => analyzeMotion(b, p, 0.25, { hwaccel: await hwFor(p) })).catch(() => null)
+    return cached<MotionAnalysis>('motion', p, 'v2', async () => {
+      const pl = await planFor(p)
+      return analyzeMotion(b, p, pl.step, { hwaccel: pl.hwaccel, keyframes: pl.keyframes, durationSec: pl.durationSec })
+    }).catch(() => null)
   }
   // chuyển động (cache) + lưới khung hình: chưa có cache chuyển động → gộp một lượt giải mã; có rồi → chỉ dựng lưới
   const motionSheet = async (p: string, durSec: number, out: string, signal?: AbortSignal): Promise<{ motion: MotionAnalysis | null; grid: SheetGrid | null }> => {
     const b = await bins()
     const g = gridFor(durSec)
+    const pl = await planFor(p, true)
     let made = false
-    const motion = await cached<MotionAnalysis>('motion', p, 'v1', async () => {
-      const m = await analyzeMotion(b, p, 0.25, { sheet: { out, ...g }, signal, hwaccel: await hwFor(p) })
+    const motion = await cached<MotionAnalysis>('motion', p, 'v2', async () => {
+      const m = await analyzeMotion(b, p, pl.step, { sheet: { out, ...g }, signal, hwaccel: pl.hwaccel, keyframes: pl.keyframes, durationSec: pl.durationSec || durSec })
       made = true
       return m
     }).catch(() => null)
     if (made && existsSync(out)) return { motion, grid: g }
     if (signal?.aborted) throw new Error('Đã huỷ')
-    const grid = await contactSheet(b, p, durSec, out, signal).catch(() => null)
+    const grid = await contactSheet(b, p, durSec, out, signal, { hwaccel: pl.hwaccel, keyframes: pl.keyframes }).catch(() => null)
     return { motion, grid }
   }
   queue = new JobQueue({
@@ -465,6 +469,8 @@ async function startQueue(h: TemplateHooks): Promise<JobQueue> {
     probe: async (p) => probe(await bins(), p),
     motion: motionOf,
     motionSheet,
+    eye: (clips, signal) => lookClips(visionBin(), clips, { signal }),
+    prefs: prefsFor,
     claude: async () => {
       const key = await getSecret('anthropic')
       if (!key) return null
@@ -703,6 +709,12 @@ export function registerTemplateIpc(): void {
   ipcMain.handle(IPC.jobsRemove, async (_e, id: string) => (await q()).remove(id))
   ipcMain.handle(IPC.jobsScanSource, (_e, folder: string) => scanSource(folder, false))
   ipcMain.handle(IPC.jobsReadScript, (_e, path: string) => readHookScript(String(path)))
+  ipcMain.handle(IPC.jobsReadText, (_e, path: string) => readPlainScript(String(path)))
+  ipcMain.handle(IPC.jobsFilterSource, async (_e, folders: string[], hook?: string) => {
+    const fs = (Array.isArray(folders) ? folders : []).map(String).filter(Boolean).slice(0, 20)
+    if (!fs.length) return []
+    return (await q()).filterSource(fs, typeof hook === 'string' ? hook : undefined)
+  })
   ipcMain.handle(IPC.voiceElevenList, (_e, q: ElevenListQuery) => elevenList(q ?? {}))
   ipcMain.handle(IPC.voiceVbeeList, (_e, q?: { refresh?: boolean }) => vbeeList(q ?? {}))
   ipcMain.handle(IPC.voiceDemo, (_e, url: string) => voiceDemo(String(url)))

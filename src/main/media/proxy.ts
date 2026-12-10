@@ -10,12 +10,14 @@ import { renameRetry } from '../fs-retry'
 import { join } from 'node:path'
 import { proxySize } from '@shared/proxy'
 import { runFfmpeg, type FfmpegBins } from './ffmpeg'
+import { sdrFilterFor } from './hdr'
 
 export const PROXY_VERSION = 1
 
-export async function proxyPathFor(dir: string, src: string): Promise<string> {
+export async function proxyPathFor(dir: string, src: string, hdr = false): Promise<string> {
   const st = await stat(src)
-  const key = createHash('sha1').update(`${src}|${st.size}|${st.mtimeMs}|v${PROXY_VERSION}`).digest('hex').slice(0, 24)
+  // (0.9.4) proxy của video HDR được chuyển về SDR → khoá khác proxy cũ (đọc thẳng HDR, màu nhạt) để tạo lại
+  const key = createHash('sha1').update(`${src}|${st.size}|${st.mtimeMs}|v${PROXY_VERSION}${hdr ? '|sdr' : ''}`).digest('hex').slice(0, 24)
   return join(dir, `${key}.mp4`)
 }
 
@@ -23,7 +25,7 @@ export async function proxyPathFor(dir: string, src: string): Promise<string> {
  * Tham số ffmpeg tạo một proxy (`width`×`height` = kích thước hiển thị của nguồn).
  * Đo trên 4K H.264: giải mã + libx264 phần mềm nhanh hơn VideoToolbox (phải chép khung 4K từ GPU về) → dùng phần mềm.
  */
-export function proxyArgs(src: string, out: string, width: number, height: number): string[] {
+export function proxyArgs(src: string, out: string, width: number, height: number, sdr: string | null = null): string[] {
   const s = proxySize(width, height)
   return [
     '-i',
@@ -33,7 +35,7 @@ export function proxyArgs(src: string, out: string, width: number, height: numbe
     '-map',
     '0:a:0?',
     '-vf',
-    `scale=${s.width}:${s.height}:flags=bilinear,format=yuv420p`,
+    `scale=${s.width}:${s.height}:flags=bilinear${sdr ? `,${sdr}` : ''},format=yuv420p`,
     '-fps_mode',
     'passthrough',
     '-c:v',
@@ -89,9 +91,10 @@ export class ProxyQueue {
       for (const f of await readdir(this.dir).catch(() => [] as string[])) if (f.endsWith('.part.mp4')) await rm(join(this.dir, f), { force: true }).catch(() => undefined)
     }
     const out: Record<string, string | null> = {}
+    const b = await this.bins().catch(() => null)
     for (const it of items) {
       try {
-        const p = await proxyPathFor(this.dir, it.path)
+        const p = await proxyPathFor(this.dir, it.path, Boolean(b && (await sdrFilterFor(b, it.path))))
         if (existsSync(p)) {
           out[it.path] = p
           continue
@@ -136,10 +139,11 @@ export class ProxyQueue {
     let part = ''
     try {
       // file gốc bị dời / xoá trước lượt của nó → stat lỗi: báo lỗi như mọi lỗi khác (không thành Promise lỗi chưa bắt)
-      const out = await proxyPathFor(this.dir, it.path)
-      part = out.replace(/\.mp4$/, '.part.mp4')
       const b = await this.bins()
-      await runFfmpeg(b, proxyArgs(it.path, part, it.width, it.height), { signal: this.ctrl.signal })
+      const sdr = await sdrFilterFor(b, it.path)
+      const out = await proxyPathFor(this.dir, it.path, Boolean(sdr))
+      part = out.replace(/\.mp4$/, '.part.mp4')
+      await runFfmpeg(b, proxyArgs(it.path, part, it.width, it.height, sdr), { signal: this.ctrl.signal })
       await renameRetry(part, out)
       this.onEvent({ path: it.path, proxy: out, queued: this.pending.size - 1 })
     } catch (e) {

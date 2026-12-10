@@ -33,6 +33,20 @@ export interface ClipInfo {
   subject?: string
   highlights: Highlight[]
   motion?: MotionAnalysis | null
+  /** (0.9.4) đường dẫn file — để nhớ người dùng hay bỏ / hay chèn clip nào */
+  path?: string
+  /** (0.9.4) chất lượng hình 0..1 (đo sáng / nét — 1 = tốt); thiếu = 1 */
+  quality?: number
+  /** (0.9.4) đã học từ những lần người dùng sửa video Mẫu nhanh: + hay giữ / chèn thêm · − hay bỏ / thay (≈ −3..3) */
+  pref?: number
+  /** (0.9.4) đã học riêng cho cảnh mở đầu: + giữ làm mở đầu · − hay bị đổi (≈ −2..2) */
+  hookPref?: number
+  /** (0.9.4) Mắt Thần: tỉ lệ khung thấy mặt người (0..1) */
+  face?: number
+  /** (0.9.4) Mắt Thần: chữ đọc được trên hình (bao bì, biển hiệu…) */
+  onScreenText?: string[]
+  /** (0.9.4) lý do bị lọc khỏi source (kèm unusable = true) */
+  filtered?: string
 }
 
 export interface Assigned extends GridSlot {
@@ -152,8 +166,10 @@ export function assignClips(slots: GridSlot[], clips: ClipInfo[], o: AssignOptio
   if (!all.length) throw new Error('Không có video/ảnh nào dùng được trong thư mục source.')
   const jitter = new Map(all.map((m) => [m.key, rng()]))
   const avoided = (m: Moment): boolean => (o.avoid?.get(m.clip.id) ?? []).some((r) => Math.min(r.to, m.to) - Math.max(r.from, m.from) > Math.min(0.5, (m.to - m.from) / 2))
+  // (0.9.4) clip hơi tối / hơi nhoè bị trừ; clip người dùng hay giữ / hay chèn được cộng, hay bỏ bị trừ (đã học)
+  const learned = (c: ClipInfo): number => 0.7 * Math.max(-3, Math.min(3, c.pref ?? 0)) - 1.5 * (1 - Math.max(0, Math.min(1, c.quality ?? 1)))
   const base = (m: Moment): number =>
-    m.importance + (jitter.get(m.key) ?? 0) * 1.2 - 1.6 * (used.get(m.key) ?? 0) - 0.5 * (clipUse.get(m.clip.id) ?? 0) - (m.clip.kind === 'image' ? 0.8 : 0) - (avoided(m) ? 6 : 0)
+    m.importance + (jitter.get(m.key) ?? 0) * 1.2 - 1.6 * (used.get(m.key) ?? 0) - 0.5 * (clipUse.get(m.clip.id) ?? 0) - (m.clip.kind === 'image' ? 0.8 : 0) - (avoided(m) ? 6 : 0) + learned(m.clip)
   const taken = new Set<string>()
   const takenRanges = new Map<string, { from: number; to: number }[]>()
   const take = (m: Moment): Moment => {
@@ -192,7 +208,15 @@ export function assignClips(slots: GridSlot[], clips: ClipInfo[], o: AssignOptio
   // hook: khoảnh khắc mạnh nhất, mở đầu khác các bản trước
   for (const s of hookSlots) {
     if (pick.has(s)) continue
-    const m = best((m) => base(m) + (m.importance >= 4 ? 1.2 : 0) + (HOOK_KINDS.has(m.kind) ? 0.5 : 0) - (hookUsed.has(m.clip.id) ? 3 : 0) - (m.clip.kind === 'image' ? 1 : 0))
+    const m = best(
+      (m) =>
+        base(m) +
+        (m.importance >= 4 ? 1.2 : 0) +
+        (HOOK_KINDS.has(m.kind) ? 0.5 : 0) -
+        (hookUsed.has(m.clip.id) ? 3 : 0) -
+        (m.clip.kind === 'image' ? 1 : 0) +
+        0.8 * Math.max(-2, Math.min(2, m.clip.hookPref ?? 0)),
+    )
     if (m) pick.set(s, take(m))
   }
   // CTA: cảnh chốt (thành quả / lộ diện / toàn cảnh)

@@ -13,6 +13,7 @@ import type { AspectRatio } from '@shared/schema/project'
 import type { PublicSettings, TtsProvider } from '@shared/schema/settings'
 import { KICKER_SUGGESTIONS, TEMPLATE_KINDS, TemplateJobSchema, type CtaSfx, type MoodChoice, type NewsLook, type TemplateJobInput } from '@shared/templates/job'
 import { spreadTexts } from '@shared/templates/spread'
+import { notesAskForScenes } from '@shared/templates/notes'
 import { estimateSpeechSec, sectionTiming, speechTarget } from '@shared/templates/timing'
 import { EMOTIONS, type VoiceEmotion } from '@shared/tts-voices'
 import { api, cleanError, isDesktop } from '../../api'
@@ -25,10 +26,11 @@ import { WhisperSetup } from '../WhisperSetup'
 import { ElevenVoices } from './ElevenVoices'
 import { EstimateBar } from './EstimateBar'
 import { HookPicker } from './HookPicker'
+import { SourceFilter } from './SourceFilter'
 import { AI_MODAL, AI_TITLE, AI_WIDTH } from '../ai/AiTabs'
 import { aiFootageSources } from '../../lib/ai-sources'
 import { ThumbNote } from '../ThumbNote'
-import { PerVideoScripts, type PerVideoRow } from './PerVideoScripts'
+import { BodyFileRow, PerVideoBodies, PerVideoScripts, type PerVideoRow } from './PerVideoScripts'
 
 const MUSIC_EXTS = ['mp3', 'wav', 'm4a', 'aac', 'flac', 'ogg', 'opus']
 const DURATIONS = [15, 20, 30, 45, 60]
@@ -47,6 +49,8 @@ const DRAFT_KEY_V1 = 'nsv.quick.news.v1'
 
 interface Draft {
   folders: string[]
+  /** (0.9.4) bước «Lọc source»: file KHÔNG dùng — undefined = app tự lọc clip hỏng rõ khi dựng */
+  excludeFiles?: string[]
   name: string
   count: number
   aspect: AspectRatio
@@ -69,6 +73,14 @@ interface Draft {
   narration: string
   /** (0.9.2) thân «giọng AI đọc tiếp»: Claude viết lời thân (ô lời trống) */
   narrAi: boolean
+  /** (0.9.4) nhiều video: một lời thân chung · mỗi video một lời thân (gõ / file kịch bản / file giọng thu sẵn) */
+  bodyPer: 'same' | 'each'
+  /** (0.9.4) file giọng thu sẵn cho lời thân (một lời thân chung) */
+  voiceFile: string | null
+  /** (0.9.4) màu: giữ màu gốc / tự cân an toàn */
+  colorMode: 'original' | 'auto'
+  /** (0.9.4) phụ đề nói tới đâu hiện tới đó */
+  subWord: boolean
   /** thân «giọng của mẫu»: Claude viết chữ tóm ý từng đoạn */
   captions: boolean
   mood: MoodChoice
@@ -124,6 +136,10 @@ const EMPTY: Draft = {
   durationSec: 20,
   narration: '',
   narrAi: false,
+  bodyPer: 'each',
+  voiceFile: null,
+  colorMode: 'auto',
+  subWord: true,
   captions: true,
   mood: 'auto',
   musicPath: null,
@@ -199,6 +215,7 @@ export function buildJob(d: Draft): TemplateJobInput {
     name: d.name.trim() || 'Thời sự',
     origin: 'ui',
     sourceFolders: d.folders,
+    ...(d.excludeFiles ? { excludeFiles: d.excludeFiles } : {}),
     count: d.count,
     aspect: d.aspect,
     ...(d.brandId ? { brandId: d.brandId } : {}),
@@ -216,13 +233,20 @@ export function buildJob(d: Draft): TemplateJobInput {
         look: d.look,
         newsbox: { on: d.newsboxOn, position: d.newsboxPos, span: d.newsboxSpan },
         ...(d.form !== 'voice' || d.narrAi ? { durationSec: d.durationSec } : {}),
-        body: d.form === 'music' ? { form: 'music' } : d.form === 'speech' ? { form: 'speech', captions: d.captions } : { form: 'voice', narration: d.narration.trim(), ai: d.narrAi },
+        body:
+          d.form === 'music'
+            ? { form: 'music' }
+            : d.form === 'speech'
+              ? { form: 'speech', captions: d.captions }
+              : { form: 'voice', narration: d.narration.trim(), ai: d.narrAi, ...(d.voiceFile ? { voiceFile: d.voiceFile } : {}) },
         mood: d.mood,
         ...(d.musicPath ? { musicPath: d.musicPath } : {}),
         texts: { on: d.textsOn, ai: d.textsOn && d.textsAi, lines: d.textsOn && !d.textsAi ? lines(d.texts) : [] },
         cta: { on: d.ctaOn, sfx: d.ctaSfx, ...(d.ctaOn ? { text: d.ctaText.trim() } : {}) },
         subtitles: d.subtitles ? 'narration' : 'off',
         subtitleSize: d.subSize,
+        subtitleWordByWord: d.subWord,
+        color: d.colorMode,
         ...(d.notes.trim() ? { notes: d.notes.trim() } : {}),
       },
     },
@@ -231,18 +255,29 @@ export function buildJob(d: Draft): TemplateJobInput {
 
 /** đang ở chế độ «mỗi video một hook» */
 export const perVideoOn = (d: Pick<Draft, 'hookPer' | 'count'>): boolean => d.hookPer === 'each' && d.count > 1
+/** (0.9.4) đang ở chế độ «mỗi video một lời thân» (thân giọng AI / giọng thu sẵn) */
+export const bodyPerOn = (d: Pick<Draft, 'bodyPer' | 'count' | 'form'>): boolean => d.form === 'voice' && d.bodyPer === 'each' && d.count > 1
 
 /**
- * (0.9.2) danh sách job sẽ gửi: một hook chung → 1 job `count` bản; mỗi video một hook → `count` job (mỗi job 1 bản,
- * hook + lời thân + tít riêng), chung thư mục xuất qua `batch`
+ * (0.9.2) danh sách job sẽ gửi: một hook chung → 1 job `count` bản; mỗi video một hook (0.9.4: hoặc một lời thân) →
+ * `count` job (mỗi job 1 bản, hook / lời thân / file giọng / tít riêng), chung thư mục xuất qua `batch`
  */
 export function buildJobs(d: Draft, batchId: string): TemplateJobInput[] {
-  if (!perVideoOn(d)) return [buildJob(d)]
+  const hookEach = perVideoOn(d)
+  const bodyEach = bodyPerOn(d)
+  if (!hookEach && !bodyEach) return [buildJob(d)]
   const name = d.name.trim() || 'Thời sự'
   return Array.from({ length: d.count }, (_, i) => {
     const row = d.perVideo[i] ?? { hook: '', narration: '' }
-    const head = row.headline?.trim()
-    const j = buildJob({ ...d, count: 1, hookText: row.hook, narration: row.narration, ...(head ? { headlineMode: 'manual' as const, headline: head } : {}) })
+    const head = hookEach ? row.headline?.trim() : undefined
+    const j = buildJob({
+      ...d,
+      count: 1,
+      hookText: hookEach ? row.hook : d.hookText,
+      narration: bodyEach ? row.narration : d.narration,
+      voiceFile: bodyEach ? (row.voiceFile ?? null) : d.voiceFile,
+      ...(head ? { headlineMode: 'manual' as const, headline: head } : {}),
+    })
     return { ...j, name: `${name} — video ${i + 1}`, batch: { id: batchId, index: i, total: d.count, name } }
   })
 }
@@ -312,15 +347,15 @@ export function TemplateDialog({ top, onClose }: { top: ReactNode; onClose(): vo
           ? { form: 'music', durationSec: d.durationSec }
           : d.form === 'speech'
             ? { form: 'speech', speechSec: speechTarget(d.durationSec, hookVoiceSec, cta) }
-            : d.narrAi && !(d.hookPer === 'same' ? d.narration : (d.perVideo[0]?.narration ?? '')).trim()
+            : d.narrAi && !(bodyPerOn(d) ? (d.perVideo[0]?.narration ?? '') : d.narration).trim()
               ? { form: 'voice', narrationSec: Math.max(6, d.durationSec - hookVoiceSec - 0.95 - (d.ctaOn ? 3 : 0)) }
-              : { form: 'voice', narrationSec: Math.max(1, estimateSpeechSec((d.hookPer === 'each' && d.count > 1 ? d.perVideo[0]?.narration : d.narration) || 'lời đọc', rate)) },
+              : { form: 'voice', narrationSec: Math.max(1, estimateSpeechSec((bodyPerOn(d) ? d.perVideo[0]?.narration : d.narration) || 'lời đọc', rate)) },
       cta,
     })
     const tl = lines(d.texts)
     const spread = d.textsOn && !d.textsAi && tl.length ? spreadTexts(tl, timing.body.start, timing.body.end) : null
     return { timing, spread }
-  }, [d.hookText, d.hookPer, d.count, d.perVideo, d.narrAi, d.voice, d.form, d.durationSec, d.narration, d.ctaOn, d.ctaText, d.textsOn, d.textsAi, d.texts])
+  }, [d.hookText, d.hookPer, d.bodyPer, d.count, d.perVideo, d.narrAi, d.voice, d.form, d.durationSec, d.narration, d.ctaOn, d.ctaText, d.textsOn, d.textsAi, d.texts])
   const speechNoWhisper = d.form === 'speech' && !hasWhisper
 
   const jobs = useMemo(() => buildJobs(d, 'check'), [d])
@@ -476,6 +511,9 @@ export function TemplateDialog({ top, onClose }: { top: ReactNode; onClose(): vo
             )
           })}
           {!d.folders.length && <div className="hint">Thư mục chứa clip quay thô, B-roll, ảnh. App tự xem hiểu từng clip (lần sau dùng lại, không xem lại).</div>}
+          {d.folders.length ? (
+            <SourceFilter folders={d.folders} hook={perVideoOn(d) ? d.perVideo[0]?.hook : d.hookText} value={d.excludeFiles} onChange={(v) => set('excludeFiles', v)} />
+          ) : null}
           <div style={{ display: 'flex', gap: 14, alignItems: 'center', marginTop: 8, flexWrap: 'wrap' }}>
             <span className="hint" style={{ margin: 0 }}>Số video</span>
             <Segmented<string>
@@ -494,6 +532,22 @@ export function TemplateDialog({ top, onClose }: { top: ReactNode; onClose(): vo
                 { value: 'news', label: 'Bản tin' },
               ]}
             />
+            <span style={{ display: 'inline-flex', gap: 8, alignItems: 'center' }}>
+              <span className="hint" style={{ margin: 0 }}>Màu</span>
+              <Segmented<Draft['colorMode']>
+                value={d.colorMode}
+                onChange={(v) => set('colorMode', v)}
+                options={[
+                  { value: 'original', label: 'Giữ màu gốc' },
+                  { value: 'auto', label: 'Tự cân (an toàn)' },
+                ]}
+              />
+            </span>
+          </div>
+          <div className="hint">
+            {d.colorMode === 'original'
+              ? 'Giữ nguyên màu clip quay — không lọc màu, không tự cân. Video HDR của điện thoại vẫn được chuyển về màu thường cho đúng (không bị bạc màu).'
+              : 'Tự cân sáng / cân trắng từng clip nhưng không đẩy sáng làm cháy vùng sáng (đèn, lửa, trời) + tông màu nhẹ theo mood nhạc.'}
           </div>
           <div className="hint">
             {d.look === 'gossip'
@@ -534,8 +588,7 @@ export function TemplateDialog({ top, onClose }: { top: ReactNode; onClose(): vo
               maxCount={MAX_COUNT}
               hookLabel="Hook"
               hookPlaceholder="Hook video 1 — VD: Hàng loạt vụ nổ bình ga khiến người dân hoảng sợ!"
-              narration={d.form !== 'voice' ? 'hidden' : d.narrAi ? 'optional' : 'manual'}
-              narrationLabel="Lời thân"
+              narration="hidden"
             />
           ) : (
             <textarea className="textarea" rows={2} style={{ minHeight: 48 }} value={d.hookText} onChange={(e) => set('hookText', e.target.value)} placeholder="VD: Phạm Thoại đứng hình khi cả kho hàng ướt sũng — quyết định xả hàng như cho không!" />
@@ -683,6 +736,7 @@ export function TemplateDialog({ top, onClose }: { top: ReactNode; onClose(): vo
                   <Toggle checked={d.captions} onChange={(v) => set('captions', v)} label={`Chữ tóm ý từng đoạn${hasClaude ? ' (Claude viết, VD «NỒI CHIÊN KHÔNG DẦU / 199K RẺ ĐIÊNG»)' : ''}`} />
                   <Toggle checked={d.subtitles} onChange={(v) => set('subtitles', v)} label="Phụ đề lời nói" />
                   {subSizePick}
+                  {d.subtitles && <Toggle checked={d.subWord} onChange={(v) => set('subWord', v)} label="Nói tới đâu hiện tới đó (1 dòng ngắn)" />}
                 </div>
               )}
             </div>
@@ -695,7 +749,7 @@ export function TemplateDialog({ top, onClose }: { top: ReactNode; onClose(): vo
                   onChange={(v) => set('narrAi', v === 'ai')}
                   options={[
                     { value: 'ai', label: 'AI viết' },
-                    { value: 'manual', label: perVideoOn(d) ? 'Tự ghi / từ file' : 'Tự ghi' },
+                    { value: 'manual', label: 'Tự ghi / từ file' },
                   ]}
                 />
                 {d.narrAi && (
@@ -707,20 +761,39 @@ export function TemplateDialog({ top, onClose }: { top: ReactNode; onClose(): vo
                   </>
                 )}
               </div>
-              {d.narrAi ? (
+              {d.count > 1 && (
+                <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: 8, flexWrap: 'wrap' }}>
+                  <Segmented<Draft['bodyPer']>
+                    value={d.bodyPer}
+                    onChange={(v) => set('bodyPer', v)}
+                    options={[
+                      { value: 'each', label: `Mỗi video một lời thân (${d.count} ô)` },
+                      { value: 'same', label: `Một lời thân cho cả ${d.count} video` },
+                    ]}
+                  />
+                </div>
+              )}
+              {d.narrAi && (
                 <div className="hint">
                   {hasClaude
-                    ? `Claude viết lời đọc tiếp theo hook${perVideoOn(d) ? ' của từng video' : ''}, khớp hình trong thư mục và ghi chú khi dựng — không bịa số liệu.${perVideoOn(d) ? ' Video nào có sẵn lời thân (gõ / từ file) thì đọc đúng lời đó.' : ''}`
+                    ? `Claude viết lời đọc tiếp theo hook${perVideoOn(d) ? ' của từng video' : ''}, khớp hình trong thư mục và ghi chú khi dựng — không bịa số liệu.${bodyPerOn(d) ? ' Ô nào đã có lời (gõ / file) hoặc giọng thu sẵn thì dùng đúng lời đó.' : ''}`
                     : 'Cần kết nối Claude để AI viết lời thân (Cài đặt → Kết nối Claude) — hoặc chọn «Tự ghi».'}
                 </div>
-              ) : perVideoOn(d) ? (
-                <div className="hint">Lời thân ghi ở ô dưới hook của từng video (bước 2) — hoặc nhập file kịch bản có cột / nhãn «Nội dung».</div>
+              )}
+              {bodyPerOn(d) ? (
+                <PerVideoBodies count={d.count} rows={d.perVideo} onRows={(r) => set('perVideo', r)} onCount={(n) => set('count', Math.max(2, n))} maxCount={MAX_COUNT} aiFill={d.narrAi} />
               ) : (
-                <textarea className="textarea" rows={3} style={{ marginTop: 8 }} value={d.narration} onChange={(e) => set('narration', e.target.value)} placeholder="Lời đọc tiếp sau hook (cùng giọng) — độ dài video theo độ dài lời." />
+                !d.narrAi && (
+                  <>
+                    <textarea className="textarea" rows={3} style={{ marginTop: 8 }} value={d.narration} onChange={(e) => set('narration', e.target.value)} placeholder="Lời đọc tiếp sau hook (cùng giọng) — độ dài video theo độ dài lời." />
+                    <BodyFileRow voiceFile={d.voiceFile} onVoiceFile={(f) => set('voiceFile', f)} onText={(t) => set('narration', t)} />
+                  </>
+                )
               )}
               <div style={{ display: 'flex', gap: 14, alignItems: 'center', flexWrap: 'wrap' }}>
                 <Toggle checked={d.subtitles} onChange={(v) => set('subtitles', v)} label="Phụ đề cho lời đọc" />
                 {subSizePick}
+                {d.subtitles && <Toggle checked={d.subWord} onChange={(v) => set('subWord', v)} label="Nói tới đâu hiện tới đó (1 dòng ngắn)" />}
               </div>
             </>
           )}
@@ -761,7 +834,16 @@ export function TemplateDialog({ top, onClose }: { top: ReactNode; onClose(): vo
               Chọn bài cụ thể…
             </button>
           </div>
-          {d.subtitles && d.form !== 'music' && <div className="hint">{d.subSize === 'red' ? 'Chữ đỏ in hoa viền trắng, hiện từng cụm 2–4 chữ như clip mẫu — đáy sát mép an toàn của TikTok / Reels / Shorts.' : d.subSize === 'small' ? 'Phụ đề nhỏ gọn tối đa 2 dòng, không nằm giữa khung — đáy sát mép an toàn của TikTok / Reels / Shorts, chừa cột nút bên phải.' : 'Phụ đề to in hoa hiện từng cụm 1–3 chữ (kiểu hóng biến 0.8).'}</div>}
+          {d.subtitles && d.form !== 'music' && (
+            <div className="hint">
+              {d.subSize === 'red'
+                ? 'Chữ đỏ in hoa viền trắng như clip mẫu — đáy sát mép an toàn của TikTok / Reels / Shorts.'
+                : d.subSize === 'small'
+                  ? 'Phụ đề nhỏ gọn, không nằm giữa khung — đáy sát mép an toàn của TikTok / Reels / Shorts, chừa cột nút bên phải.'
+                  : 'Phụ đề to in hoa (kiểu hóng biến 0.8).'}
+              {d.subWord ? ' Mỗi lần một dòng ngắn, chữ hiện đúng lúc giọng đọc tới — không hiện cả cụm dài.' : d.subSize === 'small' ? ' Tối đa 2 dòng mỗi lần.' : ' Hiện từng cụm 2–4 chữ.'}
+            </div>
+          )}
           <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: 8, flexWrap: 'wrap' }}>
             <span className="hint" style={{ margin: 0 }}>{d.form === 'speech' ? 'Chữ thêm trong thân' : 'Chữ trên màn hình'}</span>
             <Segmented<'off' | 'ai' | 'manual'>
@@ -813,9 +895,13 @@ export function TemplateDialog({ top, onClose }: { top: ReactNode; onClose(): vo
             ))}
           </div>
           <div className="hint">
-            {hasClaude ? 'Claude đọc ghi chú: đổi nhịp cắt, độ mạnh hiệu ứng, cảnh mở đầu, viết chữ; chỗ nào thiếu cảnh thì tạo cảnh mới bằng AI rồi chèn đúng chỗ. Phần chưa làm được sẽ báo lại.' : 'Chưa kết nối Claude → app hiểu vài từ khoá (nhanh / chậm / bắt mắt / ít hiệu ứng / thiếu cảnh).'}{' '}
-            {aiSources.length ? `Cảnh thiếu tạo bằng: ${aiSources.join(', ')} — tốn phí theo tài khoản của bạn.` : 'Chưa bật nguồn tạo cảnh AI — ghi chú «thiếu cảnh» sẽ chỉ được báo lại.'}
-            {!aiSources.length && (
+            {hasClaude ? 'Claude đọc ghi chú: đổi nhịp cắt, độ mạnh hiệu ứng, cảnh mở đầu, viết chữ; ghi chú yêu cầu chèn cảnh thì tạo cảnh đó bằng AI rồi chèn đúng chỗ. Phần chưa làm được sẽ báo lại.' : 'Chưa kết nối Claude → app hiểu vài từ khoá (nhanh / chậm / bắt mắt / ít hiệu ứng / thiếu cảnh).'}{' '}
+            {!notesAskForScenes(d.notes)
+              ? 'Ghi chú không yêu cầu chèn cảnh → app KHÔNG tạo cảnh AI (không tốn phí tạo cảnh).'
+              : aiSources.length
+                ? `Ghi chú có yêu cầu chèn cảnh → tạo bằng: ${aiSources.join(', ')} — tốn phí theo tài khoản của bạn.`
+                : 'Ghi chú có yêu cầu chèn cảnh nhưng chưa bật nguồn tạo cảnh AI → app chỉ báo lại.'}
+            {!aiSources.length && notesAskForScenes(d.notes) && (
               <button className="btn sm ghost" style={{ marginLeft: 6 }} onClick={() => editor().openSettings('media')}>
                 <Settings2 size={12} /> Bật Seedance / ảnh AI
               </button>

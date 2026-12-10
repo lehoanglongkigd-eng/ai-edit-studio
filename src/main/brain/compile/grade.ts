@@ -12,6 +12,7 @@ import { channelCurve, isNeutralColor, satHueMatrix } from '@shared/color'
 import { isAbsolutePath } from '@shared/paths'
 import type { Asset, ColorAdjust, Project, VisualClip } from '@shared/schema/project'
 import { CancelledError, type FfmpegBins } from '../../media/ffmpeg'
+import { sdrFilterFor } from '../../media/hdr'
 import { mapLimit, probeMedia } from '../../media/probe'
 
 /** Cạnh khung lấy mẫu (pixel) */
@@ -36,6 +37,15 @@ export interface RgbStats {
   contrast: number
   /** độ đậm màu: khoảng cách trung bình tới xám (theo trọng số của ma trận bão hoà) */
   chroma: number
+  /** (0.9.4) độ sáng ở phân vị 98% — vùng sáng nhất còn bao nhiêu chỗ trước khi cháy */
+  hi?: number
+  /** (0.9.4) tỉ lệ điểm ảnh đã cháy (kênh sáng nhất ≥ 0,98) */
+  clip?: number
+  /**
+   * (0.9.4) màu trung bình của 30% điểm ảnh NHẠT nhất (tường, mặt bàn, áo trắng…) — cân trắng theo vùng gần xám thay vì
+   * cả khung: khung có băng rôn đỏ / lá cây không còn bị kéo lệch sang xanh / tím
+   */
+  neutral?: { r: number; g: number; b: number }
   /** số khung đã gộp */
   n: number
 }
@@ -58,6 +68,9 @@ export function rgbStats(buf: Uint8Array, color?: ColorAdjust | null): RgbStats 
   let sl = 0
   let sl2 = 0
   let sc = 0
+  let clipped = 0
+  const hist = new Uint32Array(64)
+  const px = new Float32Array(n * 4)
   for (let i = 0; i < n; i++) {
     let r = buf[i * 3] / 255
     let g = buf[i * 3 + 1] / 255
@@ -77,18 +90,62 @@ export function rgbStats(buf: Uint8Array, color?: ColorAdjust | null): RgbStats 
     sb += b
     sl += l
     sl2 += l * l
-    sc += Math.hypot(r - gray, g - gray, b - gray)
+    const ch = Math.hypot(r - gray, g - gray, b - gray)
+    sc += ch
+    px[i * 4] = r
+    px[i * 4 + 1] = g
+    px[i * 4 + 2] = b
+    // chỉ điểm ảnh đủ sáng (≥ 0,08) và chưa cháy mới đáng tin để cân trắng
+    px[i * 4 + 3] = l >= 0.08 && Math.max(r, g, b) < 0.98 ? ch : 9
+    hist[Math.min(63, Math.floor(l * 64))]++
+    if (Math.max(r, g, b) >= 0.98) clipped++
   }
   const luma = sl / n
-  return { r: sr / n, g: sg / n, b: sb / n, luma, contrast: Math.sqrt(Math.max(0, sl2 / n - luma * luma)), chroma: sc / n, n: 1 }
+  let acc = 0
+  let hi = 1
+  for (let k = 0; k < 64; k++) {
+    acc += hist[k]
+    if (acc >= n * 0.98) {
+      hi = (k + 1) / 64
+      break
+    }
+  }
+  // 30% điểm ảnh nhạt nhất (đủ sáng) → màu của vùng gần xám
+  const order = Array.from({ length: n }, (_, i) => i)
+    .filter((i) => px[i * 4 + 3] < 9)
+    .sort((a, b) => px[a * 4 + 3] - px[b * 4 + 3])
+  const take = order.slice(0, Math.max(1, Math.round(n * 0.3)))
+  const neutral =
+    order.length >= n * 0.1
+      ? {
+          r: take.reduce((a, i) => a + px[i * 4], 0) / take.length,
+          g: take.reduce((a, i) => a + px[i * 4 + 1], 0) / take.length,
+          b: take.reduce((a, i) => a + px[i * 4 + 2], 0) / take.length,
+        }
+      : undefined
+  return { r: sr / n, g: sg / n, b: sb / n, luma, contrast: Math.sqrt(Math.max(0, sl2 / n - luma * luma)), chroma: sc / n, hi, clip: clipped / n, ...(neutral ? { neutral } : {}), n: 1 }
 }
 
 /** Gộp thống kê nhiều khung (trung bình) */
 export function mergeStats(list: RgbStats[]): RgbStats | null {
   const ok = list.filter((s) => s.n > 0)
   if (!ok.length) return null
-  const avg = (k: keyof RgbStats): number => ok.reduce((a, s) => a + s[k] * s.n, 0) / ok.reduce((a, s) => a + s.n, 0)
-  return { r: avg('r'), g: avg('g'), b: avg('b'), luma: avg('luma'), contrast: avg('contrast'), chroma: avg('chroma'), n: ok.reduce((a, s) => a + s.n, 0) }
+  const avg = (k: 'r' | 'g' | 'b' | 'luma' | 'contrast' | 'chroma'): number => ok.reduce((a, s) => a + s[k] * s.n, 0) / ok.reduce((a, s) => a + s.n, 0)
+  const withHi = ok.every((s) => s.hi !== undefined)
+  const neu = ok.filter((s) => s.neutral).map((s) => ({ ...s.neutral!, n: s.n }))
+  const wavg = (xs: { r: number; g: number; b: number; n: number }[], k: 'r' | 'g' | 'b'): number => xs.reduce((a, x) => a + x[k] * x.n, 0) / xs.reduce((a, x) => a + x.n, 0)
+  return {
+    r: avg('r'),
+    g: avg('g'),
+    b: avg('b'),
+    luma: avg('luma'),
+    contrast: avg('contrast'),
+    chroma: avg('chroma'),
+    // vùng sáng: lấy khung sáng nhất (một khung cháy là đủ để không đẩy sáng thêm)
+    ...(withHi ? { hi: Math.max(...ok.map((s) => s.hi!)), clip: Math.max(...ok.map((s) => s.clip ?? 0)) } : {}),
+    ...(neu.length ? { neutral: { r: wavg(neu, 'r'), g: wavg(neu, 'g'), b: wavg(neu, 'b') } } : {}),
+    n: ok.reduce((a, s) => a + s.n, 0),
+  }
 }
 
 /** Độ sáng trung bình mục tiêu khi cân sáng */
@@ -100,31 +157,47 @@ export const TARGET_CONTRAST = 0.2
  * Hiệu chỉnh đưa một clip về trung tính: phơi sáng (độ sáng TB ≈ 0.47), cân trắng kiểu "gray-world"
  * (giải ngược wbGains để R ≈ G ≈ B), tương phản (độ lệch chuẩn ≈ 0.2). Chỉ áp một phần độ lệch & giới hạn
  * nhẹ để không phá chủ ý của cảnh quay (hoàng hôn, đèn vàng…).
+ *
+ * (0.9.4) AN TOÀN, KHÔNG CHÁY SÁNG: trước đây cảnh tối có vùng rất sáng (đám cháy, đèn đêm) bị đẩy +1 stop theo độ sáng
+ * trung bình → vùng sáng cháy trắng. Giờ:
+ *  - chỉ đẩy sáng tới mức vùng sáng nhất (phân vị 98%) còn ≤ 0,93; khung đã có chỗ cháy thì không đẩy sáng;
+ *  - cảnh tối có chủ ý (đêm, sân khấu) chỉ sáng lên nhẹ (≤ +0,35 stop), tối đa +0,6 stop;
+ *  - cân trắng theo 30% điểm ảnh nhạt nhất (vùng gần xám) thay vì cả khung, nhẹ hơn, bỏ qua cảnh đêm; cảnh ấm (đèn vàng,
+ *    lửa, nắng chiều) chỉ làm mát rất nhẹ — gray-world cả khung hay sai ở cảnh nhiều màu đậm;
+ *  - tương phản 0,9–1,12, không tăng khi vùng sáng đã sát ngưỡng.
  */
 export function balanceFromStats(s: RgbStats): ColorAdjust {
-  // phơi sáng (stop): 70% độ lệch, tối đa +1 / −0.8
+  const hi = s.hi ?? Math.min(1, s.luma + 2.2 * s.contrast)
+  const clipped = s.clip ?? 0
+  const dark = s.luma < 0.14
+  // phơi sáng (stop): 60% độ lệch; giảm tối đa −0,6; tăng có trần theo vùng sáng
   let exposure = 0
   if (s.luma > 0.005) {
     const ev = Math.log2(TARGET_LUMA / s.luma)
-    exposure = Math.abs(ev) > 0.12 ? clamp(ev * 0.7, -0.8, 1) : 0
-  } else exposure = 1
+    const upCap = clipped > 0.015 ? 0 : Math.max(0, Math.min(dark ? 0.35 : 0.6, Math.log2(0.93 / Math.max(0.05, hi))))
+    exposure = Math.abs(ev) > 0.15 ? clamp(ev * 0.6, -0.6, upCap) : 0
+  }
   // cân trắng: ln r + ln gR = ln g + ln gG = ln b + ln gB với gR≈1+0.1T+0.04t, gG≈1−0.07t, gB≈1−0.12T+0.04t
   let temperature = 0
   let tint = 0
-  if (s.luma > 0.04 && Math.min(s.r, s.g, s.b) > 0.01) {
-    const lr = Math.log(s.r)
-    const lg = Math.log(s.g)
-    const lb = Math.log(s.b)
+  const wb = s.neutral ?? s
+  if (!dark && Math.min(wb.r, wb.g, wb.b) > 0.01) {
+    const lr = Math.log(wb.r)
+    const lg = Math.log(wb.g)
+    const lb = Math.log(wb.b)
     const T = (lb - lr) / 0.22
     const t = (lg - lr - 0.1 * T) / 0.11
-    temperature = dz(clamp(T * 0.6, -0.6, 0.6), 0.03)
-    tint = dz(clamp(t * 0.6, -0.4, 0.4), 0.03)
+    // ám xanh → ấm lên được nhiều; cảnh vàng ấm (đèn, lửa, nắng chiều) thường là chủ ý → chỉ làm mát rất nhẹ
+    temperature = dz(clamp(T * 0.5, -0.15, 0.35), 0.04)
+    tint = dz(clamp(t * 0.45, -0.15, 0.15), 0.04)
   }
-  // tương phản: chỉ khi khung có chi tiết (ảnh một màu thì độ lệch chuẩn ≈ 0)
-  const contrast = s.contrast > 0.03 ? 1 + dz(clamp(Math.sqrt(TARGET_CONTRAST / s.contrast), 0.88, 1.2) - 1, 0.03) : 1
+  // tương phản: chỉ khi khung có chi tiết (ảnh một màu thì độ lệch chuẩn ≈ 0); vùng sáng sát ngưỡng → không tăng
+  const hiAfter = hi * Math.pow(2, exposure)
+  let contrast = s.contrast > 0.03 ? 1 + dz(clamp(Math.sqrt(TARGET_CONTRAST / s.contrast), 0.9, 1.12) - 1, 0.03) : 1
+  if (contrast > 1 && hiAfter > 0.88) contrast = 1
   // tương phản xoay quanh 0.5 làm lệch độ sáng TB → bù lại bằng độ sáng
   const m1 = Math.min(1, s.luma * Math.pow(2, exposure))
-  const brightness = clamp((m1 - 0.5) * (1 - contrast), -0.15, 0.15)
+  const brightness = clamp((m1 - 0.5) * (1 - contrast), -0.1, 0.1)
   return { brightness: r3(brightness), contrast: r3(contrast), saturation: 1, exposure: r3(exposure), temperature: r3(temperature), tint: r3(tint) }
 }
 
@@ -145,13 +218,15 @@ export function matchFromStats(proj: RgbStats, ref: RgbStats, amount = 0.85): Co
 // ───────── lấy mẫu khung hình ─────────
 
 /** Đọc 1 khung RGB24 48×48 (t = null: ảnh tĩnh) — null nếu không đọc được (VD: quá cuối file) */
-function rawFrame(bins: FfmpegBins, path: string, t: number | null, signal?: AbortSignal): Promise<Buffer | null> {
+async function rawFrame(bins: FfmpegBins, path: string, t: number | null, signal?: AbortSignal): Promise<Buffer | null> {
+  // (0.9.4) video HDR điện thoại: đo màu SAU khi chuyển về SDR (như lúc xuất) — đo trên tín hiệu HDR thô thì lệch
+  const sdr = t !== null ? await sdrFilterFor(bins, path).catch(() => null) : null
   return new Promise((resolve) => {
     if (signal?.aborted) return resolve(null)
     const seek = t !== null ? ['-ss', Math.max(0, t).toFixed(3)] : []
     const child = spawn(
       bins.ffmpeg,
-      ['-hide_banner', '-nostdin', '-loglevel', 'error', ...seek, '-i', path, '-an', '-sn', '-frames:v', '1', '-vf', `scale=${SIDE}:${SIDE}`, '-f', 'rawvideo', '-pix_fmt', 'rgb24', 'pipe:1'],
+      ['-hide_banner', '-nostdin', '-loglevel', 'error', ...seek, '-i', path, '-an', '-sn', '-frames:v', '1', '-vf', `${sdr ? `scale=${SIDE * 4}:-2,${sdr},` : ''}scale=${SIDE}:${SIDE}`, '-f', 'rawvideo', '-pix_fmt', 'rgb24', 'pipe:1'],
       { windowsHide: true },
     )
     const out: Buffer[] = []

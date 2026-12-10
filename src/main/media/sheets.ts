@@ -11,12 +11,28 @@ export type SheetGrid = ReturnType<typeof gridFor>
 export const sheetChain = (g: { delta: number; cols: number; rows: number }): string =>
   `fps=${(1 / g.delta).toFixed(5)},scale='if(gt(iw,ih),320,180)':-2,tile=${g.cols}x${g.rows}:padding=4:color=black`
 
-/** Lưới khung hình của cả video (tối đa 24 khung, ô 320px) */
-export async function contactSheet(bins: FfmpegBins, path: string, durSec: number, out: string, signal?: AbortSignal): Promise<ReturnType<typeof gridFor>> {
+/**
+ * Lưới khung hình của cả video (tối đa 24 khung, ô 320px).
+ * (0.9.4) `fast`: giải mã phần cứng / chỉ khung khoá (như đo chuyển động — xem motionDecodePlan): footage 4K dài
+ * trước đây giải mã đủ bằng CPU chỉ để lấy 24 khung.
+ */
+export async function contactSheet(
+  bins: FfmpegBins,
+  path: string,
+  durSec: number,
+  out: string,
+  signal?: AbortSignal,
+  fast: { hwaccel?: string; keyframes?: boolean } = {},
+): Promise<ReturnType<typeof gridFor>> {
   const g = gridFor(durSec)
   await runFfmpegCapture(
     bins,
-    ['-loglevel', 'error', '-i', path, '-an', '-vf', sheetChain(g), '-frames:v', '1', '-q:v', '5', out],
+    [
+      '-loglevel', 'error',
+      ...(fast.keyframes ? ['-skip_frame', 'nokey'] : []),
+      ...(fast.hwaccel ? ['-hwaccel', fast.hwaccel] : []),
+      '-i', path, '-an', '-vf', sheetChain(g), '-frames:v', '1', '-q:v', '5', out,
+    ],
     signal,
   )
   return g

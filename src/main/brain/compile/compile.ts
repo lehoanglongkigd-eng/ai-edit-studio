@@ -613,12 +613,16 @@ export function compileEdl(input: CompileInput): CompileResult {
         const hi = Math.max(sy, Math.min(0.9, subtitleSafeBottom(ar) - 0.008 - sh / 2))
         clip.transform.y = faces.length ? pickTextY(sy, sh, faces, 0.015, { lo: sy - 0.04, hi }) : sy
         subPlaced.push({ start: ch.start, end: ch.end, y0: clip.transform.y - sh / 2, y1: clip.transform.y + sh / 2 })
-        if (edl.subtitles.mode === 'karaoke') {
+        const wordReveal = subs.reveal === 'word'
+        if (edl.subtitles.mode === 'karaoke' || wordReveal) {
           const ws = ls.words.filter((w) => w.start >= ch.start - 50_000 && w.start < ch.end)
           if (ws.length === body.split(/\s+/).filter(Boolean).length) clip.words = ws.map((w) => ({ text: w.text, start: Math.max(0, w.start - ch.start), end: Math.max(1, w.end - ch.start) }))
         }
+        // (0.9.4) nói tới đâu hiện tới đó: chữ trong cụm hiện dần theo mốc từng chữ của giọng (không có mốc → rải đều)
+        if (wordReveal) clip.reveal = { unit: 'word' }
         const animDur = subs.animation === 'typewriter' ? Math.min(sec(0.8), Math.round((ch.end - ch.start) * 0.4)) : subs.animation === 'pop' ? sec(0.3) : sec(0.18)
-        if (subs.animation !== 'none') clip.animationIn = { type: subs.animation, duration: animDur }
+        if (wordReveal) delete clip.animationIn
+        else if (subs.animation !== 'none') clip.animationIn = { type: subs.animation, duration: animDur }
         clip.animationOut = { type: 'fade', duration: sec(0.12) }
         subTrack.clips.push(clip)
       }

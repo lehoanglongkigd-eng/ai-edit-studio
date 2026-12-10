@@ -94,6 +94,8 @@ export const EditingStyleSchema = z.object({
       animation: TextAnimationTypeSchema,
       /** Edit theo mẫu: số chữ mỗi lần hiện phụ đề (bỏ trống = theo số ký tự / dòng) */
       wordsPerChunk: z.object({ min: z.number().int().min(1).max(20), max: z.number().int().min(1).max(30) }).optional(),
+      /** (0.9.4) 'word' = trong mỗi cụm, chữ hiện dần đúng lúc giọng đọc tới (nói tới đâu hiện tới đó) */
+      reveal: z.enum(['word']).optional(),
     }),
     titles: z.object({
       showSceneTitles: z.boolean(),

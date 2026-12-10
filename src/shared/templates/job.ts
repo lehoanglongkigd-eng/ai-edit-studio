@@ -83,13 +83,27 @@ export const NewsParamsSchema = z
        * nhạc + voice đọc tiếp lời thân (cùng giọng với hook). `ai` (0.9.2) = Claude viết lời thân theo hook + footage + ghi chú
        * (dùng khi `narration` trống; độ dài theo `durationSec`, mặc định 30s)
        */
-      z.object({ form: z.literal('voice'), narration: z.string().trim().max(4000).default(''), ai: z.boolean().default(false) }),
+      z.object({
+        form: z.literal('voice'),
+        narration: z.string().trim().max(4000).default(''),
+        ai: z.boolean().default(false),
+        /**
+         * (0.9.4) file giọng thu sẵn cho lời thân (mp3 / wav / m4a…) — dùng thay giọng AI; phụ đề lấy theo lời nghe được
+         * (whisper) hoặc theo `narration` nếu có
+         */
+        voiceFile: z.string().min(1).optional(),
+      }),
       /** giọng của mẫu: nghe lời nói trong các clip, Claude chọn đoạn hay, giữ tiếng thật (+ chữ tóm ý từng đoạn) */
       z.object({ form: z.literal('speech'), captions: z.boolean().default(true) }),
     ]),
     mood: MoodChoiceSchema.default('auto'),
     /** chỉ định bài nhạc (bỏ trống = app tự chọn theo mood) */
     musicPath: z.string().optional(),
+    /**
+     * (0.9.4) màu: 'original' = giữ màu gốc của clip (không look, không tự cân — video HDR điện thoại vẫn được chuyển về
+     * SDR cho đúng màu) · 'auto' = tự cân an toàn (không đẩy sáng làm cháy vùng sáng) + look nhẹ theo mood
+     */
+    color: z.enum(['original', 'auto']).default('auto'),
     /** chữ rải đều trong thân, mỗi dòng xuất hiện đúng một lần. `ai` = Claude tự viết các dòng theo nội dung (bỏ qua `lines`) */
     texts: z
       .object({ on: z.boolean().default(false), ai: z.boolean().default(false), lines: z.array(z.string().trim().min(1).max(140)).max(30).default([]) })
@@ -105,6 +119,8 @@ export const NewsParamsSchema = z
      * trắng 2 dòng · 'big' = kiểu hóng biến to từng cụm. Cả 3 đều có đáy sát mép an toàn.
      */
     subtitleSize: z.enum(['red', 'small', 'big']).default('red'),
+    /** (0.9.4) phụ đề hiện từng chữ theo giọng đọc (nói tới đâu hiện tới đó), mỗi cụm một dòng ngắn */
+    subtitleWordByWord: z.boolean().default(true),
     /**
      * ghi chú khi dựng — AI đọc và làm theo: nhịp (nhanh / chậm), hiệu ứng (bắt mắt / tối giản), cảnh mở đầu, chỗ thiếu
      * cảnh cần chèn (tạo bằng Seedance / ảnh AI), chữ cần nhấn…
@@ -113,7 +129,7 @@ export const NewsParamsSchema = z
   })
   .superRefine((p, ctx) => {
     if (p.body.form === 'music' && !p.durationSec) ctx.addIssue({ code: 'custom', path: ['durationSec'], message: 'Thân "chỉ nhạc" cần tổng thời lượng clip (giây).' })
-    if (p.body.form === 'voice' && !p.body.ai && p.body.narration.length < 2)
+    if (p.body.form === 'voice' && !p.body.ai && !p.body.voiceFile && p.body.narration.length < 2)
       ctx.addIssue({ code: 'custom', path: ['body', 'narration'], message: 'Nhập lời đọc tiếp sau hook (hoặc chọn «AI viết»).' })
     if (p.texts.on && !p.texts.ai && !p.texts.lines.length) ctx.addIssue({ code: 'custom', path: ['texts', 'lines'], message: 'Đã bật chữ «Tự ghi» nhưng chưa có dòng nào (hoặc chọn «AI viết»).' })
     if (p.cta.on && !p.cta.text?.trim()) ctx.addIssue({ code: 'custom', path: ['cta', 'text'], message: 'Đã bật CTA nhưng chưa có câu chốt.' })
@@ -149,6 +165,9 @@ export const TemplateJobSchema = z.object({
   origin: z.enum(['ui', 'mcp']).default('ui'),
   /** thư mục source thô (clip quay, B-roll, ảnh…) */
   sourceFolders: z.array(z.string().min(1)).min(1).max(20),
+  /** (0.9.4) file source KHÔNG dùng (đường dẫn) — từ bước «Lọc source». Có danh sách này thì nó là quyết định cuối
+   *  (app không tự lọc thêm, clip bị gợi ý bỏ mà bạn bật lại vẫn được dùng); không có → app tự lọc theo gợi ý. */
+  excludeFiles: z.array(z.string()).max(500).optional(),
   /** số video khác nhau dựng từ cùng source */
   count: z.number().int().min(1).max(20).default(1),
   /**

@@ -93,11 +93,24 @@ export function mockTemplateApis(): Pick<StudioApi, 'jobs' | 'musicLib' | 'contr
         subs.add(cb)
         return () => subs.delete(cb)
       },
+      readText: async () => 'Chỉ trong một tuần, nhiều vụ cháy nổ bình ga xảy ra liên tiếp khiến người dân lo lắng.',
       readScript: async () => [
         { hook: 'Hàng loạt vụ nổ bình ga khiến người dân TP.HCM hoảng sợ!', narration: 'Chỉ trong một tuần, nhiều vụ cháy nổ xảy ra liên tiếp.' },
         { hook: 'Bếp ga cũ trong nhà bạn có thể là quả bom nổ chậm' },
         { hook: 'Người dân đổ xô đi mua bếp điện sau loạt vụ cháy' },
       ],
+      filterSource: async (folders) => {
+        await new Promise((r) => setTimeout(r, 600))
+        const f = folders[0] ?? '/source'
+        return [
+          { path: `${f}/canh-1.mp4`, name: 'canh-1.mp4', kind: 'video', durationSec: 12.4, keep: true, why: '' },
+          { path: `${f}/canh-2.mp4`, name: 'canh-2.mp4', kind: 'video', durationSec: 8.1, keep: true, why: '', note: 'có logo TikTok / mạng xã hội — video tải về, cân nhắc bản quyền' },
+          { path: `${f}/canh-2b.mp4`, name: 'canh-2b.mp4', kind: 'video', durationSec: 7.9, keep: false, why: 'gần giống «canh-2.mp4» (cảnh quay lại) — giữ bản tốt hơn' },
+          { path: `${f}/toi.mp4`, name: 'toi.mp4', kind: 'video', durationSec: 5.2, keep: false, why: 'tối quá, gần như không thấy hình' },
+          { path: `${f}/video-da-dung.mp4`, name: 'video-da-dung.mp4', kind: 'video', durationSec: 34, keep: false, why: 'video đã dựng sẵn (có phụ đề / chữ cháy trên hình)' },
+          { path: `${f}/anh-san-pham.jpg`, name: 'anh-san-pham.jpg', kind: 'image', durationSec: 0, keep: true, why: '' },
+        ]
+      },
       scanSource: async (folder) => ({
         folder,
         files: [

@@ -189,6 +189,8 @@ const api: StudioApi = {
     onEvent: sub<JobState>(IPC.jobsEvent),
     scanSource: inv(IPC.jobsScanSource),
     readScript: inv(IPC.jobsReadScript),
+    filterSource: inv(IPC.jobsFilterSource),
+    readText: inv(IPC.jobsReadText),
   },
   musicLib: {
     list: inv(IPC.musicLibList),

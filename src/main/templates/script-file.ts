@@ -31,3 +31,24 @@ export async function readHookScript(path: string): Promise<HookScriptItem[]> {
     throw new Error('Không thấy hook nào trong file. Ghi mỗi video một khối «Video 1 / Hook: … / Nội dung: …», mỗi dòng một hook, hoặc bảng có cột «Hook» (+ «Nội dung»).')
   return items
 }
+
+/**
+ * (0.9.4) Lời thân của MỘT video từ file (Word / Excel / txt / md / csv) → chữ liền một khối: bỏ nhãn «Nội dung:»,
+ * «Lời thân:», «Voice:» ở đầu, gộp dòng. File có cả «Hook: … / Nội dung: …» thì lấy phần nội dung.
+ */
+export async function readPlainScript(path: string): Promise<string> {
+  const ext = extname(path).toLowerCase()
+  if (!HOOK_SCRIPT_EXTS.includes(ext.slice(1))) throw new Error('Chỉ đọc được file Word (.docx), Excel (.xlsx) hoặc chữ (.txt, .md, .csv).')
+  const raw = await readDocText(path)
+  const items = parseHookScript(raw)
+  const body = items.length === 1 && items[0].narration ? items[0].narration : raw
+  const text = body
+    .split(/\r?\n/)
+    .map((l) => l.replace(/^\s*(?:[-*•]\s*)?(?:nội dung|lời thân|lời đọc|voice|vo|thân)\s*[:：]\s*/i, '').trim())
+    .filter((l) => l && !/^\s*(?:video|clip)\s*\d+\s*[:.]?\s*$/i.test(l))
+    .join(' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+  if (!text) throw new Error('File không có chữ nào để làm lời thân.')
+  return text.slice(0, 4000)
+}

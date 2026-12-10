@@ -16,8 +16,10 @@ import type { MediaEntry, MediaIndex, TakeCandidate, TakeIndex } from '@shared/b
 import type { ScriptSpec, SpecLine, SpecScene } from '@shared/brain/script-spec'
 import type { MusicMood, MusicWindow } from '@shared/music-mood'
 import type { NewsParams, TemplateJob } from '@shared/templates/job'
+import { sfxCues, textCueKind, type SfxRule } from '@shared/templates/sfx-cues'
 import { spreadTexts } from '@shared/templates/spread'
 import type { SectionTiming } from '@shared/templates/timing'
+import { wordsIn } from '../../brain/compile/compile'
 import { ttsCandidate } from '../../brain/voice/tts-stage'
 import { PACE_SCALE, type FxLevel, type Pace } from '../directives'
 import type { SpeechSeg } from '../editor'
@@ -97,6 +99,8 @@ export interface NewsPlanInput {
   textLines?: string[]
   /** (0.9) cảnh AI chèn vào chỗ thiếu */
   inserts?: PlannedInsert[]
+  /** (0.9.4) luật SFX theo nội dung — từ ghi chú khi dựng + Claude chọn theo lời đọc */
+  sfxRules?: SfxRule[]
 }
 
 export interface NewsPlan {
@@ -247,6 +251,14 @@ export function planNews(inp: NewsPlanInput): NewsPlan {
     : hookTitle
       ? [{ id: 'hook.t', graphic: { kind: 'keyword', text: inp.hook.text, reveal: 'word' }, anchor: { at: 'line', lineId: HOOK_LINE, word: 0 }, dur: hookDur, slot: 'top', fromScript: true }]
       : []
+  // (0.9.4) SFX theo nội dung lời hook (nhắc giá → ka-ching…) — chừa tiếng mở màn ở 1 s đầu, tối đa 1–2 tiếng
+  const rules = inp.sfxRules ?? []
+  const contentFx = (lineId: string, words: { t: string; s: number }[], level: FxLevel): EdlFx[] =>
+    sfxCues(words, { rules, level }).map((c) => ({ kind: c.kind, anchor: { at: 'line' as const, lineId, word: c.word }, gain: c.gain }))
+  const hookWords = wordsIn(inp.hook.entry, hookTake.in, hookTake.out)
+  // không lặp tiếng mở màn (VD hook mở bằng boom rồi chữ «nổ» lại boom), cách tiếng mở màn ≥ 1 s
+  const openSfx = inp.hookSfx ?? 'hit'
+  const hookCues = contentFx(HOOK_LINE, hookWords, 'less').filter((f) => f.kind !== openSfx && f.anchor.at === 'line' && (hookWords[f.anchor.word ?? 0]?.s ?? 0) - (hookWords[0]?.s ?? 0) >= 1)
   const hookScene: EdlScene = {
     sceneId: 'hook',
     status: 'ok',
@@ -257,7 +269,11 @@ export function planNews(inp: NewsPlanInput): NewsPlan {
     subtitles: !card && !hookTitle,
     broll: brollOf('hook', t.hook.start),
     graphics: hookGraphics,
-    fx: [{ kind: inp.hookSfx ?? 'hit', anchor: { at: 'scene', offset: 0 }, gain: 0.9 }, ...(fxLevel === 'more' ? [{ kind: 'punch-in' as const, anchor: { at: 'scene' as const, offset: 0 }, dur: 1 }] : [])],
+    fx: [
+      { kind: inp.hookSfx ?? 'hit', anchor: { at: 'scene', offset: 0 }, gain: 0.9 },
+      ...(fxLevel === 'more' ? [{ kind: 'punch-in' as const, anchor: { at: 'scene' as const, offset: 0 }, dur: 1 }] : []),
+      ...hookCues,
+    ],
     why: nb ? 'Hook: cảnh mở đầu + voice + box tin tức' : card ? 'Hook: khoảnh khắc mạnh nhất + voice mở đầu + khung tít' : 'Hook: khoảnh khắc mạnh nhất + voice mở đầu',
   }
 
@@ -281,8 +297,21 @@ export function planNews(inp: NewsPlanInput): NewsPlan {
       fromScript: true,
     })
     // chữ tóm ý bật ra kèm tiếng pop nhẹ
-    if (fxLevel !== 'less') bodyFx.push({ kind: i % 2 ? 'bubble' : 'pop', anchor: { at: 'line', lineId: speechLines[i].id, word: 0 }, gain: 0.45 })
+    const ck = textCueKind(`${sg.caption.line1} ${sg.caption.line2 ?? ''}`, rules)
+    if (fxLevel !== 'less' || ck) bodyFx.push({ kind: ck ?? (i % 2 ? 'bubble' : 'pop'), anchor: { at: 'line', lineId: speechLines[i].id, word: 0 }, gain: ck ? 0.6 : 0.45 })
   })
+  // (0.9.4) SFX theo nội dung lời nói thật / lời đọc tiếp: đặt đúng chữ (giá → ka-ching, nổ → boom, cảnh báo → còi…)
+  const cueAt: number[] = []
+  segs.forEach((sg, i) => {
+    const ws = wordsIn(clipMedia.find((m) => m.id === sg.clipId), sg.in, sg.out)
+    bodyFx.push(...contentFx(speechLines[i].id, ws, fxLevel))
+  })
+  if (bodyTake && inp.body) {
+    const ws = wordsIn(inp.body.entry, bodyTake.in, bodyTake.out)
+    const fx = contentFx(BODY_LINE, ws, fxLevel)
+    for (const f of fx) if (f.anchor.at === 'line') cueAt.push(r3((ws[f.anchor.word ?? 0]?.s ?? bodyTake.in) - bodyTake.in))
+    bodyFx.push(...fx)
+  }
   const cuts = segs.length ? [] : assigned.filter((a) => a.section === 'body').map((a) => a.start)
   const textLines = p.texts.on ? (p.texts.ai ? (inp.textLines ?? []) : p.texts.lines) : []
   if (p.texts.on && p.texts.ai && !textLines.length) warnings.push('Chữ thân «AI viết»: chưa có dòng nào (cần Claude) — video không có chữ thân.')
@@ -292,14 +321,16 @@ export function planNews(inp: NewsPlanInput): NewsPlan {
     for (const it of sp.items) {
       const offset = r3(it.start - t.body.start)
       bodyGraphics.push({ id: `body.t${it.index + 1}`, graphic: textGraphic(it.text), anchor: { at: 'scene', offset }, dur: r3(it.end - it.start), slot: boxAll ? freeSlot : gossip ? 'top' : 'lower', fromScript: true })
-      if (fxLevel !== 'less') bodyFx.push({ kind: TEXT_SFX[(it.index + rot) % TEXT_SFX.length], anchor: { at: 'scene', offset }, gain: 0.5 })
+      // chữ có nghĩa (giá, sale, cảnh báo…) → tiếng hợp nghĩa, kể cả khi «ít hiệu ứng»; chữ thường → xoay vòng
+      const ck = textCueKind(it.text, rules)
+      if ((fxLevel !== 'less' || ck) && !cueAt.some((o) => Math.abs(o - offset) < 0.5)) bodyFx.push({ kind: ck ?? TEXT_SFX[(it.index + rot) % TEXT_SFX.length], anchor: { at: 'scene', offset }, gain: ck ? 0.6 : 0.5 })
     }
   }
   // điểm cắt: «Vừa» — cách một điểm cắt một tiếng vút (whoosh / vuốt / whoosh kép / zoom xoay vòng);
   // ghi chú «bắt mắt» — mọi điểm cắt + punch-in nhẹ ở mỗi điểm cắt thứ ba. Không đè lên tiếng của chữ (< 0,35 s)
   if (fxLevel !== 'less' && !segs.length) {
     const every = fxLevel === 'more' ? 1 : 2
-    const textAt = bodyFx.map((f) => (f.anchor.at === 'scene' ? f.anchor.offset : -9)).filter((o) => o > 0)
+    const textAt = [...bodyFx.map((f) => (f.anchor.at === 'scene' ? f.anchor.offset : -9)).filter((o) => o > 0), ...cueAt]
     let n = 0
     cuts.slice(1).forEach((c, i) => {
       const offset = r3(c - t.body.start)
@@ -374,7 +405,9 @@ export function planNews(inp: NewsPlanInput): NewsPlan {
     }
   } else warnings.push('Không có nhạc cho mood này — video chỉ có voice + SFX.')
 
-  const grade: Grade = { look: LOOK[mood].look, amount: LOOK[mood].amount, autoBalance: true, matchRef: false }
+  // (0.9.4) màu: giữ gốc (không chỉnh gì) · tự cân an toàn + look nhẹ (≤ 0,3 — look mạnh + tự cân từng làm cháy sáng)
+  const grade: Grade =
+    p.color === 'original' ? { amount: 0, autoBalance: false, matchRef: false } : { look: LOOK[mood].look, amount: Math.min(0.3, LOOK[mood].amount), autoBalance: true, matchRef: false }
   const edl: Edl = {
     v: 1,
     by: 'template',

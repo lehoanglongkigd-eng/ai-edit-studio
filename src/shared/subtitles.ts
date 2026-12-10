@@ -62,19 +62,54 @@ function chunkByChars(text: string, maxCharsPerLine: number, maxLines: number): 
         buf = ph
         continue
       }
-      // cụm vẫn quá dài → đóng gói theo từ
-      for (const w of ph.split(/\s+/)) {
-        if ((buf ? `${buf} ${w}` : w).length > limit && buf) {
-          out.push(buf)
-          buf = w
-        } else {
-          buf = buf ? `${buf} ${w}` : w
-        }
-      }
+      // cụm vẫn quá dài → chia thành các phần dài ĐỀU nhau theo từ (0.9.4: không còn phần đuôi 1 chữ lẻ kiểu «TUẦN,»)
+      const parts = splitBalanced(ph.split(/\s+/).filter(Boolean), limit)
+      out.push(...parts.slice(0, -1))
+      buf = parts[parts.length - 1] ?? ''
     }
     if (buf) out.push(buf)
   }
   return out
+}
+
+/**
+ * (0.9.4) Chia dãy chữ thành ít phần nhất mà mỗi phần ≤ `limit` ký tự, các phần dài gần bằng nhau (quy hoạch động).
+ * VD «chỉ trong một tuần,» (giới hạn 16) → «chỉ trong» + «một tuần,» thay vì «chỉ trong một» + «tuần,».
+ */
+export function splitBalanced(words: string[], limit: number): string[] {
+  const W = words.length
+  if (!W) return []
+  const total = words.join(' ').length
+  const lenOf = (i: number, j: number): number => words.slice(i, j).join(' ').length
+  for (let n = Math.max(1, Math.ceil(total / limit)); n <= W; n++) {
+    const target = total / n
+    // best[k][i]: chi phí nhỏ nhất chia i chữ đầu thành k phần; from[k][i]: chỗ bắt đầu phần cuối
+    const best = Array.from({ length: n + 1 }, () => new Array<number>(W + 1).fill(Infinity))
+    const from = Array.from({ length: n + 1 }, () => new Array<number>(W + 1).fill(-1))
+    best[0][0] = 0
+    for (let k = 1; k <= n; k++)
+      for (let i = k; i <= W; i++)
+        for (let j = k - 1; j < i; j++) {
+          if (best[k - 1][j] === Infinity) continue
+          const len = lenOf(j, i)
+          if (len > limit && i - j > 1) continue
+          const c = best[k - 1][j] + (len - target) ** 2
+          if (c < best[k][i]) {
+            best[k][i] = c
+            from[k][i] = j
+          }
+        }
+    if (best[n][W] === Infinity) continue
+    const out: string[] = []
+    let i = W
+    for (let k = n; k >= 1; k--) {
+      const j = from[k][i]
+      out.unshift(words.slice(j, i).join(' '))
+      i = j
+    }
+    return out
+  }
+  return words
 }
 
 /** Ngắt dòng mềm cho phụ đề 2 dòng (cân bằng độ dài) */

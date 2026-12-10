@@ -122,3 +122,26 @@ export function redSubStyle(style: EditingStyle): EditingStyle {
     },
   }
 }
+
+/**
+ * (0.9.4) PHỤ ĐỀ NÓI TỚI ĐÂU HIỆN TỚI ĐÓ: mỗi cụm chỉ MỘT dòng ngắn (không xuống dòng), chữ trong cụm hiện dần đúng
+ * lúc giọng đọc tới chữ đó (mốc từng chữ của giọng; giọng không có mốc thì rải đều). Áp lên kiểu phụ đề đã chọn.
+ */
+export function wordRevealSubs(style: EditingStyle): EditingStyle {
+  const subs = style.text.subtitles
+  const big = subs.style.fontSize >= 60
+  return {
+    ...style,
+    text: {
+      ...style.text,
+      subtitles: {
+        ...subs,
+        maxLines: 1,
+        // chữ to (đỏ viền trắng, hóng biến): cụm 2–4 chữ; chữ nhỏ gọn: tối đa ~6 chữ một dòng
+        maxCharsPerLine: big ? Math.min(subs.maxCharsPerLine, 16) : Math.min(subs.maxCharsPerLine, 28),
+        wordsPerChunk: big ? { min: 2, max: 4 } : { min: 3, max: 6 },
+        reveal: 'word',
+      },
+    },
+  }
+}

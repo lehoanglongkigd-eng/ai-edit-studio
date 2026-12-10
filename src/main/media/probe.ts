@@ -3,6 +3,7 @@ import type { ProbeResult } from '@shared/ipc'
 import type { AssetKind } from '@shared/schema/project'
 import { scanWithRules, type ScanResult } from '../brain/index/scan-rules'
 import { decodePcmMono, runFfmpegCapture, runFfprobeJson, type FfmpegBins } from './ffmpeg'
+import { sdrFilterFor } from './hdr'
 
 export const VIDEO_EXTS = new Set(['.mp4', '.mov', '.m4v', '.mkv', '.webm', '.avi', '.mts', '.m2ts'])
 export const IMAGE_EXTS = new Set(['.jpg', '.jpeg', '.png', '.webp', '.bmp', '.gif', '.tif', '.tiff'])
@@ -122,7 +123,9 @@ export async function scanMediaFolderDetailed(folder: string, maxDepth = 5): Pro
 
 export async function makeThumbnail(bins: FfmpegBins, src: string, out: string, kind: AssetKind, atSec = 0.5, width = 320): Promise<void> {
   const seek = kind === 'video' ? ['-ss', String(Math.max(0, atSec))] : []
-  await runFfmpegCapture(bins, ['-loglevel', 'error', ...seek, '-i', src, '-frames:v', '1', '-vf', `scale=${width}:-2`, '-q:v', '5', out])
+  // (0.9.4) video HDR điện thoại → ảnh thu nhỏ đúng màu SDR
+  const sdr = kind === 'video' ? await sdrFilterFor(bins, src) : null
+  await runFfmpegCapture(bins, ['-loglevel', 'error', ...seek, '-i', src, '-frames:v', '1', '-vf', `scale=${width}:-2${sdr ? `,${sdr}` : ''}`, '-q:v', '5', out])
 }
 
 /** Dạng sóng: `perSec` đỉnh mỗi giây, giá trị 0..1 */

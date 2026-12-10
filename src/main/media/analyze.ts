@@ -7,6 +7,7 @@
  */
 import { randomBytes } from 'node:crypto'
 import { mkdir, readFile, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { BeatInfo } from '@shared/ipc'
 import { decodePcmMono, runFfmpegCapture, type FfmpegBins } from './ffmpeg'
@@ -87,17 +88,147 @@ export interface MotionAnalysis {
   duration: number
   /** chênh lệch khung hình liên tiếp (YDIF) — cao khi có hành động/chuyển động */
   motion: number[]
-  /** độ sáng trung bình 0..255 */
+  /** độ sáng trung bình 0..255 (0.9.4: footage 10-bit/HDR quy về 8-bit trước khi đo) */
   luma: number[]
   /** độ bão hoà trung bình */
   sat: number[]
   /** điểm cắt cảnh trong file (giây) */
   cuts: number[]
+  /** (0.9.4) độ nhoè từng mẫu (blurdetect ở 320px: ~5 = nét · ≥ 7 = nhoè rõ) — bản phân tích cũ không có */
+  blur?: number[]
+  /** (0.9.4) vân tay hình dHash 64-bit (hex) ở ~0/25/50/75% clip — dò cảnh quay trùng */
+  hashes?: string[]
+  /** (0.9.4) 'key' = chỉ giải mã khung khoá (~1 khung/giây, nhanh ~10×) · 'full' = giải mã đủ */
+  mode?: 'key' | 'full'
+}
+
+/**
+ * Cách giải mã khi đo chuyển động (hàm thuần). Clip ≥ 12 giây: CHỈ giải mã khung khoá (điện thoại / DJI / máy ảnh
+ * đặt ~1 khung khoá mỗi giây → đủ cho đường cong chuyển động, nhanh ~10×); clip ngắn giải mã đủ (lưới khung hình cần
+ * khung dày; cần lưới khung hình: từ 24 giây). macOS: HEVC / ProRes từ ~1080p trở lên giải mã phần cứng (H.264 qua VideoToolbox còn rơi khung → CPU).
+ * Đo trên M1 Max, DJI HEVC 10-bit 1728×3072 dài 103 giây: CPU đủ khung 21,7s · VT đủ khung 10,6s · CPU khung khoá 6,9s · VT khung khoá 0,8s.
+ */
+export function motionDecodePlan(
+  meta: { codec?: string; width?: number; height?: number; durationSec?: number },
+  platform: string = process.platform,
+  /** cần cả lưới 24 khung cho Claude → chỉ dùng khung khoá khi mỗi ô cách ≥ 1 giây (clip ≥ 24 giây), khỏi ô trùng nhau */
+  forSheet = false,
+): { keyframes: boolean; hwaccel?: string; step: number } {
+  const keyframes = (meta.durationSec ?? 0) >= (forSheet ? 24 : 12)
+  const px = (meta.width ?? 0) * (meta.height ?? 0)
+  const hw = platform === 'darwin' && !!meta.codec && /^(hevc|h265|prores)$/i.test(meta.codec) && px >= 1920 * 1080 * 0.9
+  return { keyframes, ...(hw ? { hwaccel: 'videotoolbox' } : {}), step: keyframes ? 0.5 : 0.25 }
+}
+
+interface MotionSample {
+  t: number
+  y: number
+  s: number
+  d: number
+  b?: number
+  sc: number
+}
+
+/** Đọc dòng `metadata=print` của ffmpeg → từng mẫu theo khung (hàm thuần) */
+export function parseMotionLines(out: string): MotionSample[] {
+  const samples: MotionSample[] = []
+  let cur: MotionSample | null = null
+  for (const line of out.split('\n')) {
+    if (line.startsWith('frame:')) {
+      const m = /pts_time:([\d.]+)/.exec(line)
+      const prev = samples[samples.length - 1]
+      cur = { t: m ? Number(m[1]) : (prev?.t ?? -0.25) + 0.25, y: prev?.y ?? 128, s: prev?.s ?? 30, d: 0, sc: 0 }
+      samples.push(cur)
+    } else if (!cur) continue
+    else if (line.startsWith('lavfi.signalstats.YAVG=')) cur.y = Number(line.split('=')[1])
+    else if (line.startsWith('lavfi.signalstats.SATAVG=')) cur.s = Number(line.split('=')[1])
+    else if (line.startsWith('lavfi.signalstats.YDIF=')) cur.d = Number(line.split('=')[1])
+    else if (line.startsWith('lavfi.scd.score=')) cur.sc = Number(line.split('=')[1])
+    else if (line.startsWith('lavfi.blur=')) cur.b = Number(line.split('=')[1])
+  }
+  return samples
+}
+
+const r2 = (v: number): number => Math.round(v * 100) / 100
+
+/**
+ * Mẫu khung khoá (cách nhau ~1 giây, không đều) → lưới đều `step` giây, nội suy tuyến tính (hàm thuần).
+ * Điểm cắt: điểm cảnh ≥ 14 (giữa hai khung khoá cách ~1 giây, lia máy nhanh cũng ra điểm cao hơn khi giải mã đủ khung).
+ */
+export function resampleMotion(samples: MotionSample[], step: number, durationSec?: number): MotionAnalysis {
+  const sorted = [...samples].sort((a, b) => a.t - b.t)
+  const gaps = sorted.slice(1).map((x, i) => x.t - sorted[i].t).filter((g) => g > 0).sort((a, b) => a - b)
+  const gap = gaps.length ? gaps[Math.floor(gaps.length / 2)] : step
+  const end = durationSec && durationSec > 0 ? durationSec : (sorted[sorted.length - 1]?.t ?? 0) + gap
+  const n = Math.max(1, Math.round(end / step))
+  const at = (t: number, k: (x: MotionSample) => number | undefined): number | undefined => {
+    if (!sorted.length) return undefined
+    let i = 0
+    while (i < sorted.length - 1 && sorted[i + 1].t <= t) i++
+    const a = sorted[i]
+    const b = sorted[Math.min(sorted.length - 1, i + 1)]
+    const va = k(a)
+    const vb = k(b)
+    if (va === undefined || vb === undefined) return va ?? vb
+    if (b.t <= a.t || t <= a.t) return va
+    if (t >= b.t) return vb
+    return va + ((vb - va) * (t - a.t)) / (b.t - a.t)
+  }
+  const motion: number[] = []
+  const luma: number[] = []
+  const sat: number[] = []
+  const blur: number[] = []
+  const hasBlur = sorted.some((x) => x.b !== undefined)
+  for (let i = 0; i < n; i++) {
+    const t = i * step + step / 2
+    motion.push(r2(at(t, (x) => x.d) ?? 0))
+    luma.push(Math.round(at(t, (x) => x.y) ?? 128))
+    sat.push(Math.round(at(t, (x) => x.s) ?? 30))
+    if (hasBlur) blur.push(r2(at(t, (x) => x.b) ?? 5))
+  }
+  // khung khoá đầu không có khung trước để so
+  if (sorted.length > 1 && motion.length > 1) {
+    const first = sorted[1].t
+    for (let i = 0; i < motion.length && i * step < first; i++) motion[i] = r2(sorted[1].d)
+  }
+  const cuts = sorted.filter((x, i) => i > 0 && x.sc >= 14 && x.t > 0).map((x) => r2(x.t))
+  return { step, duration: n * step, motion, luma, sat, cuts, ...(hasBlur ? { blur } : {}), mode: 'key' }
+}
+
+/** dHash 64-bit (hex) của các khung 9×8 xám liền nhau (hàm thuần) */
+export function dhashFrames(raw: Uint8Array): string[] {
+  const out: string[] = []
+  for (let f = 0; f + 72 <= raw.length; f += 72) {
+    let hex = ''
+    for (let row = 0; row < 8; row++) {
+      let byte = 0
+      for (let c = 0; c < 8; c++) byte = (byte << 1) | (raw[f + row * 9 + c] > raw[f + row * 9 + c + 1] ? 1 : 0)
+      hex += byte.toString(16).padStart(2, '0')
+    }
+    out.push(hex)
+  }
+  return out
+}
+
+/** Số bit khác nhau giữa hai dHash hex (0..64) */
+export function hamming(a: string, b: string): number {
+  let n = 0
+  for (let i = 0; i + 2 <= Math.min(a.length, b.length); i += 2) {
+    let x = parseInt(a.slice(i, i + 2), 16) ^ parseInt(b.slice(i, i + 2), 16)
+    while (x) {
+      n += x & 1
+      x >>= 1
+    }
+  }
+  return n
 }
 
 /**
  * Đường cong chuyển động (mỗi `step` giây). `sheet`: dựng luôn lưới khung hình (contact sheet) trong CÙNG lượt giải mã
  * → khỏi giải mã cả clip lần nữa (footage 4K: tiết kiệm ~một nửa thời gian đọc source).
+ * (0.9.4) `keyframes`: chỉ giải mã khung khoá (nhanh ~10×, xem motionDecodePlan) — khung khoá quá thưa (> 2,5 giây)
+ * thì tự giải mã đủ. Luôn quy về 8-bit trước khi đo (footage iPhone HLG 10-bit trước đây ra độ sáng ~520 → tưởng cháy sáng).
+ * Đo thêm độ nhoè (blurdetect) và vân tay hình (dHash, khi biết `durationSec`) trong cùng lượt.
  */
 export async function analyzeMotion(
   bins: FfmpegBins,
@@ -108,54 +239,60 @@ export async function analyzeMotion(
     signal?: AbortSignal
     /** giải mã phần cứng (chỉ nên dùng cho HEVC — xem hwDecodable) */
     hwaccel?: string
+    keyframes?: boolean
+    /** độ dài clip (giây, từ probe) — cần cho vân tay hình & lưới đều khi chỉ giải mã khung khoá */
+    durationSec?: number
   } = {},
 ): Promise<MotionAnalysis> {
   const { sheet, signal } = opts
+  const key = Boolean(opts.keyframes)
   const hw = opts.hwaccel ? ['-hwaccel', opts.hwaccel] : []
-  const motionChain = `fps=${1 / step},scale=160:-2,signalstats,scdet=threshold=8,metadata=print:file=-`
-  const out = await runCaptureStdout(
-    bins,
-    sheet
-      ? [
-          ...hw, '-i', path, '-an',
-          '-filter_complex', `[0:v]split=2[m][c];[m]${motionChain}[mo];[c]${sheetChain(sheet)}[cs]`,
-          '-map', '[mo]', '-f', 'null', '-',
-          '-map', '[cs]', '-frames:v', '1', '-q:v', '5', '-y', sheet.out,
+  const pre = key ? ['-skip_frame', 'nokey'] : []
+  const dur = opts.durationSec ?? 0
+  const motionChain = `${key ? '' : `fps=${1 / step},`}scale=320:-2:flags=fast_bilinear,format=yuv420p,blurdetect=block_width=32:block_height=32,scale=160:-2,signalstats,scdet=threshold=8,metadata=print:file=-`
+  const hashFile = dur > 0 ? join(tmpdir(), `aies-hash-${randomBytes(6).toString('hex')}.gray`) : null
+  const branches: { label: string; chain: string; out: string[] }[] = [{ label: 'mo', chain: motionChain, out: ['-f', 'null', '-'] }]
+  if (sheet) branches.push({ label: 'cs', chain: sheetChain(sheet), out: ['-frames:v', '1', '-q:v', '5', '-y', sheet.out] })
+  if (hashFile) branches.push({ label: 'hh', chain: `fps=${(4 / dur).toFixed(6)},scale=9:8:flags=area,format=gray`, out: ['-f', 'rawvideo', '-y', hashFile] })
+  const args =
+    branches.length === 1
+      ? [...pre, ...hw, '-i', path, '-an', '-vf', motionChain, '-f', 'null', '-']
+      : [
+          ...pre, ...hw, '-i', path, '-an',
+          '-filter_complex', `[0:v]split=${branches.length}${branches.map((b) => `[i${b.label}]`).join('')};${branches.map((b) => `[i${b.label}]${b.chain}[${b.label}]`).join(';')}`,
+          ...branches.flatMap((b) => ['-map', `[${b.label}]`, ...b.out]),
         ]
-      : [...hw, '-i', path, '-an', '-vf', motionChain, '-f', 'null', '-'],
-    signal,
-  )
-  const motion: number[] = []
-  const luma: number[] = []
-  const sat: number[] = []
-  const cuts: number[] = []
-  let t = 0
-  let y = 128
-  let s = 30
-  let d = 0
-  let started = false
-  const flush = (): void => {
-    motion.push(Math.round(d * 100) / 100)
-    luma.push(Math.round(y))
-    sat.push(Math.round(s))
+  let out: string
+  try {
+    out = await runCaptureStdout(bins, args, signal)
+  } catch (e) {
+    if (hashFile) await rm(hashFile, { force: true }).catch(() => undefined)
+    throw e
   }
-  for (const line of out.split('\n')) {
-    if (line.startsWith('frame:')) {
-      if (started) flush()
-      started = true
-      const m = /pts_time:([\d.]+)/.exec(line)
-      t = m ? Number(m[1]) : t + step
-    } else if (line.startsWith('lavfi.signalstats.YAVG=')) y = Number(line.split('=')[1])
-    else if (line.startsWith('lavfi.signalstats.SATAVG=')) s = Number(line.split('=')[1])
-    else if (line.startsWith('lavfi.signalstats.YDIF=')) d = Number(line.split('=')[1])
-    else if (line.startsWith('lavfi.scd.score=')) {
-      if (Number(line.split('=')[1]) >= 12 && t > 0) cuts.push(t)
-    }
+  const hashes = hashFile ? dhashFrames(await readFile(hashFile).catch(() => Buffer.alloc(0))).slice(0, 4) : []
+  if (hashFile) await rm(hashFile, { force: true }).catch(() => undefined)
+  const samples = parseMotionLines(out)
+  if (key) {
+    // khung khoá thưa (video đã dựng / quay màn hình mã hoá GOP dài) → giải mã đủ cho chắc
+    const span = dur || (samples[samples.length - 1]?.t ?? 0)
+    if (samples.length < Math.max(3, span / 2.5)) return analyzeMotion(bins, path, 0.25, { ...opts, keyframes: false })
+    return { ...resampleMotion(samples, step, dur || undefined), ...(hashes.length ? { hashes } : {}) }
   }
-  if (started) flush()
+  const motion = samples.map((x) => r2(x.d))
   // khung đầu không có khung trước để so → lấy bằng khung kế
   if (motion.length > 1) motion[0] = motion[1]
-  return { step, duration: motion.length * step, motion, luma, sat, cuts }
+  const hasBlur = samples.some((x) => x.b !== undefined)
+  return {
+    step,
+    duration: samples.length * step,
+    motion,
+    luma: samples.map((x) => Math.round(x.y)),
+    sat: samples.map((x) => Math.round(x.s)),
+    cuts: samples.filter((x) => x.sc >= 12 && x.t > 0).map((x) => x.t),
+    ...(hasBlur ? { blur: samples.map((x) => r2(x.b ?? 5)) } : {}),
+    ...(hashes.length ? { hashes } : {}),
+    mode: 'full',
+  }
 }
 
 /**
