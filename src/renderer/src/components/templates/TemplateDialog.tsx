@@ -11,9 +11,11 @@ import type { MusicLibInfo } from '@shared/ipc'
 import { MOODS, type MusicMood } from '@shared/music-mood'
 import type { AspectRatio } from '@shared/schema/project'
 import type { PublicSettings, TtsProvider } from '@shared/schema/settings'
-import { KICKER_SUGGESTIONS, TEMPLATE_KINDS, TemplateJobSchema, type CtaSfx, type MoodChoice, type NewsLook, type TemplateJobInput } from '@shared/templates/job'
+import { hookHeadline, KICKER_SUGGESTIONS, TEMPLATE_KINDS, TemplateJobSchema, type CtaSfx, type MoodChoice, type NewsLook, type TemplateJobInput } from '@shared/templates/job'
 import { spreadTexts } from '@shared/templates/spread'
+import { fitNewsbox } from '@shared/brain/graphics'
 import { notesAskForScenes } from '@shared/templates/notes'
+import { parseWordRules, wordingOn, type Wording } from '@shared/templates/wording'
 import { estimateSpeechSec, sectionTiming, speechTarget } from '@shared/templates/timing'
 import { EMOTIONS, type VoiceEmotion } from '@shared/tts-voices'
 import { api, cleanError, isDesktop } from '../../api'
@@ -27,6 +29,7 @@ import { ElevenVoices } from './ElevenVoices'
 import { EstimateBar } from './EstimateBar'
 import { HookPicker } from './HookPicker'
 import { SourceFilter } from './SourceFilter'
+import { WordingNotes } from './WordingNotes'
 import { AI_MODAL, AI_TITLE, AI_WIDTH } from '../ai/AiTabs'
 import { aiFootageSources } from '../../lib/ai-sources'
 import { ThumbNote } from '../ThumbNote'
@@ -95,8 +98,8 @@ interface Draft {
   hookMode: 'auto' | 'file'
   hookPath: string | null
   hookFrom: number | null
-  /** (0.9) tít: AI tự viết / tự ghi */
-  headlineMode: 'ai' | 'manual'
+  /** (0.9) tít: AI tự viết / tự ghi — (0.9.5) / giống lời hook (giọng đọc gì, tít ghi y chang) */
+  headlineMode: 'ai' | 'manual' | 'hook'
   /** (0.9) box tin tức cố định — nhớ giữa các lần dùng */
   newsboxOn: boolean
   newsboxPos: 'middle' | 'top' | 'lower'
@@ -109,6 +112,12 @@ interface Draft {
   rev?: number
   /** (0.9) ghi chú khi dựng — AI đọc và làm theo */
   notes: string
+  /** (0.9.5) lưu ý chữ & giọng đọc: mỗi dòng «lời đọc → chữ ghi» / «chữ → cách đọc» + 3 nút nhanh cho giá */
+  wordText: string
+  wordVoice: string
+  priceShort: boolean
+  priceMask: boolean
+  voicePrice: boolean
   exportOn: boolean
   /** (0.9) thumbnail cho nền tảng khi xuất */
   thumbOn: boolean
@@ -160,6 +169,12 @@ const EMPTY: Draft = {
   subSize: 'red',
   rev: 2,
   notes: '',
+  wordText: '',
+  wordVoice: '',
+  priceShort: false,
+  priceMask: false,
+  // giọng AI hay đọc sai «9k» → mặc định đọc rõ «9 nghìn» (chữ trên màn hình vẫn «9k»)
+  voicePrice: true,
   exportOn: true,
   thumbOn: false,
   thumbNote: '',
@@ -227,7 +242,11 @@ export function buildJob(d: Draft): TemplateJobInput {
           text: d.hookText.trim(),
           emotion: d.emotion,
           ...(d.voice ? { voice: d.voice } : {}),
-          card: { kicker: d.kicker.trim(), ...(d.headlineMode === 'manual' && d.headline.trim() ? { headline: d.headline.trim() } : {}), slot: d.cardSlot },
+          card: {
+            kicker: d.kicker.trim(),
+            ...(d.headlineMode === 'hook' ? { fromHook: true } : d.headlineMode === 'manual' && d.headline.trim() ? { headline: d.headline.trim() } : {}),
+            slot: d.cardSlot,
+          },
           clip: d.hookMode === 'file' && d.hookPath ? { mode: 'file', path: d.hookPath, ...(d.hookFrom !== null ? { from: d.hookFrom } : {}) } : { mode: 'auto' },
         },
         look: d.look,
@@ -248,9 +267,22 @@ export function buildJob(d: Draft): TemplateJobInput {
         subtitleWordByWord: d.subWord,
         color: d.colorMode,
         ...(d.notes.trim() ? { notes: d.notes.trim() } : {}),
+        ...wordingOf(d),
       },
     },
   }
+}
+
+/** (0.9.5) lưu ý chữ & giọng đọc → trường `wording` của job (không bật gì → bỏ trống) */
+function wordingOf(d: Draft): { wording?: Wording } {
+  const w: Wording = {
+    text: parseWordRules(d.wordText).rules,
+    voice: parseWordRules(d.wordVoice).rules,
+    priceShort: d.priceShort,
+    priceMask: d.priceMask,
+    voicePrice: d.voicePrice,
+  }
+  return wordingOn(w) ? { wording: w } : {}
 }
 
 /** đang ở chế độ «mỗi video một hook» */
@@ -269,7 +301,8 @@ export function buildJobs(d: Draft, batchId: string): TemplateJobInput[] {
   const name = d.name.trim() || 'Thời sự'
   return Array.from({ length: d.count }, (_, i) => {
     const row = d.perVideo[i] ?? { hook: '', narration: '' }
-    const head = hookEach ? row.headline?.trim() : undefined
+    // tít riêng từ file kịch bản — trừ khi chọn «Giống lời hook» (tít = hook của chính video này)
+    const head = hookEach && d.headlineMode !== 'hook' ? row.headline?.trim() : undefined
     const j = buildJob({
       ...d,
       count: 1,
@@ -450,6 +483,11 @@ export function TemplateDialog({ top, onClose }: { top: ReactNode; onClose(): vo
         />
       </span>
     ) : null
+  // (0.9.5) «tít giống lời hook» + box tin tức: hook dài → chữ trong box thu nhỏ (báo trước)
+  const longHook =
+    d.headlineMode === 'hook' &&
+    d.newsboxOn &&
+    (perVideoOn(d) ? d.perVideo.slice(0, d.count).map((r) => r.hook) : [d.hookText]).some((h) => h.trim() && fitNewsbox(hookHeadline(h), d.aspect).fontSize <= 60)
   const kickerCustom = d.kicker !== 'auto' && d.kicker !== '' && !(KICKER_SUGGESTIONS as readonly string[]).includes(d.kicker)
 
   return (
@@ -658,10 +696,16 @@ export function TemplateDialog({ top, onClose }: { top: ReactNode; onClose(): vo
                   onChange={(v) => set('headlineMode', v)}
                   options={[
                     { value: 'ai', label: 'AI tự viết' },
+                    { value: 'hook', label: 'Giống lời hook' },
                     { value: 'manual', label: 'Tự ghi' },
                   ]}
                 />
-                {d.headlineMode === 'manual' ? (
+                {d.headlineMode === 'hook' ? (
+                  <span className="hint" style={{ margin: 0, flex: 1 }}>
+                    {perVideoOn(d) ? 'Tít mỗi video = đúng lời hook của video đó — giọng đọc gì, tít ghi y chang.' : 'Tít = đúng lời hook — giọng đọc gì, tít ghi y chang.'}
+                    {longHook ? ' Hook dài → chữ trong box tự nhỏ lại cho vừa 4 dòng.' : ''}
+                  </span>
+                ) : d.headlineMode === 'manual' ? (
                   <input className="input" style={{ flex: 1, minWidth: 220 }} maxLength={200} value={d.headline} onChange={(e) => set('headline', e.target.value)} placeholder={d.newsboxOn ? 'Tít trong box, 10–20 chữ (app tự chia 3–4 dòng)' : 'Tít trong khung'} aria-label="Tít" />
                 ) : (
                   <span className="hint" style={{ margin: 0, flex: 1 }}>{hasClaude ? 'Claude viết tít giật từ lời hook (và lời nói trong clip).' : 'Chưa kết nối Claude → dùng chính lời hook làm tít.'}</span>
@@ -907,6 +951,7 @@ export function TemplateDialog({ top, onClose }: { top: ReactNode; onClose(): vo
               </button>
             )}
           </div>
+          <WordingNotes value={d} onChange={(patch) => setD((x) => ({ ...x, ...patch }))} />
         </div>
       </div>
 

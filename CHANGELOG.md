@@ -3,6 +3,20 @@
 Mỗi lần phát hành, thêm một mục `## [x.y.z] — ngày` ở trên cùng. Nội dung mục đó được đăng làm
 ghi chú phát hành trên GitHub và hiện trong app của người dùng ("Có gì mới").
 
+## [0.9.5] — 2026-12-10
+**Mẫu nhanh: tít «Giống lời hook» (giọng đọc gì, tít ghi y chang — mỗi video theo hook của nó) và mục «Lưu ý chữ & giọng đọc» trước khi bấm dựng (9 ngàn đồng → 9k, giá từ 1 triệu → 1xxx, 9k đọc «9 nghìn»).**
+
+- **Tít «Giống lời hook»** (bước 2 → Tít: AI tự viết / **Giống lời hook** / Tự ghi):
+  - Dựng hàng loạt «Mỗi video một hook»: tít của mỗi video = đúng lời hook của video đó, không cần gõ lại.
+  - Đè cả tít trong file kịch bản; hook dài thì chữ trong box tự nhỏ lại cho vừa 4 dòng (có báo trước).
+- **Lưu ý chữ & giọng đọc** (bước 4, dưới Ghi chú khi dựng — áp cho mọi video trong lượt):
+  - **Chữ trên màn hình** — mỗi dòng «lời đọc → chữ ghi», VD «9 ngàn đồng → 9k»: áp cho phụ đề, tít, chữ thân, CTA, thumbnail.
+  - **Giọng đọc** — mỗi dòng «chữ → cách đọc», VD «MAGIC → ma-gic»: chỉ đổi lời gửi giọng AI, chữ trên màn hình vẫn như đã gõ.
+  - 3 nút nhanh: **Giá viết gọn** (9 ngàn đồng → 9k, 1 triệu 2 → 1tr2), **Che giá từ 1 triệu** (→ 1xxx), **Giọng đọc rõ giá viết tắt** (9k → 9 nghìn, bật sẵn).
+  - Phụ đề vẫn hiện theo nhịp giọng: giọng đọc «10 nghìn» thì phụ đề hiện «10K» đúng lúc đó. «1 triệu người xem», «100 tiếng», «50%» không bị đổi nhầm.
+  - Tiếng «tiền» (SFX) vẫn nhận ra giá đã viết gọn / đã che (1tr2, 9k5, 1xxx).
+- MCP: `hook.card.fromHook` và `wording` cho Claude Desktop / Claude Code ra lệnh.
+
 ## [0.9.4] — 2026-12-10
 **Mẫu nhanh: lời thân riêng cho từng video (gõ, nhập file kịch bản hoặc file giọng thu sẵn), màu không còn cháy sáng (giữ màu gốc / tự cân an toàn, video HDR iPhone đúng màu), phụ đề nói tới đâu hiện tới đó, SFX hiểu nội dung (nhắc giá → tiếng tiền).**
 

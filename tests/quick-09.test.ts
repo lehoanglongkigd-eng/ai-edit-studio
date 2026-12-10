@@ -9,7 +9,7 @@ import type { MediaEntry } from '@shared/brain/media-index'
 import { commonSafe, subtitleSafeBottom, subtitleSafeY } from '@shared/safe-zones'
 import type { TextClip, VisualClip } from '@shared/schema/project'
 import { BUILTIN_STYLES } from '@shared/styles/builtins'
-import { TemplateJobSchema, type NewsParams } from '@shared/templates/job'
+import { hookHeadline, TemplateJobSchema, withHookHeadline, type NewsParams } from '@shared/templates/job'
 import { sectionTiming } from '@shared/templates/timing'
 import { clipEnd } from '@shared/timeline/ops'
 import { textBlockHeight } from '@shared/eye'
@@ -539,5 +539,38 @@ describe('Mẫu nhanh 0.9.4', () => {
     expect(ok.success).toBe(true)
     const bad = TemplateJobSchema.safeParse({ sourceFolders: ['/src'], template: { id: 'news', params: { hook: { text: 'Tin nóng' }, body: { form: 'voice', narration: '' } } } })
     expect(bad.success).toBe(false)
+  })
+})
+
+describe('(0.9.5) tít giống lời hook', () => {
+  // hook thật người dùng gõ cho dựng hàng loạt (ảnh chụp bước 3)
+  const HOOKS = [
+    'cầm 10k thì chốt được gì ở phiên live gần 100 tiếng của gia đình nhà Nhân?',
+    'khui hàng bom ná thở - bà Nhân ngỡ ngàng trước kho hàng bom của MAGIC khi tận mắt check var',
+    'đột nhập kho hàng khổ nhì TikTok, bà Nhân phát hiện ra loạt deal nồi chiên hấp chỉ 9k',
+  ]
+
+  it('fromHook: tít = đúng lời hook (đè cả tít gõ tay / tít trong file); không bật thì giữ nguyên job', () => {
+    const p = withHookHeadline(params({ hook: { text: HOOKS[2], card: { kicker: 'CHẤN ĐỘNG', headline: 'Tít cũ', fromHook: true } }, newsbox: { on: true } }))
+    expect(p.hook.card.headline).toBe(HOOKS[2])
+    expect(p.hook.text).toBe(HOOKS[2])
+    const off = params({ hook: { text: HOOKS[2], card: { kicker: 'auto', headline: 'Tít cũ' } } })
+    expect(withHookHeadline(off)).toBe(off)
+    expect(off.hook.card.headline).toBe('Tít cũ')
+  })
+
+  it('lời hook → tít: gọn khoảng trắng; hook dài quá 200 ký tự cắt ở ranh giới từ', () => {
+    expect(hookHeadline('  biến   lớn\n giữa phố  ')).toBe('biến lớn giữa phố')
+    const long = hookHeadline('chấn động '.repeat(40))
+    expect(long.length).toBeLessThanOrEqual(200)
+    expect(long).toMatch(/(chấn|động)$/)
+    expect(() => params({ hook: { text: 'chấn động '.repeat(38), card: { kicker: 'auto', fromHook: true } } })).not.toThrow()
+  })
+
+  it('box tin tức hiện đúng y lời hook; hook thật của người dùng vừa 4 dòng', () => {
+    for (const h of HOOKS) expect(fitNewsbox(hookHeadline(h), '9:16').lines).toBeLessThanOrEqual(4)
+    const p = withHookHeadline(params({ hook: { text: HOOKS[1], card: { kicker: 'CHẤN ĐỘNG', fromHook: true } }, newsbox: { on: true } }))
+    const { r } = build(p, { card: { kicker: 'CHẤN ĐỘNG', headline: p.hook.card.headline!, slot: 'lower' } })
+    expect(texts(r).some((c) => c.text === HOOKS[1])).toBe(true)
   })
 })

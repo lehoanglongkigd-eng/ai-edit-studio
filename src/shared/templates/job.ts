@@ -7,6 +7,7 @@
  * `template` sau.
  */
 import { z } from 'zod'
+import { WordingSchema } from './wording'
 import { MusicMoodSchema } from '../music-mood'
 import { AspectRatioSchema } from '../schema/project'
 import { TtsProviderSchema } from '../schema/settings'
@@ -62,6 +63,8 @@ export const NewsParamsSchema = z
         .object({
           kicker: z.string().trim().max(40).default('auto'),
           headline: z.string().trim().max(200).optional(),
+          /** (0.9.5) tít = đúng lời hook (giọng đọc gì, tít ghi y chang) — đè `headline`, Claude không viết tít */
+          fromHook: z.boolean().optional(),
           slot: z.enum(['lower', 'top']).default('lower'),
         })
         .default({ kicker: 'auto', slot: 'lower' }),
@@ -126,6 +129,8 @@ export const NewsParamsSchema = z
      * cảnh cần chèn (tạo bằng Seedance / ảnh AI), chữ cần nhấn…
      */
     notes: z.string().trim().max(1000).optional(),
+    /** (0.9.5) lưu ý chữ & giọng đọc: «9 ngàn đồng» hiện «9k», giá từ 1 triệu hiện «1xxx», «9k» đọc «9 nghìn»… */
+    wording: WordingSchema.optional(),
   })
   .superRefine((p, ctx) => {
     if (p.body.form === 'music' && !p.durationSec) ctx.addIssue({ code: 'custom', path: ['durationSec'], message: 'Thân "chỉ nhạc" cần tổng thời lượng clip (giây).' })
@@ -136,6 +141,21 @@ export const NewsParamsSchema = z
   })
 export type NewsParams = z.output<typeof NewsParamsSchema>
 export type NewsParamsInput = z.input<typeof NewsParamsSchema>
+
+/** (0.9.5) lời hook → tít: gọn khoảng trắng, tối đa 200 ký tự (cắt ở ranh giới từ) — hàm thuần */
+export function hookHeadline(hook: string): string {
+  const t = hook.replace(/\s+/g, ' ').trim()
+  if (t.length <= 200) return t
+  const cut = t.slice(0, 200)
+  const sp = cut.lastIndexOf(' ')
+  return (sp > 120 ? cut.slice(0, sp) : cut).replace(/[\s,;:–—-]+$/, '')
+}
+
+/** (0.9.5) «tít giống lời hook» → điền tít bằng lời hook (bản sao, không sửa job gốc) — hàm thuần */
+export function withHookHeadline(p: NewsParams): NewsParams {
+  if (!p.hook.card.fromHook) return p
+  return { ...p, hook: { ...p.hook, card: { ...p.hook.card, headline: hookHeadline(p.hook.text) } } }
+}
 
 export const TemplateExportSchema = z.object({
   /** tự xuất MP4 sau khi dựng */

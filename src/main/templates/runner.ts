@@ -22,7 +22,8 @@ import type { RecentProject } from '@shared/ipc'
 import type { Project } from '@shared/schema/project'
 import type { TtsProvider } from '@shared/schema/settings'
 import type { EditingStyle } from '@shared/schema/style'
-import { costLine, TemplateJobSchema, type JobCosts, type JobState, type JobStatus, type NewsParams, type TemplateJob, type TemplateJobInput } from '@shared/templates/job'
+import { wordingOn } from '@shared/templates/wording'
+import { costLine, TemplateJobSchema, withHookHeadline, type JobCosts, type JobState, type JobStatus, type NewsParams, type TemplateJob, type TemplateJobInput } from '@shared/templates/job'
 import { estimateSpeechSec, sectionTiming, speechTarget, type SectionTiming } from '@shared/templates/timing'
 import type { VoiceEmotion } from '@shared/tts-voices'
 import { localStamp } from '@shared/time'
@@ -40,6 +41,7 @@ import type { FootageClient } from '../ai/providers/types'
 import { buildCatalog, type Catalog, type CatalogDeps } from './catalog'
 import { applySourceFilter, offTopicCheck } from './source-filter'
 import { writeNarration } from './narration'
+import { shownEntry, shownText, toSpoken } from './wording'
 import { directEdit, type Directives } from './directives'
 import { notesSfxRules } from '@shared/templates/sfx-cues'
 import { pickSpeech, type BrainCache, type SpeechClip, type SpeechPlan } from './editor'
@@ -443,7 +445,10 @@ export class JobQueue {
 
   private async run(s: JobState, signal: AbortSignal): Promise<void> {
     const job = s.job
-    const p = job.template.params as NewsParams
+    // (0.9.5) «tít giống lời hook» → tít = lời hook của video này
+    const p = withHookHeadline(job.template.params as NewsParams)
+    // (0.9.5) lưu ý chữ & giọng đọc (không bật gì → undefined, mọi bước giữ nguyên như cũ)
+    const wd = wordingOn(p.wording) ? p.wording : undefined
     const timings: Record<string, number> = {}
     let mark = Date.now()
     const lap = (k: string): void => {
@@ -686,7 +691,7 @@ export class JobQueue {
       p.look === 'gossip' || p.newsbox.on
         ? {
             kicker: userKicker === 'auto' ? claudeCard.kicker || 'CHẤN ĐỘNG' : userKicker || undefined,
-            headline: p.hook.card.headline?.trim() || claudeCard.headline || p.hook.text,
+            headline: shownText(p.hook.card.headline?.trim() || claudeCard.headline || p.hook.text, wd),
             slot: p.hook.card.slot,
           }
         : null
@@ -697,17 +702,27 @@ export class JobQueue {
     const emotion: VoiceEmotion = p.hook.emotion === 'auto' ? EMOTION_BY_MOOD[mood] : p.hook.emotion
     // giọng AI chỉ đọc lời thân khi KHÔNG có file giọng thu sẵn
     const bodyText = p.body.form === 'voice' && !voiceFile ? narr : ''
+    // (0.9.5) lưu ý giọng đọc: «9k» → «9 nghìn», luật người dùng ghi — chữ trên màn hình vẫn như đã gõ
+    const hookSay = toSpoken(p.hook.text, wd)
+    const bodySay = toSpoken(bodyText, wd)
+    if (hookSay.swaps.length + bodySay.swaps.length) this.deps.log?.(`[job ${s.id}] giọng đọc đổi ${hookSay.swaps.length + bodySay.swaps.length} chỗ: ${[...hookSay.swaps, ...bodySay.swaps].map((x) => `${x.written} → ${x.spoken}`).join('; ').slice(0, 200)}`)
     const lines = [
-      { text: p.hook.text, lineId: 'hook', scene: 'hook', emotion, ...(bodyText ? { nextText: bodyText.slice(0, 300) } : {}) },
-      ...(bodyText ? [{ text: bodyText, lineId: 'body', scene: 'body', emotion, previousText: p.hook.text }] : []),
+      { text: hookSay.text, lineId: 'hook', scene: 'hook', emotion, ...(bodyText ? { nextText: bodySay.text.slice(0, 300) } : {}) },
+      ...(bodyText ? [{ text: bodySay.text, lineId: 'body', scene: 'body', emotion, previousText: hookSay.text }] : []),
     ]
     const vr = await generateVoices(lines, { dir: this.deps.voiceDir, tts: client, cfg, bins: this.deps.bins, sameVoiceOnly: true, signal })
     if (!vr.items[0]) throw new Error(`Không tạo được voice hook: ${vr.errors[0] ?? 'lỗi giọng AI'}`)
     if (bodyText && !vr.items[1]) throw new Error(`Không tạo được voice lời thân: ${vr.errors[0] ?? 'lỗi giọng AI'}`)
-    const hookEntry = ttsMediaEntry(this.deps.voiceDir, vr.items[0])
-    const bodyEntry = recBody ?? (bodyText && vr.items[1] ? ttsMediaEntry(this.deps.voiceDir, vr.items[1]) : null)
+    // chữ hiện (phụ đề, mốc từng chữ) theo lưu ý chữ: gộp lại chỗ đổi khi đọc, giá gọn / che giá, luật chữ
+    const hookEntry = shownEntry(ttsMediaEntry(this.deps.voiceDir, vr.items[0]), wd, hookSay.swaps)
+    const bodyEntry = recBody ? shownEntry(recBody, wd) : bodyText && vr.items[1] ? shownEntry(ttsMediaEntry(this.deps.voiceDir, vr.items[1]), wd, bodySay.swaps) : null
     // giọng thu sẵn: phụ đề theo lời người dùng gõ (đúng chính tả) nếu có, mốc từng chữ theo lời nghe được
-    const bodyShown = voiceFile ? narr : bodyText
+    const bodyShown = shownText(voiceFile ? narr : bodyText, wd)
+    const hookShown = shownText(p.hook.text, wd)
+    // chữ thân / CTA người dùng gõ → chữ hiện (tít đã áp ở `card`)
+    const shownP: NewsParams = wd
+      ? { ...p, texts: { ...p.texts, lines: p.texts.lines.map((x) => shownText(x, wd)) }, cta: { ...p.cta, ...(p.cta.text ? { text: shownText(p.cta.text, wd) } : {}) } }
+      : p
     const speechOf = (m: MediaEntry): number => {
       const ch = m.transcript?.[0]
       return ch ? Math.min(m.durationSec ?? ch.out + 0.1, ch.out + 0.1) - Math.max(0, ch.in - 0.04) : (m.durationSec ?? estimateSpeechSec(m.description ?? ''))
@@ -828,17 +843,22 @@ export class JobQueue {
         track && feat ? { id: `mus${hashId(track.path)}`, path: track.path, name: basename(track.path), kind: 'audio', role: 'music', durationSec: feat.durationSec, hasAudio: true, codes: [], description: track.title } : null
       const plan = planNews({
         job,
-        params: p,
+        params: shownP,
         mood,
         card,
         ...(hookSfx ? { hookSfx } : {}),
-        speech: cut ? { segments: cut.segments, media: [...new Set(cut.segments.map((x) => x.clipId))].flatMap((id) => (speechMedia.get(id) ? [speechMedia.get(id)!] : [])) } : null,
+        speech: cut
+          ? {
+              segments: wd ? cut.segments.map((x) => ({ ...x, shown: shownText(x.shown || x.text, wd) })) : cut.segments,
+              media: [...new Set(cut.segments.map((x) => x.clipId))].flatMap((id) => (speechMedia.get(id) ? [shownEntry(speechMedia.get(id)!, wd)] : [])),
+            }
+          : null,
         jobId: s.id,
         variant: vNo(k),
         seed,
         clips: cat.clips,
         media: cat.media,
-        hook: { entry: hookEntry, text: p.hook.text },
+        hook: { entry: hookEntry, text: hookShown },
         body: bodyEntry ? { entry: bodyEntry, text: bodyShown } : null,
         music: musicEntry && window ? { entry: musicEntry, window } : null,
         timing,
@@ -850,7 +870,7 @@ export class JobQueue {
         fx: dir.fx,
         // (0.9.4) SFX theo nội dung: luật trong ghi chú («khi nhắc đến giá có sfx tiền») + chữ Claude chọn theo lời
         sfxRules: [...notesSfxRules(p.notes), ...dir.sfx],
-        ...(dir.texts.length ? { textLines: dir.texts } : {}),
+        ...(dir.texts.length ? { textLines: dir.texts.map((x) => shownText(x, wd)) } : {}),
         ...(inserts.length ? { inserts } : {}),
       })
       const projectDir = join(projRoot, `${base}_v${vNo(k)}`)
@@ -940,7 +960,7 @@ export class JobQueue {
           if (th?.on && this.deps.thumbnail && !signal.aborted) {
             say(v0 + vShare, 'export', `Bản ${k + 1}: đang tạo thumbnail…`)
             await this.deps
-              .thumbnail({ video: outFile, out: thumbPath(outFile), note: th.note, title: card?.headline ?? p.hook.text, ...(card?.kicker ? { kicker: card.kicker } : {}), project, hookSec: hookEndSec, signal, meter })
+              .thumbnail({ video: outFile, out: thumbPath(outFile), note: th.note, title: card?.headline ?? hookShown, ...(card?.kicker ? { kicker: card.kicker } : {}), project, hookSec: hookEndSec, signal, meter })
               .then(
                 (r) => {
                   v.thumbnailFile = r.path

@@ -90,7 +90,8 @@ export const SFX_LEXICON: readonly Entry[] = [
 
 const MONEY_UNIT = new Set(['k', 'nghìn', 'ngàn', 'triệu', 'tr', 'tỷ', 'tỉ', 'đ', 'đồng', 'vnd', 'vnđ', 'usd', '$', 'củ', 'lít'])
 /** «199k», «2tr», «500.000đ», «1,5 triệu», «$20» trong một chữ */
-const PRICE_TOKEN = /^\$?\d+(?:[.,]\d+)*(?:k|tr|đ|d|vnd|vnđ|usd|\$|triệu|nghìn|ngàn|tỷ|củ)$/u
+// (0.9.5) cả giá viết gọn «1tr2», «9k5» và giá che «1xxx» (Lưu ý chữ & giọng đọc)
+const PRICE_TOKEN = /^(?:\$?\d+(?:[.,]\d+)*(?:k|tr|đ|d|vnd|vnđ|usd|\$|triệu|nghìn|ngàn|tỷ|củ)(?:\d{1,3})?|\d+x{2,})$/u
 const PCT_TOKEN = /^-?\d+(?:[.,]\d+)?%$/u
 
 const norm = (w: string): string =>
