@@ -304,10 +304,10 @@ export const TOOLS: ToolDef[] = [
       'template.params.hook.clip': '{mode:"auto"} (mặc định — Claude trong app chọn khoảnh khắc khớp hook) | {mode:"file", path (tuyệt đối, trong thư mục source), from? giây} = cảnh mở đầu chỉ định cho mọi bản',
       'template.params.look': 'gossip (mặc định) = kiểu hóng biến: khung tít nhãn đỏ + hộp trắng chữ đỏ, chữ tóm ý 2 dòng | news = bản tin',
       'template.params.newsbox': '{on, position: middle|top|lower, span: video|hook} — box tin tức cố định (nhãn đỏ nền trắng + hộp trắng viền đen bóng đỏ, tít đỏ in hoa 3–4 dòng), thay khung tít; span video = hiện suốt video',
-      'template.params.subtitleSize': 'small (mặc định — nhỏ gọn 2 dòng, đáy sát mép an toàn) | big (to in hoa từng cụm)',
+      'template.params.subtitleSize': 'red (mặc định — chữ đỏ in hoa viền trắng từng cụm như clip mẫu) | small (nhỏ gọn trắng 2 dòng) | big (to in hoa từng cụm, trắng viền đen)',
       'template.params.notes': 'Ghi chú khi dựng (≤ 1000 ký tự) — Claude trong app đọc: nhịp nhanh/chậm, hiệu ứng bắt mắt/tối giản, chỗ thiếu cảnh → tạo cảnh AI (Seedance / ảnh OpenAI nếu đã bật) rồi chèn',
       'template.params.durationSec': 'Tổng độ dài mỗi clip (giây). Bắt buộc khi body.form = music; với speech là mục tiêu (mặc định 30)',
-      'template.params.body': "{form:'speech', captions?} giọng của mẫu — Claude trong app chọn đoạn lời hay | {form:'music'} chỉ nhạc | {form:'voice', narration} giọng AI đọc tiếp",
+      'template.params.body': "{form:'speech', captions?} giọng của mẫu — Claude trong app chọn đoạn lời hay | {form:'music'} chỉ nhạc | {form:'voice', narration} giọng AI đọc tiếp | {form:'voice', ai:true} Claude trong app tự viết lời thân (durationSec = mục tiêu)",
       'template.params.mood': `auto (mặc định — Claude trong app chọn nhạc theo hook) | ${MOOD_DOC}`,
       'template.params.musicPath': 'Bài nhạc cụ thể (path từ nsv_list_music); bỏ trống = tự chọn (Claude theo hook)',
       'template.params.texts': '{on, ai?, lines?} chữ rải đều trong thân, mỗi dòng đúng một lần; ai:true = Claude trong app tự viết (không cần lines)',
@@ -316,7 +316,7 @@ export const TOOLS: ToolDef[] = [
     description:
       'Dựng video mẫu «Thời sự» (template.id = "news") từ thư mục source rồi TỰ XUẤT MP4. Trả jobId ngay; theo dõi bằng nsv_job_status. template.params:\n' +
       '• hook.text: câu mở đầu giọng AI đọc, 1–2 câu giật ≤ 25 từ. hook.card {kicker, headline?} trống thì Claude trong app viết. hook.clip: cảnh mở đầu (auto | file).\n' +
-      "• body: {form:'speech'} giữ lời nói thật (cần whisper; durationSec = mục tiêu) | {form:'music'} chỉ nhạc, BẮT BUỘC durationSec | {form:'voice', narration}.\n" +
+      "• body: {form:'speech'} giữ lời nói thật (cần whisper; durationSec = mục tiêu) | {form:'music'} chỉ nhạc, BẮT BUỘC durationSec | {form:'voice', narration} | {form:'voice', ai:true} app tự viết lời thân.\n" +
       '• mood: auto (Claude chọn nhạc theo hook) | dramatic|news|happy|review|daily|calm|epic.\n' +
       '• newsbox {on:true} = box tin tức cố định suốt video. notes = ghi chú dựng của người dùng, chuyển NGUYÊN VĂN (nhịp, hiệu ứng, thiếu cảnh → app tạo cảnh AI).\n' +
       "• texts {on, lines} hoặc {on, ai:true}. cta {on, text ≤ 80, sfx}.\n" +

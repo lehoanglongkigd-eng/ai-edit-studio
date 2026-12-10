@@ -37,7 +37,8 @@ export type HookClip = z.infer<typeof HookClipSchema>
  */
 export const NewsboxSchema = z.object({
   on: z.boolean().default(false),
-  position: z.enum(['middle', 'top', 'lower']).default('middle'),
+  /** 'lower' (mặc định 0.9.1) khung dọc = chỗ cố định người dùng đã chốt (tâm hộp 0,751) */
+  position: z.enum(['middle', 'top', 'lower']).default('lower'),
   span: z.enum(['video', 'hook']).default('video'),
 })
 export type Newsbox = z.infer<typeof NewsboxSchema>
@@ -68,7 +69,7 @@ export const NewsParamsSchema = z
       clip: HookClipSchema.default({ mode: 'auto' }),
     }),
     /** box tin tức cố định (bật = thay khung tít) */
-    newsbox: NewsboxSchema.default({ on: false, position: 'middle', span: 'video' }),
+    newsbox: NewsboxSchema.default({ on: false, position: 'lower', span: 'video' }),
     /** kiểu chữ toàn video */
     look: NewsLookSchema.default('gossip'),
     /**
@@ -78,8 +79,11 @@ export const NewsParamsSchema = z
     durationSec: z.number().min(8).max(300).optional(),
     body: z.discriminatedUnion('form', [
       z.object({ form: z.literal('music') }),
-      /** nhạc + voice đọc tiếp lời thân (cùng giọng với hook) */
-      z.object({ form: z.literal('voice'), narration: z.string().trim().min(2).max(4000) }),
+      /**
+       * nhạc + voice đọc tiếp lời thân (cùng giọng với hook). `ai` (0.9.2) = Claude viết lời thân theo hook + footage + ghi chú
+       * (dùng khi `narration` trống; độ dài theo `durationSec`, mặc định 30s)
+       */
+      z.object({ form: z.literal('voice'), narration: z.string().trim().max(4000).default(''), ai: z.boolean().default(false) }),
       /** giọng của mẫu: nghe lời nói trong các clip, Claude chọn đoạn hay, giữ tiếng thật (+ chữ tóm ý từng đoạn) */
       z.object({ form: z.literal('speech'), captions: z.boolean().default(true) }),
     ]),
@@ -96,8 +100,11 @@ export const NewsParamsSchema = z
       .default({ on: false, sfx: 'cine-hit' }),
     /** phụ đề cho lời thân — voice AI đọc tiếp hoặc giọng của mẫu (hook luôn có tít) */
     subtitles: z.enum(['off', 'narration']).default('narration'),
-    /** cỡ phụ đề: 'small' (0.9, mặc định) = nhỏ gọn 2 dòng, đáy sát mép an toàn · 'big' = kiểu hóng biến to từng cụm chữ */
-    subtitleSize: z.enum(['small', 'big']).default('small'),
+    /**
+     * kiểu phụ đề: 'red' (0.9.1, mặc định) = chữ đỏ in hoa viền trắng từng cụm 2–4 chữ như clip mẫu · 'small' = nhỏ gọn
+     * trắng 2 dòng · 'big' = kiểu hóng biến to từng cụm. Cả 3 đều có đáy sát mép an toàn.
+     */
+    subtitleSize: z.enum(['red', 'small', 'big']).default('red'),
     /**
      * ghi chú khi dựng — AI đọc và làm theo: nhịp (nhanh / chậm), hiệu ứng (bắt mắt / tối giản), cảnh mở đầu, chỗ thiếu
      * cảnh cần chèn (tạo bằng Seedance / ảnh AI), chữ cần nhấn…
@@ -106,6 +113,8 @@ export const NewsParamsSchema = z
   })
   .superRefine((p, ctx) => {
     if (p.body.form === 'music' && !p.durationSec) ctx.addIssue({ code: 'custom', path: ['durationSec'], message: 'Thân "chỉ nhạc" cần tổng thời lượng clip (giây).' })
+    if (p.body.form === 'voice' && !p.body.ai && p.body.narration.length < 2)
+      ctx.addIssue({ code: 'custom', path: ['body', 'narration'], message: 'Nhập lời đọc tiếp sau hook (hoặc chọn «AI viết»).' })
     if (p.texts.on && !p.texts.ai && !p.texts.lines.length) ctx.addIssue({ code: 'custom', path: ['texts', 'lines'], message: 'Đã bật chữ «Tự ghi» nhưng chưa có dòng nào (hoặc chọn «AI viết»).' })
     if (p.cta.on && !p.cta.text?.trim()) ctx.addIssue({ code: 'custom', path: ['cta', 'text'], message: 'Đã bật CTA nhưng chưa có câu chốt.' })
   })
@@ -142,6 +151,13 @@ export const TemplateJobSchema = z.object({
   sourceFolders: z.array(z.string().min(1)).min(1).max(20),
   /** số video khác nhau dựng từ cùng source */
   count: z.number().int().min(1).max(20).default(1),
+  /**
+   * (0.9.2) video thứ `index` trong một lượt «mỗi video một hook» (mỗi hook một job, chung thư mục xuất `name-id`, file
+   * `name_v{index+1}.mp4`; cảnh mở đầu / bài nhạc xoay theo `index` để các video không trùng nhau)
+   */
+  batch: z
+    .object({ id: z.string().trim().min(1).max(40), index: z.number().int().min(0).max(19), total: z.number().int().min(1).max(20), name: z.string().trim().min(1).max(80) })
+    .optional(),
   aspect: AspectRatioSchema.default('9:16'),
   styleId: z.string().optional(),
   brandId: z.string().optional(),

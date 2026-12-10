@@ -20,6 +20,12 @@ export interface TopicBrief {
   durationSec?: number
   /** có lời đọc (AI đọc) */
   voice: boolean
+  /** (0.9.2) hook người dùng chốt — đoạn HOOK dùng nguyên văn */
+  hook?: string
+  /** (0.9.2) nội dung / lời đọc có sẵn — chia vào các đoạn, giữ lời */
+  script?: string
+  /** (0.9.2) video thứ mấy trong lượt nhiều video cùng chủ đề */
+  variant?: { index: number; total: number }
 }
 
 export const TopicReplySchema = z.object({
@@ -105,6 +111,15 @@ export function topicPrompt(sample: SampleProfile, brief: TopicBrief, m: TopicMo
     'Bạn viết nội dung cho một video ngắn tiếng Việt dựng Y CHANG một video mẫu đã học (khung chữ, vị trí, nhạc, SFX, nhịp cắt giữ nguyên) — CHỈ KHÁC CHỦ ĐỀ.',
     `CHỦ ĐỀ (khoá xuyên suốt, mọi chữ / lời / hình đều bám chủ đề này): «${brief.topic.trim()}»`,
     brief.details?.trim() ? `Chi tiết người dùng cung cấp (dùng đúng, không đổi số liệu): «${brief.details.trim()}»` : 'Người dùng không đưa thêm chi tiết.',
+    brief.hook?.trim()
+      ? `HOOK người dùng chốt: «${brief.hook.trim()}» — đoạn 1 (HOOK) dùng NGUYÊN VĂN câu này${brief.voice ? ' làm lời đọc' : ''}; text của đoạn HOOK là tít giật theo đúng ý câu này.`
+      : '',
+    brief.script?.trim()
+      ? `NỘI DUNG người dùng viết sẵn (bám đúng nội dung này, chia vào các đoạn thân theo thứ tự${brief.voice ? '; lời đọc giữ nguyên câu chữ, chỉ sửa lỗi chính tả, có thể tách câu' : ''}; không thêm ý ngoài): «${brief.script.trim()}»`
+      : '',
+    brief.variant && brief.variant.total > 1
+      ? `Đây là video ${brief.variant.index + 1}/${brief.variant.total} cùng chủ đề — ${brief.hook?.trim() ? 'bám hook riêng của video này' : 'viết hook, góc nhìn và chữ KHÁC hẳn các video còn lại (không lặp câu mở đầu)'}.`
+      : '',
     '',
     `Phong cách mẫu: ${sample.summary}`,
     `Khuôn: tổng ~${m.totalSec} giây, ${m.scenes} đoạn (đoạn 1 là HOOK ~${m.hookSec} giây giật tít; các đoạn thân${m.hasCta ? '; đoạn cuối là kêu gọi hành động' : ''}). Mẫu cắt ~${m.shotSec} giây / shot.`,
@@ -134,6 +149,8 @@ export function cleanTopicReply(r: TopicReply, m: TopicMould, brief: TopicBrief)
     .filter((s) => s.voice || s.text || s.visual)
     .slice(0, 16)
   if (scenes.length && scenes[0].part !== 'hook') scenes[0].part = 'hook'
+  // hook người dùng chốt → lời đọc đoạn HOOK đúng nguyên văn (Claude đôi khi sửa câu)
+  if (scenes.length && brief.voice && brief.hook?.trim()) scenes[0].voice = brief.hook.trim()
   const title = r.title.trim().slice(0, 60) || brief.topic.trim().slice(0, 60)
   const kicker = m.slots.some((s) => s.kicker) ? r.kicker.trim().toUpperCase().slice(0, 30) : ''
   return { title, kicker, scenes, missingFacts: r.missingFacts.map((x) => x.trim()).filter(Boolean).slice(0, 8) }

@@ -1,7 +1,8 @@
 /**
- * Khung an toàn mạng xã hội trên trình phát (0.8): chọn nền tảng (TikTok, YouTube Shorts, Instagram Reels, Facebook Reels,
- * YouTube / Facebook ngang) → tô vùng giao diện của nền tảng che lên video, viền khung an toàn, khoanh đỏ chữ đang bị che
- * ở khung hiện tại; «Quét cả video» liệt kê mọi chữ bị che (bấm để nhảy tới + chọn chữ đó).
+ * Khung an toàn mạng xã hội trên trình phát (0.8, 0.9.1 kiểu CapCut): chọn nền tảng (TikTok, YouTube Shorts, Instagram
+ * Reels, Facebook Reels, YouTube / Facebook ngang) → phủ giao diện mô phỏng của nền tảng (nút thích, bình luận, lưu, chia sẻ,
+ * tên kênh, mô tả…) + viền khung an toàn mờ, báo số chữ đang bị che ở khung hiện tại; «Quét cả video» liệt kê mọi chữ bị
+ * che (bấm để nhảy tới + chọn chữ đó).
  */
 import { ScanSearch, ShieldCheck, X } from 'lucide-react'
 import { useMemo, useState } from 'react'
@@ -12,6 +13,7 @@ import { findClip } from '@shared/timeline/ops'
 import { animatedTransform } from '@shared/timeline/render-model'
 import { stageLayers, writeLayout, writeTextBox } from '../lib/stage'
 import { editor } from '../store/editor'
+import { PlatformUi } from './SafeZoneUi'
 
 const KEY = (ar: AspectRatio): string => `nsv.safeZone.${ar}`
 
@@ -115,21 +117,17 @@ const pct = (v: number): string => `${(v * 100).toFixed(3)}%`
 /** lớp phủ đặt trong khung trình phát (cùng kích thước khung hình) */
 export function SafeZoneOverlay({ project, zone, playhead, playing }: { project: Project; zone: SafeZone; playhead: number; playing: boolean }) {
   const hits = useMemo(() => (playing ? [] : textHits(project, zone, playhead)), [project, zone, playhead, playing])
+  // nhãn số chữ bị che: ngay dưới thanh trên của nền tảng (không khoanh viền quanh chữ — chỉ box và chữ như khi đăng)
+  const top = zone.blocks.find((k) => k.y === 0 && k.w > 0.9)
   return (
     <div className="safe-zone" aria-hidden>
-      {zone.blocks.map((k) => (
-        <div key={k.label} className={`safe-block${k.h * project.settings.height > 2.5 * k.w * project.settings.width ? ' tall' : ''}`} style={{ left: pct(k.x), top: pct(k.y), width: pct(k.w), height: pct(k.h) }}>
-          <span>{k.label}</span>
-        </div>
-      ))}
+      <PlatformUi zone={zone} />
       <div className="safe-guide" style={{ left: pct(zone.safe.x), top: pct(zone.safe.y), width: pct(zone.safe.w), height: pct(zone.safe.h) }} />
-      {hits.map((h) => (
-        <div key={h.clipId} className="safe-hit" style={{ left: pct(h.box.x), top: pct(h.box.y), width: pct(h.box.w), height: pct(h.box.h) }} title={`Bị che: ${h.by.join(' · ')}`} />
-      ))}
-      <div className="safe-tag">
-        {zone.label}
-        {hits.length > 0 && <b> · {hits.length} chữ bị che</b>}
-      </div>
+      {hits.length > 0 && (
+        <div className="safe-tag" style={{ top: `calc(${pct(top?.h ?? 0)} + 6px)` }} title={hits.map((h) => h.by.join(' · ')).join('\n')}>
+          {zone.label} · <b>{hits.length} chữ bị che</b>
+        </div>
+      )}
     </div>
   )
 }

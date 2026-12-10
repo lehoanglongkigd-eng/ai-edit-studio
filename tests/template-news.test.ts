@@ -204,7 +204,7 @@ describe('planner Thời sự → trình dựng', () => {
   })
 
   it('thân "nhạc + voice": lời thân nối ngay sau hook, có phụ đề, nhạc nhỏ hơn bản chỉ nhạc', () => {
-    const p = params({ body: { form: 'voice', narration: 'Đám cháy bùng phát lúc chiều tối, lan nhanh sang các dãy nhà lân cận. Lực lượng cứu hoả đã có mặt kịp thời.' }, durationSec: undefined })
+    const p = params({ body: { form: 'voice', narration: 'Đám cháy bùng phát lúc chiều tối, lan nhanh sang các dãy nhà lân cận. Lực lượng cứu hoả đã có mặt kịp thời.', ai: false }, durationSec: undefined })
     const { plan, r, timing } = build(p)
     const voice = r.project.tracks.find((t) => t.role === 'voice')!.clips.slice().sort((a, b) => a.start - b.start)
     expect(voice.length).toBe(2)

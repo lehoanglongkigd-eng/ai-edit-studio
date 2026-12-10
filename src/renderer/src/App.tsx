@@ -11,8 +11,8 @@ import { createProject } from '@shared/timeline/factory'
 import { shortProjectPath } from '@shared/paths'
 import { docLines } from '@shared/brain/script-doc'
 import { newId } from '@shared/ids'
-import { deleteClips, splitAtPlayhead } from '@shared/timeline/ops'
-import { beatSyncAction, describeAllMedia, duplicateSelected, learnFromProject, redoSceneAction } from './lib/actions'
+import { splitAtPlayhead } from '@shared/timeline/ops'
+import { beatSyncAction, describeAllMedia, deleteSelected, duplicateSelected, learnFromProject, redoSceneAction } from './lib/actions'
 import { api, cleanError, isDesktop } from './api'
 import { AiHub } from './components/ai/AiHub'
 import { AI_TABS } from './components/ai/AiTabs'
@@ -147,8 +147,8 @@ function TopBar({ platform }: { platform: string }) {
       )}
       <span className="spacer" />
       {project && view === 'editor' && (
-        <button className="btn sm ghost" title="Sửa chính tả / chữ hàng loạt: phụ đề, tít, chữ tóm ý (tìm & thay)" onClick={() => editor().set('dialog', 'textFix')}>
-          <SpellCheck size={13} /> Sửa chữ
+        <button className="btn sm ghost" title="Sửa hàng loạt: chữ phụ đề / tít (tìm & thay, sửa từng dòng) và kiểu chung (bật / tắt box, màu, viền, cỡ, vị trí)" onClick={() => editor().set('dialog', 'textFix')}>
+          <SpellCheck size={13} /> Sửa hàng loạt
         </button>
       )}
       <JobsButton onOpenProject={(f) => void openProject(f)} />
@@ -285,6 +285,13 @@ function Welcome({ info }: { info: AppInfo | null }) {
                 {r.updatedAt && <span className="hint recent-time">{whenText(r.updatedAt)}</span>}
               </div>
             ))}
+          </div>
+        )}
+        {info?.rosetta && (
+          <div className="callout warn" style={{ marginTop: 18 }}>
+            <b>App đang chạy chậm hơn bình thường:</b> máy bạn là Apple Silicon (M1/M2/M3…) nhưng đang cài bản NSV Edit cho máy Intel, phải chạy qua Rosetta nên dựng và
+            xuất chậm hơn khoảng 2 lần. Cài bản <b>mac-arm64</b> (file «AI-Edit-Studio-…-mac-arm64.dmg» ở trang phát hành) để app chạy mượt — lần cập nhật tự động tới app
+            cũng tự chuyển sang bản arm64.
           </div>
         )}
         {info && isDesktop && !info.ffmpeg.ok && (
@@ -487,8 +494,11 @@ export function App() {
       duplicateSelected()
     } else if ((e.key === 'Delete' || e.key === 'Backspace') && s.selection.length) {
       e.preventDefault()
-      s.apply(e.shiftKey ? 'Xoá & dồn' : 'Xoá clip', (d) => deleteClips(d, s.selection, { magnet: s.magnet, ripple: e.shiftKey }))
-      s.select([])
+      deleteSelected(e.shiftKey)
+    } else if (!mod && e.key.toLowerCase() === 'n') {
+      // như CapCut: N = bật / tắt tự động gắn (dính mép)
+      s.set('snapping', !s.snapping)
+      s.notify(s.snapping ? 'Đã tắt tự động gắn (N)' : 'Đã bật tự động gắn (N)', 'info')
     } else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
       e.preventDefault()
       const step = e.shiftKey ? 1e6 : frameUs(fps)

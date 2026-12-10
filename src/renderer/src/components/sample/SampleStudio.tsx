@@ -22,6 +22,7 @@ import { AI_MODAL, AI_TITLE, AI_WIDTH, AiTabs } from '../ai/AiTabs'
 import { Modal, Segmented, Select, Toggle } from '../ui'
 import { hydrateStickers } from '../../lib/stickerInsert'
 import { aiFootageSources } from '../../lib/ai-sources'
+import { PerVideoScripts, type PerVideoRow } from '../templates/PerVideoScripts'
 
 const VIDEO_EXTS = ['mp4', 'mov', 'm4v', 'mkv', 'webm']
 const MAX_CLIPS = 5
@@ -70,6 +71,8 @@ export function SampleStudio() {
   const [settings, setSettings] = useState<PublicSettings | null>(null)
   const [buildLog, setBuildLog] = useState<ProgressEvent[]>([])
   const [buildErr, setBuildErr] = useState<string | null>(null)
+  /** video đang dựng trong lượt nhiều video */
+  const [buildIdx, setBuildIdx] = useState(0)
   const buildRun = useRef<string | null>(null)
   const [files, setFiles] = useState<InFile[]>(() => preset.slice(0, MAX_CLIPS).map((path) => ({ path, own: false })))
   const [prompt, setPrompt] = useState('')
@@ -100,7 +103,7 @@ export function SampleStudio() {
   )
   useEffect(() => {
     try {
-      localStorage.setItem(TOPIC_KEY, JSON.stringify({ ...req, topic: '', details: '' }))
+      localStorage.setItem(TOPIC_KEY, JSON.stringify({ ...req, topic: '', details: '', rows: [] }))
     } catch {
       /* bỏ qua */
     }
@@ -130,42 +133,74 @@ export function SampleStudio() {
   }
   const build = async (): Promise<void> => {
     if (!topicStyle || !req.topic.trim()) return
-    const id = newRunId()
-    buildRun.current = id
+    // (0.9.2) nhiều video: mỗi video một lượt dựng (hook / nội dung riêng, trống = AI viết góc khác), lần lượt
+    const n = Math.max(1, req.count)
     setBuildLog([])
     setBuildErr(null)
     setPhase('build')
-    const body: AutoEditRequest = {
-      runId: id,
-      projectName: req.topic.trim().slice(0, 60),
-      mediaFolders: req.folder ? [req.folder] : [],
-      mediaFiles: [],
-      voicePaths: [],
-      voiceMode: req.voice ? 'tts' : 'estimate',
-      styleId: topicStyle.id,
-      aspectRatio: req.ar,
-      generateFootage: true,
-      useLlm: true,
-      useVision: true,
-      smartSegments: true,
-      sampleTopic: { topic: req.topic.trim(), ...(req.details.trim() ? { details: req.details.trim() } : {}), ...(req.durationSec ? { durationSec: req.durationSec } : {}), voice: req.voice },
+    const done: Awaited<ReturnType<typeof api.ai.autoEdit>>[] = []
+    const fails: string[] = []
+    let stopped = false
+    for (let i = 0; i < n && !stopped; i++) {
+      const row: PerVideoRow | null = n > 1 ? (req.rows[i] ?? { hook: '', narration: '' }) : null
+      const hook = row?.hook.trim() ?? ''
+      const script = row?.narration.trim() ?? ''
+      const id = newRunId()
+      buildRun.current = id
+      setBuildIdx(i)
+      if (n > 1) setBuildLog((l) => [...l, { runId: id, stage: 'ingest', progress: 0, level: 'info', message: `── Video ${i + 1}/${n}${hook ? ` · hook: ${hook.slice(0, 70)}` : ' · AI viết hook'} ──` } as ProgressEvent])
+      const body: AutoEditRequest = {
+        runId: id,
+        projectName: n > 1 ? `${req.topic.trim().slice(0, 50)} — video ${i + 1}` : req.topic.trim().slice(0, 60),
+        mediaFolders: req.folder ? [req.folder] : [],
+        mediaFiles: [],
+        voicePaths: [],
+        voiceMode: req.voice ? 'tts' : 'estimate',
+        styleId: topicStyle.id,
+        aspectRatio: req.ar,
+        generateFootage: true,
+        useLlm: true,
+        useVision: true,
+        smartSegments: true,
+        sampleTopic: {
+          topic: req.topic.trim(),
+          ...(req.details.trim() ? { details: req.details.trim() } : {}),
+          ...(req.durationSec ? { durationSec: req.durationSec } : {}),
+          voice: req.voice,
+          ...(hook ? { hook } : {}),
+          ...(script ? { script } : {}),
+          ...(n > 1 ? { variant: { index: i, total: n } } : {}),
+        },
+      }
+      try {
+        const r = await api.ai.autoEdit(body)
+        if (buildRun.current !== id) stopped = true
+        else done.push(r)
+      } catch (e) {
+        const msg = cleanError(e)
+        if (buildRun.current !== id || /huỷ/i.test(msg)) stopped = true
+        else fails.push(n > 1 ? `Video ${i + 1}: ${msg}` : msg)
+      }
     }
-    try {
-      const r = await api.ai.autoEdit(body)
-      if (buildRun.current !== id) return
-      await hydrateStickers(r.project, r.file || null).catch(() => 0)
-      editor().load(r.project, r.file || null)
-      editor().set('activeStyleId', topicStyle.id)
-      editor().set('dialog', null)
-      editor().notify(`Đã dựng theo mẫu «${topicStyle.name.replace(/^Mẫu: /, '')}» · chủ đề «${req.topic.trim()}»${r.warnings.length ? ` · ${r.warnings.length} lưu ý (xem Chi tiết dự án)` : ''}. Sửa tiếp trên timeline nhé!`, 'success')
-    } catch (e) {
-      if (buildRun.current !== id) return
-      const msg = cleanError(e)
-      setBuildErr(/huỷ/i.test(msg) ? null : msg)
+    buildRun.current = null
+    if (!done.length) {
+      setBuildErr(fails.length ? fails.join('\n') : null)
       setPhase('topic')
-    } finally {
-      if (buildRun.current === id) buildRun.current = null
+      return
     }
+    const first = done[0]
+    await hydrateStickers(first.project, first.file || null).catch(() => 0)
+    editor().load(first.project, first.file || null)
+    editor().set('activeStyleId', topicStyle.id)
+    editor().set('dialog', null)
+    const mau = topicStyle.name.replace(/^Mẫu: /, '')
+    const warns = done.reduce((a, r) => a + r.warnings.length, 0)
+    editor().notify(
+      n > 1
+        ? `Đã dựng ${done.length}/${n} video theo mẫu «${mau}» · chủ đề «${req.topic.trim()}». Đang mở video 1 — các video còn lại ở Trang chủ → Gần đây.${fails.length ? ` Lỗi: ${fails.join(' · ').slice(0, 220)}` : ''}${warns ? ` · ${warns} lưu ý (xem Chi tiết dự án)` : ''}`
+        : `Đã dựng theo mẫu «${mau}» · chủ đề «${req.topic.trim()}»${warns ? ` · ${warns} lưu ý (xem Chi tiết dự án)` : ''}. Sửa tiếp trên timeline nhé!`,
+      fails.length ? 'error' : 'success',
+    )
   }
   const cancelBuild = (): void => {
     if (buildRun.current) void api.ai.cancel(buildRun.current)
@@ -280,7 +315,7 @@ export function SampleStudio() {
           Đóng
         </button>
         <button className="btn primary" disabled={!req.topic.trim() || hasClaude === false} onClick={() => void build()}>
-          <Wand2 size={14} /> Dựng theo mẫu
+          <Wand2 size={14} /> {req.count > 1 ? `Dựng ${req.count} video theo mẫu` : 'Dựng theo mẫu'}
         </button>
       </>
     ) : (
@@ -314,7 +349,7 @@ export function SampleStudio() {
       {phase === 'run' && <RunStep prog={prog} clips={files.length} hasClaude={Boolean(hasClaude)} />}
       {phase === 'review' && result && draft && <ReviewStep result={result} draft={draft} setDraft={setDraft} name={name} setName={setName} />}
       {phase === 'topic' && topicStyle && <TopicStep style={topicStyle} req={req} setReq={setReq} settings={settings} hasClaude={hasClaude} error={buildErr} />}
-      {phase === 'build' && topicStyle && <BuildStep style={topicStyle} topic={req.topic} log={buildLog} />}
+      {phase === 'build' && topicStyle && <BuildStep style={topicStyle} topic={req.count > 1 ? `${req.topic.trim()} · video ${buildIdx + 1}/${req.count}` : req.topic} log={buildLog} />}
     </Modal>
   )
 }
@@ -330,12 +365,16 @@ interface TopicDraft {
   durationSec: number
   ar: AspectRatio
   voice: boolean
+  /** (0.9.2) số video cùng chủ đề + hook / nội dung từng video (trống = AI viết) */
+  count: number
+  rows: PerVideoRow[]
 }
+const TOPIC_COUNTS = [1, 2, 3, 5]
 function loadTopicDraft(): TopicDraft {
-  const d: TopicDraft = { topic: '', details: '', folder: null, durationSec: 0, ar: '9:16', voice: false }
+  const d: TopicDraft = { topic: '', details: '', folder: null, durationSec: 0, ar: '9:16', voice: false, count: 1, rows: [] }
   try {
     const raw = JSON.parse(localStorage.getItem(TOPIC_KEY) ?? 'null') as Partial<TopicDraft> | null
-    return raw ? { ...d, ...raw, topic: '', details: '' } : d
+    return raw ? { ...d, ...raw, topic: '', details: '', rows: [] } : d
   } catch {
     return d
   }
@@ -423,6 +462,30 @@ function TopicStep(p: { style: EditingStyle; req: TopicDraft; setReq: (f: (r: To
         />
       </label>
       <div className="hint">Không có số liệu thật thì app không bịa: để chỗ «[…]» trên timeline và nhắc bạn điền.</div>
+
+      <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+        <span className="hint" style={{ margin: 0 }}>Số video</span>
+        <Segmented<string>
+          value={String(p.req.count)}
+          onChange={(v) => set('count', Number(v))}
+          options={[...new Set([...TOPIC_COUNTS, p.req.count])].sort((a, b) => a - b).map((n) => ({ value: String(n), label: String(n) }))}
+        />
+        <span className="hint" style={{ margin: 0 }}>{p.req.count > 1 ? 'Cùng chủ đề và kiểu mẫu, mỗi video một hook / nội dung — dựng lần lượt, mỗi video một dự án.' : 'Nhiều video: mỗi video một hook (gõ, dán hoặc nhập file kịch bản).'}</span>
+      </div>
+      {p.req.count > 1 && (
+        <PerVideoScripts
+          count={p.req.count}
+          rows={p.req.rows}
+          onRows={(r) => set('rows', r)}
+          onCount={(n) => set('count', Math.max(2, n))}
+          maxCount={10}
+          hookLabel="Hook"
+          hookPlaceholder="Hook video 1 — trống = AI viết (mỗi video một góc khác)"
+          hookOptional
+          narration="optional"
+          narrationLabel={p.req.voice ? 'Nội dung / lời đọc' : 'Nội dung'}
+        />
+      )}
 
       <div className="sample-topic-grid">
         <div className="field">

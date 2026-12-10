@@ -93,6 +93,11 @@ export function mockTemplateApis(): Pick<StudioApi, 'jobs' | 'musicLib' | 'contr
         subs.add(cb)
         return () => subs.delete(cb)
       },
+      readScript: async () => [
+        { hook: 'Hàng loạt vụ nổ bình ga khiến người dân TP.HCM hoảng sợ!', narration: 'Chỉ trong một tuần, nhiều vụ cháy nổ xảy ra liên tiếp.' },
+        { hook: 'Bếp ga cũ trong nhà bạn có thể là quả bom nổ chậm' },
+        { hook: 'Người dân đổ xô đi mua bếp điện sau loạt vụ cháy' },
+      ],
       scanSource: async (folder) => ({
         folder,
         files: [

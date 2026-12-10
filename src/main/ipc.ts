@@ -270,6 +270,7 @@ export function registerIpc(): void {
       version: app.getVersion(),
       platform: process.platform,
       arch: process.arch,
+      rosetta: process.platform === 'darwin' && app.runningUnderARM64Translation,
       ffmpeg: { ok: Boolean(ff), path: ff?.ffmpeg ?? '', version: ff?.version ?? '' },
       ffprobe: { ok: Boolean(ff), path: ff?.ffprobe ?? '', version: ff?.probeVersion ?? '' },
       userData: paths.userData,

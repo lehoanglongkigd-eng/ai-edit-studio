@@ -1,15 +1,20 @@
-/** Sửa chữ hàng loạt: tìm & thay chính tả trong mọi phụ đề / tít / chữ, hoặc sửa từng dòng; bấm mốc giờ để nhảy tới */
+/**
+ * SỬA HÀNG LOẠT: lọc theo nhóm (phụ đề / chữ AI & tít / box tin tức) → đổi kiểu chung một lần (bật / tắt box, màu,
+ * viền, cỡ chữ, vị trí dọc, in hoa); tìm & thay chính tả; sửa chữ từng dòng, bấm mốc giờ để nhảy tới.
+ */
 import { Replace, SpellCheck } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import type { TextClip } from '@shared/schema/project'
 import { formatClock } from '@shared/time'
 import { findClip } from '@shared/timeline/ops'
-import { countMatches, findPattern, replaceAllText, setClipText, textItems } from '@shared/timeline/text-fix'
+import { countMatches, DEFAULT_BOX, findPattern, replaceAllText, restyleTexts, setClipText, textItems, type TextGroup, type TextStylePatch } from '@shared/timeline/text-fix'
 import { editor, useEditor } from '../store/editor'
-import { Modal, Toggle } from './ui'
+import { ColorField, Modal, Segmented, Slider, Toggle } from './ui'
 
 const KIND: Record<TextClip['kind'], string> = { subtitle: 'Phụ đề', title: 'Tít', caption: 'Chữ', 'lower-third': 'Tên' }
+const GROUP: Record<TextGroup, string> = { subtitle: 'Phụ đề', text: 'Chữ AI & tít', newsbox: 'Box tin tức' }
 const MAX_ROWS = 500
+type Filter = 'all' | TextGroup
 
 export function TextFixDialog() {
   const project = useEditor((s) => s.project)
@@ -18,11 +23,25 @@ export function TextFixDialog() {
   const [repl, setRepl] = useState('')
   const [matchCase, setMatchCase] = useState(false)
   const [wholeWord, setWholeWord] = useState(true)
+  const [filter, setFilter] = useState<Filter>('subtitle')
   const o = { matchCase, wholeWord }
   const items = useMemo(() => (project ? textItems(project) : []), [project])
+  const counts = useMemo(() => {
+    const n: Record<TextGroup, number> = { subtitle: 0, text: 0, newsbox: 0 }
+    for (const x of items) n[x.group]++
+    return n
+  }, [items])
+  // nhóm đang chọn không còn dòng nào → xem tất cả
+  const group: Filter = filter !== 'all' && !counts[filter] ? 'all' : filter
+  const inGroup = group === 'all' ? items : items.filter((x) => x.group === group)
   const re = findPattern(find, o)
-  const shown = re ? items.filter((x) => x.text.normalize('NFC').search(new RegExp(re.source, re.flags.replace('g', ''))) >= 0) : items
+  const shown = re ? inGroup.filter((x) => x.text.normalize('NFC').search(new RegExp(re.source, re.flags.replace('g', ''))) >= 0) : inGroup
   const hits = project && re ? countMatches(project, find, o) : 0
+  const first = useMemo(() => {
+    const id = inGroup[0]?.clipId
+    const c = project && id ? findClip(project, id)?.clip : undefined
+    return c?.type === 'text' ? c : null
+  }, [project, inGroup])
   if (!project) return null
   const close = (): void => editor().set('dialog', null)
   const replaceAll = (): void => {
@@ -30,24 +49,69 @@ export function TextFixDialog() {
     apply('Thay chữ hàng loạt', (d) => void (n = replaceAllText(d, find, repl, o)))
     editor().notify(n ? `Đã thay ${n} chỗ «${find.trim()}» → «${repl}»` : 'Không có chỗ nào để thay', n ? 'success' : 'info')
   }
+  const restyle = (label: string, patch: TextStylePatch, key: string): void => {
+    const ids = new Set(inGroup.map((x) => x.clipId))
+    apply(label, (d) => void restyleTexts(d, ids, patch), { key: `batch:${group}:${key}` })
+  }
   const jump = (id: string, start: number): void => {
     editor().setPlayhead(start)
     editor().select([id])
   }
+  const st = first?.style
+  const filters: { value: Filter; label: string }[] = [
+    { value: 'all', label: `Tất cả (${items.length})` },
+    ...(['subtitle', 'text', 'newsbox'] as const).filter((g) => counts[g]).map((g) => ({ value: g as Filter, label: `${GROUP[g]} (${counts[g]})` })),
+  ]
   return (
     <Modal
-      title="Sửa chữ (chính tả, phụ đề, tít)"
+      title="Sửa hàng loạt — phụ đề, chữ AI, box"
       icon={<SpellCheck size={16} color="var(--accent)" />}
       onClose={close}
-      width={720}
+      width={780}
       footer={
         <button className="btn" onClick={close}>
           Xong
         </button>
       }
     >
+      <div className="tf-opts" style={{ marginTop: 0 }}>
+        <Segmented<Filter> value={group} onChange={setFilter} options={filters} />
+      </div>
+      {st && (
+        <div className="tf-style">
+          <div className="tf-style-head">
+            Kiểu chung cho <b>{inGroup.length}</b> dòng {group === 'all' ? '' : `«${GROUP[group]}»`}
+            <span className="hint" style={{ margin: '0 0 0 8px' }}>
+              đang hiện kiểu của dòng đầu · đổi ô nào thì mọi dòng đổi ô đó · ⌘Z để hoàn tác
+            </span>
+          </div>
+          <div className="tf-style-grid">
+            <label>Box nền</label>
+            <div className="tf-cell">
+              <Toggle checked={Boolean(st.background)} onChange={(v) => restyle(v ? 'Bật box chữ hàng loạt' : 'Tắt box chữ hàng loạt', { box: v, ...(v ? { boxColor: st.background?.color ?? DEFAULT_BOX } : {}) }, 'box')} label={st.background ? 'Bật' : 'Tắt'} />
+              {st.background && <ColorField value={st.background.color} onChange={(v) => restyle('Đổi màu box hàng loạt', { boxColor: v }, 'boxColor')} />}
+            </div>
+            <label>Màu chữ</label>
+            <div className="tf-cell">
+              <ColorField value={st.color} onChange={(v) => restyle('Đổi màu chữ hàng loạt', { color: v }, 'color')} />
+              <Toggle checked={st.uppercase} onChange={(v) => restyle('In hoa hàng loạt', { uppercase: v }, 'upper')} label="In hoa" />
+            </div>
+            <label>Viền chữ</label>
+            <div className="tf-cell">
+              <ColorField value={st.stroke?.color ?? '#000000'} onChange={(v) => restyle('Đổi màu viền hàng loạt', { strokeColor: v, ...(st.stroke?.width ? {} : { strokeWidth: 6 }) }, 'strokeColor')} />
+              <div style={{ flex: 1, minWidth: 140 }}>
+                <Slider value={st.stroke?.width ?? 0} min={0} max={20} step={1} format={(v) => `${Math.round(v)}`} onChange={(v) => restyle('Đổi độ dày viền hàng loạt', { strokeWidth: v }, 'strokeWidth')} />
+              </div>
+            </div>
+            <label>Cỡ chữ</label>
+            <Slider value={st.fontSize} min={16} max={160} step={1} format={(v) => `${Math.round(v)}`} onChange={(v) => restyle('Đổi cỡ chữ hàng loạt', { fontSize: v }, 'size')} />
+            <label>Vị trí dọc</label>
+            <Slider value={first.transform.y} min={0.05} max={0.95} step={0.005} format={(v) => `${Math.round(v * 1000) / 10}%`} parse={(s) => Number(s) / 100} onChange={(v) => restyle('Dời chữ hàng loạt', { y: v }, 'y')} />
+          </div>
+        </div>
+      )}
       <div className="tf-bar">
-        <input className="input" autoFocus placeholder="Tìm chữ sai (VD: lồi)" value={find} onChange={(e) => setFind(e.target.value)} />
+        <input className="input" placeholder="Tìm chữ sai (VD: lồi)" value={find} onChange={(e) => setFind(e.target.value)} />
         <input className="input" placeholder="Thay bằng (VD: nồi)" value={repl} onChange={(e) => setRepl(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && hits > 0 && replaceAll()} />
         <button className="btn sm primary" disabled={!hits} onClick={replaceAll} title="Thay mọi chỗ khớp trong cả video (hoàn tác được bằng ⌘Z)">
           <Replace size={12} /> Thay tất cả{hits ? ` (${hits})` : ''}
@@ -57,7 +121,7 @@ export function TextFixDialog() {
         <Toggle checked={wholeWord} onChange={setWholeWord} label="Nguyên từ" />
         <Toggle checked={matchCase} onChange={setMatchCase} label="Phân biệt hoa / thường" />
         <span className="hint" style={{ margin: '0 0 0 auto' }}>
-          {re ? `${shown.length}/${items.length} dòng có «${find.trim()}»` : `${items.length} dòng chữ — sửa trực tiếp, bấm giờ để nhảy tới`}
+          {re ? `${shown.length}/${inGroup.length} dòng có «${find.trim()}»` : `${inGroup.length} dòng — sửa trực tiếp, bấm giờ để nhảy tới`}
         </span>
       </div>
       <div className="tf-list">
@@ -66,18 +130,33 @@ export function TextFixDialog() {
             <button className="tf-time" title="Nhảy tới chỗ này" onClick={() => jump(x.clipId, x.start)}>
               {formatClock(x.start)}
             </button>
-            <span className={`tf-kind ${x.kind}`}>{KIND[x.kind]}</span>
-            <input
-              className="input"
-              value={x.text}
-              onChange={(e) => {
-                const v = e.target.value
-                apply('Sửa chữ', (d) => {
-                  const c = findClip(d, x.clipId)?.clip
-                  if (c?.type === 'text') setClipText(c, v)
-                }, { key: `${x.clipId}:text` })
-              }}
-            />
+            <span className={`tf-kind ${x.kind}`}>{x.group === 'newsbox' ? 'Box' : KIND[x.kind]}</span>
+            {x.text.includes('\n') ? (
+              <textarea
+                className="input"
+                rows={2}
+                value={x.text}
+                onChange={(e) => {
+                  const v = e.target.value
+                  apply('Sửa chữ', (d) => {
+                    const c = findClip(d, x.clipId)?.clip
+                    if (c?.type === 'text') setClipText(c, v)
+                  }, { key: `${x.clipId}:text` })
+                }}
+              />
+            ) : (
+              <input
+                className="input"
+                value={x.text}
+                onChange={(e) => {
+                  const v = e.target.value
+                  apply('Sửa chữ', (d) => {
+                    const c = findClip(d, x.clipId)?.clip
+                    if (c?.type === 'text') setClipText(c, v)
+                  }, { key: `${x.clipId}:text` })
+                }}
+              />
+            )}
           </div>
         ))}
         {shown.length > MAX_ROWS && <div className="hint">… còn {shown.length - MAX_ROWS} dòng — gõ vào ô Tìm để lọc.</div>}

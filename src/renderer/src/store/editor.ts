@@ -23,6 +23,19 @@ export type DialogName = null | 'ai' | 'styles' | 'export' | 'settings' | 'textF
  */
 export type AiTab = 'quick' | 'sample' | 'folder' | 'write'
 const AI_TAB_KEY = 'nsv.ai.tab'
+/** (0.9.2) công tắc timeline kiểu CapCut — nhớ giữa các lần mở app */
+const TL_KEY = 'nsv.tl.prefs'
+type TlPrefs = { magnet: boolean; snapping: boolean; linkage: boolean }
+function savedTl(): TlPrefs {
+  const d: TlPrefs = { magnet: true, snapping: true, linkage: true }
+  try {
+    const raw = JSON.parse(localStorage.getItem(TL_KEY) ?? 'null') as Partial<TlPrefs> | null
+    return raw ? { magnet: raw.magnet ?? d.magnet, snapping: raw.snapping ?? d.snapping, linkage: raw.linkage ?? d.linkage } : d
+  } catch {
+    return d
+  }
+}
+
 function savedAiTab(): AiTab {
   try {
     const t = localStorage.getItem(AI_TAB_KEY)
@@ -78,6 +91,8 @@ export interface EditorState {
   zoom: number
   magnet: boolean
   snapping: boolean
+  /** (0.9.2) liên kết: chữ / lớp phủ / SFX dời theo clip chính khi kéo, cắt, xoá (như CapCut) */
+  linkage: boolean
   panel: Panel
   dialog: DialogName
   view: ViewName
@@ -143,8 +158,7 @@ export const useEditor = create<EditorState>((set, get) => ({
   playhead: 0,
   playing: false,
   zoom: 60,
-  magnet: true,
-  snapping: true,
+  ...savedTl(),
   panel: 'media',
   dialog: null,
   view: 'editor',
@@ -236,6 +250,14 @@ export const useEditor = create<EditorState>((set, get) => ({
   },
   set(k, v) {
     set({ [k]: v } as Partial<EditorState>)
+    if (k === 'magnet' || k === 'snapping' || k === 'linkage') {
+      try {
+        const g = get()
+        localStorage.setItem(TL_KEY, JSON.stringify({ magnet: g.magnet, snapping: g.snapping, linkage: g.linkage }))
+      } catch {
+        /* bỏ qua */
+      }
+    }
   },
   openSettings(tab) {
     set({ dialog: 'settings', settingsTab: tab ?? null })

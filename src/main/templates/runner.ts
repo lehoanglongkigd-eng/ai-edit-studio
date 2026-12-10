@@ -37,10 +37,11 @@ import type { ProbeResult } from '@shared/ipc'
 import { fillMissing } from '../ai/fill-missing'
 import type { FootageClient } from '../ai/providers/types'
 import { buildCatalog, type Catalog, type CatalogDeps } from './catalog'
+import { writeNarration } from './narration'
 import { directEdit, type Directives } from './directives'
 import { pickSpeech, type BrainCache, type SpeechClip, type SpeechPlan } from './editor'
 import type { ClipInfo } from './grid'
-import { gossipStyle, smallSubStyle } from './look'
+import { gossipStyle, redSubStyle, smallSubStyle } from './look'
 import { guessMood, pickMusic, shortlist } from './music-director'
 import { planNews, type PlannedCard, type PlannedInsert } from './news/plan'
 
@@ -370,6 +371,28 @@ export class JobQueue {
     const needCard = (p.look === 'gossip' || p.newsbox.on) && !p.hook.card.headline?.trim()
     const notes = p.notes?.trim() || undefined
     const hookEst = estimateSpeechSec(p.hook.text)
+    // (0.9.2) thân «giọng AI đọc tiếp» + «AI viết»: Claude viết lời thân theo hook + footage + ghi chú, đúng độ dài
+    let narr = p.body.form === 'voice' ? p.body.narration : ''
+    if (p.body.form === 'voice' && !narr && p.body.ai) {
+      if (!brainC) throw new Error('«AI viết lời thân» cần kết nối Claude (Cài đặt → Kết nối Claude) — hoặc chọn «Tự ghi» rồi gõ lời.')
+      say(0.355, 'brain', 'Claude đang viết lời thân theo hook + footage…')
+      const target = Math.max(6, (p.durationSec ?? 30) - hookEst - 0.95 - (p.cta.on ? 3 : 0))
+      narr = await writeNarration(
+        {
+          hook: p.hook.text,
+          ...(p.hook.card.headline?.trim() ? { headline: p.hook.card.headline.trim() } : {}),
+          ...(notes ? { notes } : {}),
+          ...(cat.topic ? { topic: cat.topic } : {}),
+          clips: cat.clips,
+          targetSec: target,
+          ...(job.batch ? { variant: { index: job.batch.index, total: job.batch.total } } : {}),
+        },
+        { claude: brainC, ...(this.deps.brainCache ? { cache: this.deps.brainCache } : {}), signal },
+      )
+      this.deps.log?.(`[job ${s.id}] lời thân Claude viết (${narr.split(' ').length} chữ): ${narr}`)
+      lap('brain')
+      check()
+    }
     if (p.body.form === 'speech') {
       if (!this.deps.asr) throw new Error(NO_ASR)
       const vids = cat.media.filter((m) => m.kind === 'video' && m.hasAudio !== false && !cat.clips.find((c) => c.id === m.id)?.unusable)
@@ -423,7 +446,7 @@ export class JobQueue {
     say(0.36, 'music', brainC ? 'Claude đang chọn nhạc theo hook…' : 'Đang chọn nhạc theo mood…')
     const ctaEst = p.cta.on ? 3 : 0
     const needSec0 =
-      p.body.form === 'music' ? p.durationSec! : p.body.form === 'speech' ? hookEst + 0.35 + (speechPlan?.cuts[0]?.sec ?? 20) + ctaEst : hookEst + 0.35 + estimateSpeechSec(p.body.narration) + 0.6 + ctaEst
+      p.body.form === 'music' ? p.durationSec! : p.body.form === 'speech' ? hookEst + 0.35 + (speechPlan?.cuts[0]?.sec ?? 20) + ctaEst : hookEst + 0.35 + estimateSpeechSec(narr) + 0.6 + ctaEst
     const userMood = p.mood === 'auto' ? undefined : p.mood
     let mood: MusicMood = userMood ?? guessMood(`${p.hook.text} ${p.hook.card.headline ?? ''}`)
     let hookSfx: HookSfx | undefined
@@ -440,7 +463,7 @@ export class JobQueue {
       const lib = (await this.deps.music.library().catch(() => [] as LibTrack[])).filter(autoPickable)
       const pool = userMood && lib.some((t) => t.mood === userMood) ? lib.filter((t) => t.mood === userMood) : lib
       const cands = shortlist(pool, needSec0)
-      const bodyText = p.body.form === 'voice' ? p.body.narration : (speechPlan?.cuts[0]?.segments.map((x) => x.text).join(' ') ?? '')
+      const bodyText = p.body.form === 'voice' ? narr : (speechPlan?.cuts[0]?.segments.map((x) => x.text).join(' ') ?? '')
       const brief = { hook: p.hook.text, headline: p.hook.card.headline?.trim() || speechPlan?.headline, bodyForm: p.body.form, bodyText, totalSec: needSec0, count: job.count, mood: userMood, topic: cat.topic, card: needCard && !speechPlan?.headline, ...(notes ? { notes } : {}) }
       const pick = await pickMusic(brief, cands, { claude: brainC, cache: this.deps.brainCache, signal })
       if (pick.warning) warnings.push(pick.warning)
@@ -501,7 +524,7 @@ export class JobQueue {
     say(0.38, 'voice', 'Đang tạo voice AI…')
     const { client, cfg } = await this.deps.tts(p.hook.voice)
     const emotion: VoiceEmotion = p.hook.emotion === 'auto' ? EMOTION_BY_MOOD[mood] : p.hook.emotion
-    const bodyText = p.body.form === 'voice' ? p.body.narration : ''
+    const bodyText = p.body.form === 'voice' ? narr : ''
     const lines = [
       { text: p.hook.text, lineId: 'hook', scene: 'hook', emotion, ...(bodyText ? { nextText: bodyText.slice(0, 300) } : {}) },
       ...(bodyText ? [{ text: bodyText, lineId: 'body', scene: 'body', emotion, previousText: p.hook.text }] : []),
@@ -522,8 +545,8 @@ export class JobQueue {
     const brand = await this.deps.brand(job.brandId)
     const style0 = await this.deps.style(job.styleId)
     const style1 = p.look === 'gossip' && p.subtitleSize === 'big' ? gossipStyle(style0, brand) : style0
-    // phụ đề nhỏ gọn, đáy sát mép an toàn (0.9, mặc định) — «big» = kiểu hóng biến to từng cụm như 0.8
-    const style = p.subtitleSize === 'small' ? smallSubStyle(style1, brand) : style1
+    // phụ đề đỏ viền trắng như mẫu (0.9.1, mặc định) · nhỏ gọn trắng (0.9) · «big» = kiểu hóng biến to từng cụm như 0.8
+    const style = p.subtitleSize === 'red' ? redSubStyle(style1) : p.subtitleSize === 'small' ? smallSubStyle(style1, brand) : style1
 
     // ── 5. ĐẠO DIỄN THEO GHI CHÚ (0.9): cảnh mở đầu, nhịp, hiệu ứng, chữ thân AI, cảnh thiếu → tạo bằng AI ──
     let forceHook: { clipId: string; from?: number; what?: string } | undefined
@@ -539,7 +562,7 @@ export class JobQueue {
     let dir: Directives = { pace: 'normal', fx: 'normal', texts: [], missing: [], todo: [], by: 'none' }
     if (notes || wantTexts || (hc.mode === 'auto' && brainC)) {
       say(0.39, 'brain', notes ? 'Claude đang đọc ghi chú khi dựng…' : wantTexts ? 'Claude đang viết chữ thân…' : 'Claude đang chọn cảnh mở đầu khớp hook…')
-      const bodyBrief = p.body.form === 'voice' ? p.body.narration : speechPlan?.cuts[0]?.segments.map((x) => x.text).join(' ')
+      const bodyBrief = p.body.form === 'voice' ? narr : speechPlan?.cuts[0]?.segments.map((x) => x.text).join(' ')
       dir = await directEdit(
         {
           hook: p.hook.text,
@@ -552,7 +575,8 @@ export class JobQueue {
           wantHook: hc.mode === 'auto' && !forceHook,
           clips: cat.clips,
           ...(cat.topic ? { topic: cat.topic } : {}),
-          maxMissing: ai ? ai.maxAi : 0,
+          // chưa bật nguồn AI vẫn cho Claude chỉ ra chỗ thiếu cảnh → báo rõ cần bật Seedance / OpenAI (không tạo gì)
+          maxMissing: ai ? ai.maxAi : 3,
         },
         { claude: brainC, ...(this.deps.brainCache ? { cache: this.deps.brainCache } : {}), signal, warn: (m) => warnings.push(m) },
       )
@@ -563,7 +587,7 @@ export class JobQueue {
     }
     // cảnh mở đầu Claude chọn → bản 1; các bản sau tự chọn khác đi (mỗi bản một mở đầu). File người dùng chọn → mọi bản
     const claudeHook = !forceHook && dir.hook ? { clipId: dir.hook.clipId, from: dir.hook.from, what: dir.hook.why } : undefined
-    if (dir.missing.length && !ai) warnings.push(`Ghi chú cần ${dir.missing.length} cảnh không có trong source, nhưng chưa bật nguồn AI (Seedance / ảnh OpenAI ở Cài đặt → Nguồn media).`)
+    if (dir.missing.length && !ai) warnings.push(`Ghi chú cần ${dir.missing.length} cảnh không có trong source (${dir.missing.map((m) => m.prompt).join('; ').slice(0, 160)}) nhưng app CHƯA tạo được vì chưa bật nguồn AI — dán khoá Seedance (BytePlus) / OpenAI ở Cài đặt → Nguồn media rồi dựng lại.`)
     const inserts: PlannedInsert[] = []
     let aiNote = ''
     const extra = { aiScenes: 0, aiCredits: 0, aiUsd: 0, aiTokens: 0, thumbImages: 0, thumbUsd: 0, thumbTokens: 0 }
@@ -595,9 +619,13 @@ export class JobQueue {
       check()
     }
     const stamp = localStamp(new Date())
-    const base = safeName(job.name)
-    const projRoot = join(await this.deps.projectsDir(), `${base}-${stamp}`)
-    const outDir = join(job.export.dir || (await this.deps.outDir()), `${base}-${stamp}`)
+    // (0.9.2) lượt «mỗi video một hook»: các job chung thư mục `tên-mã lượt`, file đánh số theo vị trí trong lượt
+    const batch = job.batch
+    const base = safeName(batch ? batch.name : job.name)
+    const folder = batch ? `${base}-${safeName(batch.id)}` : `${base}-${stamp}`
+    const vNo = (k: number): number => (batch ? batch.index : 0) + k + 1
+    const projRoot = join(await this.deps.projectsDir(), folder)
+    const outDir = join(job.export.dir || (await this.deps.outDir()), folder)
     if (job.export.on) await mkdir(outDir, { recursive: true })
     this.update(s, { outDir: job.export.on ? outDir : projRoot })
     const used = new Map<string, number>()
@@ -614,11 +642,13 @@ export class JobQueue {
       v.status = 'running'
       const v0 = 0.4 + k * vShare
       say(v0, 'build', `Dựng bản ${k + 1}/${job.count}…`)
-      const seed = (job.seed ?? 1) + k * 7919
+      const seed = (job.seed ?? 1) + (vNo(k) - 1) * 7919
       // lời của mẫu cho bản này (Claude cắt ít cách hơn số bản → dùng lại vòng tròn)
       const cut = speechPlan ? speechPlan.cuts[k % speechPlan.cuts.length] : null
       // nhạc của bản này: theo thứ tự Claude xếp, mỗi bản một bài; hết thì app tự chọn theo mood
-      const rankedPath = ranked.find((x) => !usedTracks.has(x))
+      // lượt nhiều hook: video thứ i lấy bài hạng (i mod 3) trong các bài Claude xếp cho hook của nó → ít trùng nhạc giữa các video
+      const freeRanked = ranked.filter((x) => !usedTracks.has(x))
+      const rankedPath = freeRanked[batch ? batch.index % Math.min(3, Math.max(1, freeRanked.length)) : 0]
       const track = (rankedPath && tracks.find((t) => t.path === rankedPath)) || pickTrack(tracks, mood, needSec0, { exclude: usedTracks, seed })
       let feat: MusicFeatures | null = null
       if (track) {
@@ -654,7 +684,7 @@ export class JobQueue {
         ...(hookSfx ? { hookSfx } : {}),
         speech: cut ? { segments: cut.segments, media: [...new Set(cut.segments.map((x) => x.clipId))].flatMap((id) => (speechMedia.get(id) ? [speechMedia.get(id)!] : [])) } : null,
         jobId: s.id,
-        variant: k + 1,
+        variant: vNo(k),
         seed,
         clips: cat.clips,
         media: cat.media,
@@ -671,7 +701,7 @@ export class JobQueue {
         ...(dir.texts.length ? { textLines: dir.texts } : {}),
         ...(inserts.length ? { inserts } : {}),
       })
-      const projectDir = join(projRoot, `${base}_v${k + 1}`)
+      const projectDir = join(projRoot, `${base}_v${vNo(k)}`)
       await mkdir(projectDir, { recursive: true })
       const fin = await finishEdit(
         {
@@ -681,8 +711,8 @@ export class JobQueue {
           takes: plan.takes,
           style,
           brand,
-          runId: `${s.id}_v${k + 1}`,
-          projectName: job.count > 1 ? `${job.name} — bản ${k + 1}` : job.name,
+          runId: `${s.id}_v${vNo(k)}`,
+          projectName: batch ? `${batch.name} — video ${vNo(k)}` : job.count > 1 ? `${job.name} — bản ${k + 1}` : job.name,
           projectDir,
           summary: `Mẫu nhanh Thời sự · ${timing.total.toFixed(1)}s · mood ${mood}${cut ? ` · ${cut.segments.length} đoạn lời mẫu` : ''}${track ? ` · nhạc «${track.title}»` : ''}${aiNote}`,
           costUsd: meter.usd,
@@ -724,17 +754,26 @@ export class JobQueue {
       }
       // xuất (không chờ — bản kế tiếp lập EDL trong lúc này); tối đa 2 bản xuất cùng lúc
       while (active.size >= 2) await Promise.race(active)
-      const outFile = join(outDir, `${base}_v${k + 1}.mp4`)
+      const outFile = join(outDir, `${base}_v${vNo(k)}.mp4`)
       const hookEndSec = timing.hook.end
-      const exp = this.deps
-        .exportVideo({
+      const exportVideo = this.deps.exportVideo
+      const run = (hardware: boolean): Promise<void> =>
+        exportVideo({
           project,
           projectFile,
           outFile,
           quality: job.export.quality,
-          hardware: job.export.hardware,
+          hardware,
           signal,
-          onProgress: (pr) => say(v0 + vShare * (0.35 + 0.65 * pr), 'export', `Xuất bản ${k + 1}/${job.count}: ${Math.round(pr * 100)}%`),
+          onProgress: (pr) => say(v0 + vShare * (0.35 + 0.65 * pr), 'export', `Xuất bản ${k + 1}/${job.count}${hardware ? '' : ' (phần mềm)'}: ${Math.round(pr * 100)}%`),
+        })
+      const exp = run(job.export.hardware)
+        .catch(async (e: Error) => {
+          if (signal.aborted) throw e
+          // lỗi mã hoá (VD mã 222: VideoToolbox từ chối, máy đang bận) → thử lại MỘT lần bằng mã hoá phần mềm
+          say(v0 + vShare * 0.35, 'export', `Bản ${k + 1}: xuất lỗi → đang xuất lại bằng mã hoá phần mềm…`)
+          await run(false)
+          v.warnings.push(`Lần xuất đầu lỗi (${e.message.split('\n')[0].slice(0, 160)}) → đã tự xuất lại bằng mã hoá phần mềm, video vẫn đầy đủ.`)
         })
         .then(async () => {
           v.videoFile = outFile
@@ -778,7 +817,7 @@ export class JobQueue {
     lap('variants')
 
     // ── 5. BÁO CÁO MẺ ──
-    if (attributions.length && job.export.on) await writeFile(join(outDir, 'attribution.txt'), `Nhạc dùng trong các video (giấy phép yêu cầu ghi nguồn):\n${[...new Set(attributions)].map((a) => `- ${a}`).join('\n')}\n`)
+    if (attributions.length && job.export.on) await writeFile(join(outDir, batch ? `attribution_v${batch.index + 1}.txt` : 'attribution.txt'), `Nhạc dùng trong các video (giấy phép yêu cầu ghi nguồn):\n${[...new Set(attributions)].map((a) => `- ${a}`).join('\n')}\n`)
     const report = {
       job: s.id,
       name: job.name,
@@ -791,8 +830,8 @@ export class JobQueue {
       variants: s.variants,
       warnings,
     }
-    if (job.export.on) await writeFile(join(outDir, 'report.json'), JSON.stringify(report, null, 2))
-    else await writeFile(join(projRoot, 'report.json'), JSON.stringify(report, null, 2))
+    if (job.export.on) await writeFile(join(outDir, batch ? `report_v${batch.index + 1}.json` : 'report.json'), JSON.stringify(report, null, 2))
+    else await writeFile(join(projRoot, batch ? `report_v${batch.index + 1}.json` : 'report.json'), JSON.stringify(report, null, 2))
     const ok = s.variants.filter((v) => v.status === 'done').length
     if (!ok) throw new Error(s.variants.find((v) => v.error)?.error ?? 'Không dựng được bản nào')
     const c = costs()

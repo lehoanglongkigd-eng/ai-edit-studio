@@ -5,7 +5,7 @@
 import { describe, expect, it } from 'vitest'
 import { createProject, createTextClip, createTrack } from '@shared/timeline/factory'
 import type { Project, TextClip } from '@shared/schema/project'
-import { countMatches, findPattern, replaceAllText, setClipText, textItems } from '@shared/timeline/text-fix'
+import { countMatches, findPattern, replaceAllText, restyleTexts, setClipText, textItems } from '@shared/timeline/text-fix'
 
 function world(): { p: Project; sub: TextClip; title: TextClip } {
   const p = createProject({ aspectRatio: '9:16' })
@@ -62,5 +62,54 @@ describe('sửa chữ hàng loạt', () => {
   it('chữ gõ kiểu tổ hợp (NFD) vẫn khớp chữ dựng sẵn (NFC)', () => {
     const { p } = world()
     expect(countMatches(p, 'lồi'.normalize('NFD'))).toBe(4)
+  })
+})
+
+describe('sửa kiểu hàng loạt (0.9.1)', () => {
+  function boxWorld(): { p: Project; subs: TextClip[]; ai: TextClip; box: TextClip } {
+    const p = createProject({ aspectRatio: '9:16' })
+    const t = createTrack('text', 'title', 'Chữ')
+    const subs = [0, 1, 2].map((i) => createTextClip(`phụ đề ${i}`, i * 1_000_000, { kind: 'subtitle' }))
+    const ai = createTextClip('Người dân chuyển sang bếp điện', 500_000, { kind: 'caption' })
+    ai.name = 'Tít "Người dân chuyển sang bếp điện"'
+    ai.style.background = { color: '#E11D2E', padding: 18, radius: 6 }
+    ai.ai = { generated: true }
+    const box = createTextClip('HÀNG LOẠT VỤ NỔ', 0, { kind: 'caption' })
+    box.name = 'Box tin tức "HÀNG LOẠT VỤ NỔ"'
+    box.style.background = { color: '#FFFFFF', padding: 34, radius: 28 }
+    t.clips.push(...subs, ai, box)
+    p.tracks.push(t)
+    return { p, subs, ai, box }
+  }
+
+  it('chia nhóm: phụ đề · chữ AI & tít · box tin tức', () => {
+    const { p } = boxWorld()
+    const g = textItems(p).reduce<Record<string, number>>((a, x) => ({ ...a, [x.group]: (a[x.group] ?? 0) + 1 }), {})
+    expect(g).toEqual({ subtitle: 3, text: 1, newsbox: 1 })
+  })
+
+  it('tắt / bật box chỉ ở nhóm chọn, không đụng box tin tức; bật lại dùng màu chọn', () => {
+    const { p, ai, box } = boxWorld()
+    const ids = new Set(textItems(p).filter((x) => x.group === 'text').map((x) => x.clipId))
+    expect(restyleTexts(p, ids, { box: false })).toBe(1)
+    expect(ai.style.background).toBeUndefined()
+    expect(ai.ai?.userModified).toBe(true)
+    expect(box.style.background?.color).toBe('#FFFFFF')
+    restyleTexts(p, ids, { box: true, boxColor: '#0A6E3C' })
+    expect(ai.style.background).toMatchObject({ color: '#0A6E3C', radius: 6 })
+  })
+
+  it('phụ đề: đổi màu chữ, viền, cỡ, vị trí, in hoa cùng lúc cho mọi dòng', () => {
+    const { p, subs, ai } = boxWorld()
+    const ids = new Set(subs.map((c) => c.id))
+    expect(restyleTexts(p, ids, { color: '#E8302D', strokeColor: '#FFFFFF', strokeWidth: 8, fontSize: 72, y: 0.7456, uppercase: true })).toBe(3)
+    for (const c of subs) {
+      expect(c.style).toMatchObject({ color: '#E8302D', stroke: { color: '#FFFFFF', width: 8 }, fontSize: 72, uppercase: true })
+      expect(c.transform.y).toBe(0.746)
+    }
+    expect(ai.style.color).not.toBe('#E8302D')
+    // chỉ đổi độ dày → giữ màu viền
+    restyleTexts(p, ids, { strokeWidth: 0 })
+    expect(subs[0].style.stroke).toEqual({ color: '#FFFFFF', width: 0 })
   })
 })

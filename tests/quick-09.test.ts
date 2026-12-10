@@ -4,7 +4,7 @@
  * chữ thân AI viết, schema mới + job cũ vẫn đọc được.
  */
 import { afterEach, describe, expect, it } from 'vitest'
-import { buildGraphic, capEm, fitNewsbox, NEWSBOX, type GraphicContext } from '@shared/brain/graphics'
+import { buildGraphic, capEm, fitNewsbox, NEWSBOX, NEWSBOX_LOWER, type GraphicContext } from '@shared/brain/graphics'
 import type { MediaEntry } from '@shared/brain/media-index'
 import { commonSafe, subtitleSafeBottom, subtitleSafeY } from '@shared/safe-zones'
 import type { TextClip, VisualClip } from '@shared/schema/project'
@@ -17,7 +17,8 @@ import { setClaudeFactory, UsageMeter } from '../src/main/brain/claude/client'
 import { compileEdl } from '../src/main/brain/compile/compile'
 import { cleanDirectives, directEdit, rulesDirectives, type DirectInput } from '../src/main/templates/directives'
 import { assignClips, cutGrid, type ClipInfo } from '../src/main/templates/grid'
-import { smallSubStyle } from '../src/main/templates/look'
+import { redSubStyle, smallSubStyle, SUB_RED } from '../src/main/templates/look'
+import { BrandKitSchema, type BrandKit } from '@shared/library'
 import { applyInserts, planNews, type PlannedInsert } from '../src/main/templates/news/plan'
 import { fakeClaude, type FakeTurn } from './helpers/fake-claude'
 
@@ -87,7 +88,7 @@ function params(o: Record<string, unknown> = {}): NewsParams {
 
 const CARD = { kicker: 'CHẤN ĐỘNG', headline: 'Cháy lớn giữa trung tâm thành phố, hàng trăm người đổ ra đường xem lực lượng chức năng dập lửa', slot: 'lower' as const }
 
-function build(p: NewsParams, extra: Partial<Parameters<typeof planNews>[0]> = {}, style = BUILTIN_STYLES[0]) {
+function build(p: NewsParams, extra: Partial<Parameters<typeof planNews>[0]> = {}, style = BUILTIN_STYLES[0], brand: BrandKit | null = null) {
   const { clips, media } = world()
   const hook = tts('aiHook', p.hook.text, 3)
   const body = p.body.form === 'voice' ? tts('aiBody', p.body.narration, 14) : null
@@ -95,7 +96,7 @@ function build(p: NewsParams, extra: Partial<Parameters<typeof planNews>[0]> = {
   const music = { entry: { id: 'mus1', path: '/m/news.mp3', name: 'news.mp3', kind: 'audio', role: 'music', durationSec: 120, hasAudio: true, codes: [] } as MediaEntry, window: { mode: 'peak' as const, segments: [{ in: 20, out: 20 + timing.total }], fadeInSec: 0.1, fadeOutSec: 1.5, endsNaturally: false } }
   const job = TemplateJobSchema.parse({ sourceFolders: ['/src'], template: { id: 'news', params: p } })
   const plan = planNews({ job, params: p, mood: 'dramatic', jobId: 'j', variant: 1, seed: 11, clips, media, hook: { entry: hook, text: p.hook.text }, body: body ? { entry: body, text: p.body.form === 'voice' ? p.body.narration : '' } : null, music, timing, beats, used: new Map(), hookUsed: new Set(), ...extra })
-  const r = compileEdl({ edl: plan.edl, spec: plan.spec, index: plan.index, style, runId: 't', projectName: 'Tin' })
+  const r = compileEdl({ edl: plan.edl, spec: plan.spec, index: plan.index, style, runId: 't', projectName: 'Tin', brand })
   return { plan, r, timing, clips }
 }
 
@@ -106,9 +107,9 @@ afterEach(() => setClaudeFactory(null))
 describe('schema Mẫu nhanh 0.9', () => {
   it('mặc định: box tắt, cảnh mở đầu AI chọn, phụ đề nhỏ, chữ thân tự ghi; job 0.8 vẫn đọc được', () => {
     const p = params()
-    expect(p.newsbox).toEqual({ on: false, position: 'middle', span: 'video' })
+    expect(p.newsbox).toEqual({ on: false, position: 'lower', span: 'video' })
     expect(p.hook.clip).toEqual({ mode: 'auto' })
-    expect(p.subtitleSize).toBe('small')
+    expect(p.subtitleSize).toBe('red')
     expect(p.texts.ai).toBe(false)
     expect(p.notes).toBeUndefined()
   })
@@ -169,6 +170,7 @@ describe('box tin tức cố định (newsbox)', () => {
     for (const aspect of ['9:16', '16:9'] as const) {
       const safe = commonSafe(aspect)
       for (const slot of ['top', 'middle', 'lower'] as const) {
+        if (aspect === '9:16' && slot === 'lower') continue // chỗ cố định người dùng chốt — test riêng bên dưới
         for (const c of buildGraphic({ kind: 'newsbox', kicker: 'NÓNG', headline: CARD.headline }, ctx(aspect, slot))) {
           const h = textBlockHeight(c.text.toUpperCase(), c.style.fontSize, c.style.lineHeight, c.style.maxWidth, aspect)
           expect(c.transform.y - h / 2, `${aspect} ${slot}`).toBeGreaterThanOrEqual(safe.y - 0.01)
@@ -178,10 +180,23 @@ describe('box tin tức cố định (newsbox)', () => {
     }
   })
 
+  it('«Dưới» khung dọc = đúng chỗ đã chốt: tâm hộp 0,751, tít 4 dòng → nhãn ở 0,61, nhãn nằm trên hộp', () => {
+    const head = 'HÀNG LOẠT VỤ NỔ BÌNH GA KHIẾN BẾP ĐIỆN CHÁY HÀNG TRÊN MỌI MẶT TRẬN'
+    const fit = fitNewsbox(head, '9:16')
+    const [box, kick] = buildGraphic({ kind: 'newsbox', kicker: 'CHẤN ĐỘNG', headline: head }, ctx('9:16', 'lower'))
+    expect(box.transform.y).toBe(NEWSBOX_LOWER.head)
+    if (fit.lines === 4 && fit.fontSize === 66) expect(kick.transform.y).toBeCloseTo(0.61, 2)
+    expect(kick.transform.y).toBeLessThan(box.transform.y - 0.08)
+    // tít ngắn: hộp thấp hơn → nhãn vẫn bám mép trên hộp
+    const [b2, k2] = buildGraphic({ kind: 'newsbox', kicker: 'NÓNG', headline: 'Toang thật rồi' }, ctx('9:16', 'lower'))
+    expect(b2.transform.y).toBe(NEWSBOX_LOWER.head)
+    expect(k2.transform.y).toBeGreaterThan(kick.transform.y)
+  })
+
   it('bật box (kể cả kiểu «Bản tin»): thay khung tít ở hook, hiện tới HẾT video, chữ khác né sang ô trên, hook không phụ đề', () => {
     const { plan, r } = build(params({ look: 'news', newsbox: { on: true } }), { card: CARD })
     const g = plan.edl.scenes[0].graphics[0]
-    expect(g).toMatchObject({ id: 'hook.box', span: 'video', slot: 'middle', graphic: { kind: 'newsbox', kicker: 'CHẤN ĐỘNG' } })
+    expect(g).toMatchObject({ id: 'hook.box', span: 'video', slot: 'lower', graphic: { kind: 'newsbox', kicker: 'CHẤN ĐỘNG' } })
     const box = texts(r).find((c) => c.text === CARD.headline)!
     expect(S(box.start)).toBe(0)
     expect(S(clipEnd(box))).toBeCloseTo(30, 1)
@@ -189,6 +204,19 @@ describe('box tin tức cố định (newsbox)', () => {
     expect(body.graphics.every((x) => x.slot === 'top')).toBe(true)
     expect(plan.edl.scenes.find((s) => s.sceneId === 'cta')!.graphics[0].slot).toBe('top')
     expect(plan.edl.scenes[0].subtitles).toBe(false)
+  })
+
+  it('box «Dưới» hiện suốt video + phụ đề đỏ: phụ đề không đè lên box mà nhích lên trên cụm box', () => {
+    const p = params({ newsbox: { on: true }, body: { form: 'voice', narration: 'Lo ngại nguy cơ cháy nổ bình ga sau hàng loạt sự cố, người dân chuyển sang bếp từ.' }, durationSec: undefined, texts: { on: false } })
+    const { r } = build(p, { card: CARD }, redSubStyle(BUILTIN_STYLES[0]))
+    const all = texts(r)
+    const kick = all.find((c) => c.text === CARD.kicker)!
+    const subs = all.filter((c) => c.kind === 'subtitle')
+    expect(subs.length).toBeGreaterThan(0)
+    for (const c of subs) {
+      const h = textBlockHeight(c.text.toUpperCase(), c.style.fontSize, c.style.lineHeight, c.style.maxWidth, '9:16')
+      expect(c.transform.y + h / 2).toBeLessThan(kick.transform.y)
+    }
   })
 
   it('box chỉ ở hook: hết hook thì tắt; box đặt trên → chữ khác xuống ô dưới', () => {
@@ -225,6 +253,40 @@ describe('phụ đề nhỏ trong vùng an toàn', () => {
       expect(c.text.split('\n').length).toBeLessThanOrEqual(2)
       const h = textBlockHeight(c.text, c.style.fontSize, c.style.lineHeight, c.style.maxWidth, '9:16')
       expect(c.transform.y).toBeGreaterThan(0.6)
+      expect(c.transform.y + h / 2).toBeLessThanOrEqual(bottom + 1e-6)
+    }
+  })
+})
+
+describe('phụ đề đỏ viền trắng như mẫu (0.9.1)', () => {
+  const BRAND: BrandKit = BrandKitSchema.parse({
+    id: 'b1',
+    name: 'NSV',
+    primary: '#0A6E3C',
+    accent: '#FFC107',
+    textOnPrimary: '#FFFFFF',
+    colors: [],
+    heading: { name: 'Brand Head', fallbackId: 'montserrat', weight: 800 },
+    body: { name: 'Brand Body', fallbackId: 'be-vietnam-pro' },
+    logos: [],
+    rules: [],
+  })
+
+  it('chữ đỏ in hoa viền trắng, không nền, từng cụm ≤ 4 chữ, đáy trên mép an toàn; Brand kit không đổi font', () => {
+    const style = redSubStyle(BUILTIN_STYLES[0])
+    const p = params({ body: { form: 'voice', narration: 'Lo ngại nguy cơ cháy nổ bình ga sau hàng loạt sự cố xảy ra gần đây, người dân quyết định chuyển sang dùng bếp từ.' }, durationSec: undefined, texts: { on: false } })
+    const { r } = build(p, {}, style, BRAND)
+    const subs = texts(r).filter((c) => c.kind === 'subtitle')
+    expect(subs.length).toBeGreaterThan(3)
+    const bottom = subtitleSafeBottom('9:16')
+    for (const c of subs) {
+      expect(c.style).toMatchObject({ color: SUB_RED, uppercase: true, fontWeight: 900, stroke: { color: '#FFFFFF', width: 8 } })
+      expect(c.style.background).toBeUndefined()
+      expect(c.style.highlight).toBeUndefined()
+      expect(c.style.fontFamily).toMatch(/Montserrat/)
+      expect(c.text.split(/\s+/).length).toBeLessThanOrEqual(4)
+      const h = textBlockHeight(c.text.toUpperCase(), c.style.fontSize, c.style.lineHeight, c.style.maxWidth, '9:16')
+      expect(c.transform.y).toBeGreaterThan(0.65)
       expect(c.transform.y + h / 2).toBeLessThanOrEqual(bottom + 1e-6)
     }
   })

@@ -19,9 +19,14 @@ import { closeRender, isRasterWindow } from './render/service'
 import { closeTemplates, initTemplates, jobQueue, registerTemplateIpc, stopJobs, syncControlServer } from './templates/service'
 import { initCrashGuard, openLogFolder, recoverWindow } from './crash'
 import { writeLog } from './log'
+import { setFfmpegFailHook } from './media/ffmpeg'
 
 // nhật ký ra file + bắt lỗi chưa bắt + tắt GPU nếu lần trước card đồ hoạ làm văng — phải chạy trước app ready
 initCrashGuard()
+// lệnh ffmpeg lỗi → ghi đủ lệnh + mã thoát + đuôi stderr vào nsv-edit.log (lỗi không ghi lý do như mã 222 vẫn lần ra được)
+setFfmpegFailHook(({ args, code, stderr }) =>
+  writeLog('warn', `[ffmpeg] thoát mã ${code}${process.arch === 'x64' && app.runningUnderARM64Translation ? ' (bản Intel chạy qua Rosetta)' : ''}: ffmpeg ${args.map((a) => (/[\s"']/.test(a) ? JSON.stringify(a) : a)).join(' ').slice(0, 3000)}\n${stderr.trim().split('\n').slice(-20).join('\n') || '(stderr trống)'}`, true),
+)
 registerMediaScheme()
 
 const argValue = (name: string): string | undefined => process.argv.find((a) => a.startsWith(`--${name}=`))?.slice(name.length + 3)

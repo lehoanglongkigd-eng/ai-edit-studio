@@ -11,7 +11,7 @@
  *    đoạn đó trên track chính (thiếu thì kéo dài / dùng lại B-roll khác, không để đen).
  */
 import { subtitleAnchorY } from '@shared/aspect'
-import { subtitleSafeBottom, subtitleSafeY } from '@shared/safe-zones'
+import { commonSafe, subtitleSafeBottom, subtitleSafeY } from '@shared/safe-zones'
 import { applyLook, COLOR_LOOKS, NEUTRAL_COLOR } from '@shared/color'
 import { faceOnCanvas, pickTextY, textBlockHeight } from '@shared/eye'
 import { buildGraphic, type GraphicContext } from '@shared/brain/graphics'
@@ -586,7 +586,7 @@ export function compileEdl(input: CompileInput): CompileResult {
   const sampleFonts = sampleTitle || sampleBody ? { head: sampleTitle ?? sampleBody, body: sampleBody ?? sampleTitle } : null
   const subs = style.text.subtitles
   const brand = input.brand ?? null
-  const subStyle = brand ? brandTextStyle(subs.style, brand, 'body') : subs.style
+  const subStyle = brand && !subs.lockStyle ? brandTextStyle(subs.style, brand, 'body') : subs.style
   const subPlaced: { start: number; end: number; y0: number; y1: number }[] = []
   const noSubs = new Set(edl.scenes.filter((s) => s.subtitles === false).map((s) => s.sceneId))
   if (edl.subtitles.on) {
@@ -693,6 +693,17 @@ export function compileEdl(input: CompileInput): CompileResult {
     }
   }
   for (const c of gfxTrack.clips) delete (c as TextClip & { _slot?: string })._slot
+  // đồ hoạ ô cố định (box tin tức suốt video…) không né phụ đề → phụ đề đang trùng thì nhích lên ngay trên cụm đồ hoạ
+  const safeTop = commonSafe(ar).y
+  for (const s of subTrack.clips) {
+    if (s.type !== 'text') continue
+    const b = boxOf(s)
+    const hits = gPlaced.filter((p) => p.start < clipEnd(s) - sec(0.05) && p.end > s.start + sec(0.05) && p.y0 - 0.03 < b.y1 && p.y1 + 0.03 > b.y0)
+    if (!hits.length) continue
+    const top = Math.min(...hits.map((p) => p.y0)) - 0.03
+    const y = top - 0.01 - (b.y1 - b.y0) / 2
+    if (y - (b.y1 - b.y0) / 2 >= safeTop) s.transform.y = Math.round(y * 1000) / 1000
+  }
 
   // ───────── 7. Nhạc nền ─────────
   if (edl.music) {

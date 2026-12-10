@@ -3,6 +3,53 @@
 Mỗi lần phát hành, thêm một mục `## [x.y.z] — ngày` ở trên cùng. Nội dung mục đó được đăng làm
 ghi chú phát hành trên GitHub và hiện trong app của người dùng ("Có gì mới").
 
+## [0.9.1] — 2026-12-10
+**Dựng hàng loạt mỗi video một hook (gõ, dán hoặc nhập file kịch bản), timeline kiểu CapCut (tự động gắn, liên kết, sửa chữ ngay trên timeline), phụ đề đỏ viền trắng, box tin tức đúng chỗ đã chốt, sửa hàng loạt, khung an toàn kiểu CapCut, xuất video bền hơn.**
+
+- **Mẫu nhanh — mỗi video một hook**:
+  - Chọn thư mục và số video (1–20), rồi chọn «Một hook cho cả N video» hoặc «Mỗi video một hook».
+  - Mỗi video một ô hook để gõ thẳng. Hoặc bấm «Dán danh sách», hoặc «Nhập từ file kịch bản» (Word, Excel, txt, md, csv).
+  - File nhận nhiều dạng: khối «Video 1 — Hook: … — Nội dung: …», mỗi dòng một hook, hoặc bảng có cột «Hook» (+ «Tít», «Nội dung»).
+  - Lời thân (giọng AI) có 2 lựa chọn: **AI viết** theo hook và hình trong thư mục, hoặc **Tự ghi / lấy từ file**.
+  - N video vào chung một thư mục xuất. Mỗi video đổi nhạc, cảnh mở đầu và nhịp cắt để không giống nhau.
+- **Edit theo mẫu — dựng nhiều video một lần**:
+  - Mục «Yêu cầu» có thêm «Số video» (1, 2, 3, 5) và bảng kịch bản giống Mẫu nhanh.
+  - Mỗi video có hook và nội dung riêng (gõ, dán hoặc nhập file). Để trống thì AI viết, mỗi video một góc khác.
+  - App dựng lần lượt, mỗi video một dự án. Video đầu mở trên timeline, các video còn lại ở Trang chủ → Gần đây.
+- **Timeline kiểu CapCut**:
+  - Nhóm nút **Nam châm** · **Tự động gắn (phím N)** · **Liên kết** trên thanh timeline. App nhớ lựa chọn của bạn.
+  - **Liên kết**: kéo, cắt hay xoá clip video chính thì chữ, lớp phủ, SFX nằm trên clip đó đi theo. Phụ đề và hiệu ứng trải cả video không bị kéo theo.
+  - **Hàng chữ cao hơn**, chữ đọc rõ trong ô. Đầu hàng có biểu tượng loại track. Tay cắt hai đầu clip to hơn, hiện vạch nắm khi rê chuột.
+  - **Nhấp đúp clip chữ để sửa ngay trên timeline**: Enter lưu, Shift+Enter xuống dòng, Esc huỷ.
+  - **Kéo nhiều clip cùng lúc**: chọn nhiều clip (⇧ bấm) rồi kéo, cả nhóm dời cùng khoảng.
+  - **Kéo clip lên vùng trống trên cùng → tạo hàng mới**. Menu chuột phải có «Tách ra hàng riêng», «Sửa chữ», «Sửa hàng loạt chữ / box».
+  - Kéo sát mép timeline thì tự cuộn.
+
+- **Phụ đề Mẫu nhanh mặc định giống clip mẫu**:
+  - Chữ đỏ in hoa siêu đậm, viền trắng dày, không nền.
+  - Hiện từng cụm 2–4 chữ, đáy nằm sát mép an toàn của TikTok / Reels / Shorts.
+  - Brand kit không đổi font của kiểu này. Vẫn chọn được «Nhỏ gọn trắng» hoặc «To từng cụm».
+- **Box tin tức «CHẤN ĐỘNG» mặc định ở vị trí «Dưới»**, đúng chỗ bạn đã kéo tay: tâm hộp tít ở 75% chiều cao, nhãn ở 61%.
+  - Box hiện suốt video thì phụ đề tự nhích lên trên box, không đè lên nhau.
+- **Nút «Sửa hàng loạt»** (thay cho «Sửa chữ») trên thanh trên:
+  - Lọc theo Phụ đề / Chữ AI & tít / Box tin tức.
+  - Kiểu chung cho cả nhóm: bật / tắt box nền, màu box, màu chữ, in hoa, màu và độ dày viền, cỡ chữ, vị trí dọc. ⌘Z để hoàn tác.
+  - Vẫn tìm & thay chính tả, sửa từng dòng. Phụ đề 2 dòng sửa trong ô nhiều dòng.
+- **Chữ AI chỉ còn box và chữ**: bỏ đường khoanh đỏ quanh chữ của khung an toàn và bóng mờ quanh chữ trong box.
+- **Khung an toàn kiểu CapCut**:
+  - Trình phát phủ giao diện mô phỏng của TikTok, YouTube Shorts, Instagram Reels, Facebook Reels, YouTube / Facebook ngang.
+  - Có nút thích, bình luận, lưu, chia sẻ, avatar, tên kênh, mô tả, thanh trên và thanh điều hướng. Icon vẽ dạng chung, không dùng logo của nền tảng.
+  - Góc trên báo số chữ đang bị che.
+- **Xuất video bền hơn**:
+  - Mẫu nhanh xuất lỗi (ví dụ «FFmpeg lỗi (mã 222)») thì tự xuất lại một lần bằng mã hoá phần mềm và ghi chú trong cảnh báo.
+  - Lỗi ffmpeg không ghi lý do giờ có câu giải thích (mã 222 = bộ mã hoá phần cứng từ chối, ổ đầy, hết bộ nhớ…).
+  - Lệnh ffmpeg lỗi được ghi đủ vào nhật ký `nsv-edit.log` để lần ra nguyên nhân.
+- **Ghi chú cần chèn cảnh mà chưa bật nguồn AI**: app nói rõ cần cảnh gì và nhắc dán khoá Seedance / OpenAI ở Cài đặt → Nguồn media. Trước đây app bỏ qua không báo.
+- **Mượt hơn**:
+  - Trang chủ báo khi máy Apple Silicon đang chạy bản cho máy Intel (qua Rosetta, chậm khoảng 2 lần) và chỉ cách cài bản arm64.
+  - Lần cập nhật tự động tới cũng tự chuyển sang bản arm64.
+  - ⌘ + lăn chuột trên timeline phóng to / thu nhỏ đúng, không còn lỗi lặp lại trong nhật ký.
+
 ## [0.9.0] — 2026-12-10
 **Trang chủ gọn, Edit theo mẫu chép y chang chỉ đổi chủ đề, Mẫu nhanh có box tin tức + ghi chú, cảnh AI bằng Seedance, thumbnail AI khi xuất.**
 

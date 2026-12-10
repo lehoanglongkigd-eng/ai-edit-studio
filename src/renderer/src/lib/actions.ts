@@ -10,6 +10,7 @@ import { assetFromProbe } from '@shared/timeline/factory'
 import { clipEnd, deleteClips, detachAudio, duplicateClip, findClip, insertFreezeFrame, replaceClipMedia, splitAtPlayhead } from '@shared/timeline/ops'
 import { absPath, api, cleanError } from '../api'
 import { editor } from '../store/editor'
+import { withLinkage } from '@shared/timeline/linkage'
 
 const fail = (e: unknown): void => editor().notify(cleanError(e), 'error')
 
@@ -32,7 +33,7 @@ export function duplicateSelected(ids = editor().selection): void {
 export function deleteSelected(ripple: boolean, ids = editor().selection): void {
   const s = editor()
   if (!ids.length) return
-  s.apply(ripple ? 'Xoá & dồn' : 'Xoá clip', (d) => deleteClips(d, ids, { magnet: s.magnet, ripple }))
+  s.apply(ripple ? 'Xoá & dồn' : 'Xoá clip', (d) => withLinkage(d, s.linkage, () => deleteClips(d, ids, { magnet: s.magnet, ripple }), ids))
   s.select([])
 }
 

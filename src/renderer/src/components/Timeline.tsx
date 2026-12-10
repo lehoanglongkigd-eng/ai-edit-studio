@@ -25,6 +25,16 @@ import {
   Music2,
   Wand2,
   Loader2,
+  Link,
+  LinkOff,
+  SeparatorVertical,
+  Type,
+  Film,
+  Mic,
+  Sparkle,
+  PencilLine,
+  Rows3,
+  ListTree,
 } from 'lucide-react'
 import { memo, useEffect, useMemo, useRef, useState, type DragEvent, type PointerEvent as RPointerEvent, type ReactElement } from 'react'
 import type { Asset, Clip, Track } from '@shared/schema/project'
@@ -33,7 +43,6 @@ import { assetFromProbe } from '@shared/timeline/factory'
 import { formatClock, frameUs } from '@shared/time'
 import {
   clipEnd,
-  deleteClips,
   findClip,
   insertMedia,
   moveClip,
@@ -41,8 +50,10 @@ import {
   snapPoints,
   splitAtPlayhead,
   trimClip,
+  updateClip,
   updateTrack,
 } from '@shared/timeline/ops'
+import { NEW_TRACK, moveClipToNewTrack, moveClipsBy, separateRows, withLinkage } from '@shared/timeline/linkage'
 import { retimeVoiceClip } from '@shared/timeline/reflow'
 import { keyframeTimes } from '@shared/timeline/keyframes'
 import { api, cleanError } from '../api'
@@ -57,8 +68,15 @@ const RULER_H = 26
 const SCENE_H = 24
 export const ASSET_DRAG_TYPE = 'application/x-aies-asset'
 
+// 0.9.2: hàng chữ cao như CapCut (dễ chọn / kéo / đọc), mỗi loại track có biểu tượng riêng ở đầu hàng
 const trackHeight = (t: Track): number =>
-  t.role === 'main' ? 62 : t.type === 'video' ? 50 : t.type === 'audio' ? (t.role === 'voice' ? 46 : 40) : t.type === 'text' ? 32 : 28
+  t.role === 'main' ? 62 : t.type === 'video' ? 50 : t.type === 'audio' ? (t.role === 'voice' ? 46 : 40) : t.type === 'text' ? 42 : 30
+const NEWROW_H = 18
+
+function TrackIcon({ track }: { track: Track }) {
+  const I = track.type === 'text' ? Type : track.type === 'effect' ? Sparkle : track.type === 'audio' ? (track.role === 'voice' ? Mic : track.role === 'music' ? Music2 : AudioLines) : track.role === 'main' ? Magnet : Film
+  return <I size={12} className="tl-ticon" />
+}
 
 /** Thứ tự hiển thị kiểu CapCut: lớp trên cùng ở trên, video chính ở giữa, audio ở dưới */
 function displayOrder(tracks: Track[]): Track[] {
@@ -85,6 +103,12 @@ interface DragState {
   targetTrackId: string
   snapAt: number | null
   moved: boolean
+  /** kéo cả nhóm đã chọn (≥ 2 clip): mọi clip dời cùng khoảng, không đổi hàng */
+  ids: string[]
+  /** vị trí cuộn lúc bắt đầu kéo (tự cuộn khi kéo sát mép) */
+  startScroll: number
+  /** bấm kèm ⇧ / ⌘ (thêm vào vùng chọn) */
+  additive: boolean
 }
 
 function Waveform({ asset, file, clip, width }: { asset: Asset | undefined; file: string | null; clip: Clip; width: number }) {
@@ -123,14 +147,15 @@ const ClipView = memo(function ClipView(props: {
   offline: boolean
   onPointerDown: (e: RPointerEvent, clip: Clip, track: Track, kind: DragState['kind']) => void
   onMenu: (e: React.MouseEvent, clip: Clip) => void
+  onEditText: (e: React.MouseEvent, clip: Clip) => void
 }) {
   const { clip, track, zoom, selected, asset, file, drag, offline } = props
   const thumb = useThumb(clip.type === 'video' || clip.type === 'image' ? asset : undefined, file)
   let start = clip.start
   let dur = clip.duration
   let shift = 0
+  if (drag && drag.moved && drag.kind === 'move' && drag.ids.includes(clip.id)) shift = (drag.deltaUs / 1e6) * zoom
   if (drag && drag.clipId === clip.id && drag.moved) {
-    if (drag.kind === 'move') shift = (drag.deltaUs / 1e6) * zoom
     if (drag.kind === 'trim-l') {
       start = Math.min(clip.start + drag.deltaUs, clipEnd(clip) - 1)
       dur = clipEnd(clip) - start
@@ -149,10 +174,12 @@ const ClipView = memo(function ClipView(props: {
   return (
     <div
       className={cls}
-      style={{ left, width, transform: shift ? `translateX(${shift}px)` : undefined, opacity: drag?.clipId === clip.id && drag.moved && drag.kind === 'move' ? 0.85 : undefined }}
+      data-clip-id={clip.id}
+      style={{ left, width, transform: shift ? `translateX(${shift}px)` : undefined, opacity: shift ? 0.85 : undefined }}
       onPointerDown={(e) => props.onPointerDown(e, clip, track, 'move')}
       onContextMenu={(e) => props.onMenu(e, clip)}
-      title={`${label}\n${formatClock(clip.start)} → ${formatClock(clipEnd(clip))}${clip.ai?.reason ? `\nAI: ${clip.ai.reason}` : ''}`}
+      onDoubleClick={(e) => clip.type === 'text' && props.onEditText(e, clip)}
+      title={`${label}\n${formatClock(clip.start)} → ${formatClock(clipEnd(clip))}${clip.type === 'text' ? '\nNhấp đúp để sửa chữ' : ''}${clip.ai?.reason ? `\nAI: ${clip.ai.reason}` : ''}`}
     >
       {thumb && <div className="thumbs" style={{ backgroundImage: `url("${thumb}")` }} />}
       {(clip.type === 'audio' || (clip.type === 'video' && track.role === 'main' && !clip.muted && asset?.meta.hasAudio)) && width > 24 && (
@@ -268,6 +295,14 @@ export function Timeline() {
   const selection = useEditor((s) => s.selection)
   const magnet = useEditor((s) => s.magnet)
   const snapping = useEditor((s) => s.snapping)
+  const linkage = useEditor((s) => s.linkage)
+  const [editing, setEditingState] = useState<{ clipId: string; x: number; y: number; w: number; text: string } | null>(null)
+  // bản sao đồng bộ để Esc / mất focus không lưu nhầm (blur có thể đến sau Esc)
+  const editRef = useRef<typeof editing>(null)
+  const setEditing = (v: typeof editing): void => {
+    editRef.current = v
+    setEditingState(v)
+  }
   const canUndo = useEditor((s) => s.past.length > 0)
   const canRedo = useEditor((s) => s.future.length > 0)
   const apply = useEditor((s) => s.apply)
@@ -307,7 +342,11 @@ export function Timeline() {
     if (e.shiftKey || e.metaKey || e.ctrlKey) s.select([clip.id], true)
     else if (!s.selection.includes(clip.id)) s.select([clip.id])
     if (track.locked) return
-    const d: DragState = { kind, clipId: clip.id, trackId: track.id, startX: e.clientX, origStart: clip.start, origDur: clip.duration, deltaUs: 0, targetTrackId: track.id, snapAt: null, moved: false }
+    // kéo cả nhóm: clip nằm trong vùng chọn ≥ 2 clip (bỏ clip trên track khoá)
+    const sel = editor().selection
+    const locked = new Set(editor().project!.tracks.filter((t) => t.locked).flatMap((t) => t.clips.map((c) => c.id)))
+    const ids = kind === 'move' && sel.length > 1 && sel.includes(clip.id) ? sel.filter((id) => !locked.has(id)) : [clip.id]
+    const d: DragState = { kind, clipId: clip.id, trackId: track.id, startX: e.clientX, origStart: clip.start, origDur: clip.duration, deltaUs: 0, targetTrackId: track.id, snapAt: null, moved: false, ids, startScroll: scrollRef.current?.scrollLeft ?? 0, additive: e.shiftKey || e.metaKey || e.ctrlKey }
     dragRef.current = d
     setDrag(d)
   }
@@ -315,7 +354,7 @@ export function Timeline() {
   useEffect(() => {
     if (!drag) return
     const p = editor().project!
-    const pts = snapPoints(p, new Set([drag.clipId]), [editor().playhead])
+    const pts = snapPoints(p, new Set(drag.ids), [editor().playhead])
     const thr = (8 / zoom) * 1e6
     const snap = (t: number): { t: number; hit: number | null } => {
       if (!editor().snapping) return { t, hit: null }
@@ -326,11 +365,20 @@ export function Timeline() {
     const move = (ev: PointerEvent): void => {
       const cur = dragRef.current
       if (!cur) return
-      const dxPx = ev.clientX - cur.startX
+      // tự cuộn khi kéo sát mép trái / phải của timeline
+      const el = scrollRef.current
+      if (el) {
+        const r = el.getBoundingClientRect()
+        if (ev.clientX > r.right - 40) el.scrollLeft += 14
+        else if (ev.clientX < r.left + HEAD_W + 30 && el.scrollLeft > 0) el.scrollLeft -= 14
+      }
+      const dxPx = ev.clientX - cur.startX + ((el?.scrollLeft ?? cur.startScroll) - cur.startScroll)
       let delta = (dxPx / zoom) * 1e6
       let snapAt: number | null = null
       if (cur.kind === 'move') {
-        const ns = Math.max(0, cur.origStart + delta)
+        // nhóm: không kéo clip sớm nhất của nhóm ra trước 0
+        const groupMin = cur.ids.length > 1 ? Math.min(...cur.ids.map((id) => findClip(p, id)?.clip.start ?? cur.origStart)) : cur.origStart
+        const ns = Math.max(cur.origStart - groupMin, cur.origStart + delta)
         const a = snap(ns)
         const b = snap(ns + cur.origDur)
         if (a.hit !== null) {
@@ -350,12 +398,13 @@ export function Timeline() {
         snapAt = r.hit
       }
       let targetTrackId = cur.targetTrackId
-      if (cur.kind === 'move') {
-        const el = document.elementsFromPoint(ev.clientX, ev.clientY).find((x) => (x as HTMLElement).dataset?.trackId) as HTMLElement | undefined
-        const tid = el?.dataset.trackId
+      if (cur.kind === 'move' && cur.ids.length === 1) {
+        const hit = document.elementsFromPoint(ev.clientX, ev.clientY).find((x) => (x as HTMLElement).dataset?.trackId) as HTMLElement | undefined
+        const tid = hit?.dataset.trackId
         const clip = findClip(p, cur.clipId)?.clip
         const tt = p.tracks.find((t) => t.id === tid)
-        if (tt && clip && TRACK_CLIP_TYPES[tt.type].includes(clip.type)) targetTrackId = tt.id
+        if (tid === NEW_TRACK) targetTrackId = NEW_TRACK
+        else if (tt && clip && TRACK_CLIP_TYPES[tt.type].includes(clip.type)) targetTrackId = tt.id
       }
       const next = { ...cur, deltaUs: delta, snapAt, targetTrackId, moved: cur.moved || Math.abs(dxPx) > 2 || targetTrackId !== cur.trackId }
       dragRef.current = next
@@ -365,12 +414,18 @@ export function Timeline() {
       const cur = dragRef.current
       dragRef.current = null
       setDrag(null)
-      if (!cur || !cur.moved) return
+      if (!cur || !cur.moved) {
+        // bấm (không kéo) một clip trong nhóm đã chọn → chỉ chọn clip đó, như CapCut
+        if (cur && cur.ids.length > 1 && !cur.additive) editor().select([cur.clipId])
+        return
+      }
       const s = editor()
       const ref = findClip(s.project!, cur.clipId)
       if (!ref) return
       if (cur.kind === 'move') {
-        s.apply('Di chuyển clip', (d) => moveClip(d, cur.clipId, cur.origStart + cur.deltaUs, cur.targetTrackId, { magnet: s.magnet }))
+        if (cur.ids.length > 1) s.apply(`Di chuyển ${cur.ids.length} clip`, (d) => withLinkage(d, s.linkage, () => moveClipsBy(d, cur.ids, cur.deltaUs, { magnet: s.magnet }), cur.ids))
+        else if (cur.targetTrackId === NEW_TRACK) s.apply('Kéo ra hàng mới', (d) => withLinkage(d, s.linkage, () => moveClipToNewTrack(d, cur.clipId, cur.origStart + cur.deltaUs, { magnet: s.magnet }), [cur.clipId]))
+        else s.apply('Di chuyển clip', (d) => withLinkage(d, s.linkage, () => moveClip(d, cur.clipId, cur.origStart + cur.deltaUs, cur.targetTrackId, { magnet: s.magnet }), [cur.clipId]))
       } else {
         const c = ref.clip
         const isVoice = c.type === 'audio' && ref.track.role === 'voice' && c.voice?.autoReflow
@@ -389,7 +444,7 @@ export function Timeline() {
         } else {
           const edge = cur.kind === 'trim-l' ? 'start' : 'end'
           const time = cur.kind === 'trim-l' ? cur.origStart + cur.deltaUs : cur.origStart + cur.origDur + cur.deltaUs
-          s.apply('Cắt clip', (d) => trimClip(d, cur.clipId, edge, time, { magnet: s.magnet }))
+          s.apply('Cắt clip', (d) => withLinkage(d, s.linkage, () => trimClip(d, cur.clipId, edge, time, { magnet: s.magnet })))
         }
       }
     }
@@ -456,6 +511,13 @@ export function Timeline() {
     if (clip.type === 'video' || clip.type === 'image' || clip.type === 'audio') {
       items.push({ label: 'Thay media…', icon: <RefreshCw size={13} />, onClick: () => void replaceFromFile(clip.id) })
     }
+    if (clip.type === 'text') {
+      items.push({ label: 'Sửa chữ ngay trên timeline', icon: <PencilLine size={13} />, shortcut: 'Nhấp đúp', onClick: () => startEdit(clip.id) })
+      items.push({ label: 'Sửa hàng loạt chữ / box…', icon: <ListTree size={13} />, onClick: () => editor().set('dialog', 'textFix') })
+    }
+    const ref = findClip(s.project!, clip.id)
+    if (ref && ref.track.role !== 'main' && ref.track.clips.length > 1)
+      items.push({ label: ids.length > 1 ? `Tách ${ids.length} clip ra mỗi clip một hàng` : 'Tách ra hàng riêng', icon: <Rows3 size={13} />, onClick: () => apply('Tách ra hàng riêng', (d) => void separateRows(d, ids)) })
     items.push({ label: clip.enabled ? 'Tắt clip (ẩn/tắt tiếng)' : 'Bật clip', icon: <Power size={13} />, onClick: () => toggleEnabled(ids) })
     if (clip.ai?.needsReview) items.push({ label: 'Đánh dấu đã xem', icon: <CheckCheck size={13} />, onClick: () => markReviewed(ids) })
     items.push({ label: '', separator: true })
@@ -471,8 +533,29 @@ export function Timeline() {
   const doDelete = (): void => {
     const s = editor()
     if (!s.selection.length) return
-    apply('Xoá clip', (d) => deleteClips(d, s.selection, { magnet: s.magnet }))
-    s.select([])
+    deleteSelected(false)
+  }
+  // ---- Sửa chữ ngay trên timeline (nhấp đúp clip chữ) ----
+  const startEdit = (clipId: string, anchor?: HTMLElement | null): void => {
+    const c = findClip(editor().project!, clipId)?.clip
+    if (!c || c.type !== 'text') return
+    const el = anchor ?? (document.querySelector(`[data-clip-id="${clipId}"]`) as HTMLElement | null)
+    const r = el?.getBoundingClientRect()
+    setEditing({ clipId, x: r ? r.left : 200, y: r ? r.top : 200, w: Math.max(260, Math.min(520, r ? r.width : 260)), text: c.text })
+  }
+  const onEditText = (e: React.MouseEvent, clip: Clip): void => {
+    e.stopPropagation()
+    editor().select([clip.id])
+    startEdit(clip.id, (e.currentTarget as HTMLElement) ?? null)
+  }
+  const commitEdit = (): void => {
+    const ed = editRef.current
+    setEditing(null)
+    if (!ed) return
+    const c = findClip(editor().project!, ed.clipId)?.clip
+    const text = ed.text.replace(/\s+$/g, '')
+    if (!c || c.type !== 'text' || !text.trim() || text === c.text) return
+    apply('Sửa chữ', (d) => updateClip(d, ed.clipId, { text }))
   }
   const zoomBy = (f: number): void => {
     const el = scrollRef.current
@@ -483,6 +566,21 @@ export function Timeline() {
       if (el) el.scrollLeft = (tCenter / 1e6) * editor().zoom - el.clientWidth / 2 + HEAD_W
     })
   }
+  // ⌘/Ctrl + lăn chuột (hoặc chụm 2 ngón trên trackpad) = phóng to / thu nhỏ timeline. Gắn trực tiếp với passive: false —
+  // onWheel của React là passive nên preventDefault không chặn được: trang bị phóng theo + log cảnh báo liên tục khi lăn
+  const zoomRef = useRef(zoomBy)
+  zoomRef.current = zoomBy
+  useEffect(() => {
+    const el = scrollRef.current
+    if (!el) return
+    const onWheel = (e: WheelEvent): void => {
+      if (!e.ctrlKey && !e.metaKey) return
+      e.preventDefault()
+      zoomRef.current(e.deltaY < 0 ? 1.12 : 1 / 1.12)
+    }
+    el.addEventListener('wheel', onWheel, { passive: false })
+    return () => el.removeEventListener('wheel', onWheel)
+  }, [])
   const fit = (): void => {
     const el = scrollRef.current
     if (!el || total <= 0) return
@@ -505,13 +603,16 @@ export function Timeline() {
         <IconButton icon={<Scissors size={16} />} title="Tách tại đầu phát (⌘/Ctrl+B)" onClick={doSplit} />
         <IconButton icon={<Trash2 size={16} />} title="Xoá (Delete)" onClick={doDelete} disabled={!selection.length} />
         <span className="sep" />
-        <IconButton icon={<Magnet size={16} />} title="Nam châm track chính (tự dồn khoảng trống)" active={magnet} onClick={() => editor().set('magnet', !magnet)} />
-        <IconButton
-          icon={<span style={{ fontSize: 11, fontWeight: 700 }}>⇥⇤</span>}
-          title="Dính mép (snap)"
-          active={snapping}
-          onClick={() => editor().set('snapping', !snapping)}
-        />
+        <span className="tl-modes">
+          <IconButton icon={<Magnet size={16} />} title={`${magnet ? 'Tắt' : 'Bật'} nam châm track chính (tự dồn khoảng trống khi kéo / xoá)`} active={magnet} onClick={() => editor().set('magnet', !magnet)} />
+          <IconButton icon={<SeparatorVertical size={16} />} title={`${snapping ? 'Tắt' : 'Bật'} tính năng tự động gắn (N) — clip dính vào mép clip khác, đầu phát, beat`} active={snapping} onClick={() => editor().set('snapping', !snapping)} />
+          <IconButton
+            icon={linkage ? <Link size={16} /> : <LinkOff size={16} />}
+            title={`${linkage ? 'Tắt' : 'Bật'} liên kết — chữ, lớp phủ, SFX đi theo clip video chính khi kéo / cắt / xoá`}
+            active={linkage}
+            onClick={() => editor().set('linkage', !linkage)}
+          />
+        </span>
         {missing.length > 0 && (
           <button className="btn sm ghost" style={{ marginLeft: 8, color: '#fca5a5' }} onClick={() => void relinkFromFolder()} title="Chọn thư mục để tìm lại các file bị di chuyển/đổi chỗ">
             <FolderSearch size={13} /> {missing.length} media bị thiếu — Tìm lại…
@@ -550,12 +651,6 @@ export function Timeline() {
       <div
         className="tl-scroll"
         ref={scrollRef}
-        onWheel={(e) => {
-          if (e.ctrlKey || e.metaKey) {
-            e.preventDefault()
-            zoomBy(e.deltaY < 0 ? 1.12 : 1 / 1.12)
-          }
-        }}
         onDragOver={(e) => {
           e.preventDefault()
           setDropHint(true)
@@ -596,11 +691,18 @@ export function Timeline() {
               </div>
             </div>
           )}
+          {/* vùng trống trên cùng: kéo clip lên đây → tạo hàng mới (như CapCut) */}
+          <div className={`tl-row tl-newrow ${drag?.moved && drag.kind === 'move' && drag.ids.length === 1 ? 'show' : ''} ${drag?.targetTrackId === NEW_TRACK ? 'on' : ''}`} style={{ height: NEWROW_H }}>
+            <div className="tl-head" />
+            <div className="tl-lane" data-track-id={NEW_TRACK} style={{ width: contentW }}>
+              <span>+ Thả vào đây để tạo hàng mới</span>
+            </div>
+          </div>
           {ordered.map((track) => (
-            <div key={track.id} className="tl-row" style={{ height: trackHeight(track), background: drag?.moved && drag.targetTrackId === track.id && drag.kind === 'move' ? 'rgba(34,199,184,0.06)' : undefined }}>
+            <div key={track.id} className={`tl-row tl-row-${track.type}`} style={{ height: trackHeight(track), background: drag?.moved && drag.targetTrackId === track.id && drag.kind === 'move' ? 'rgba(34,199,184,0.06)' : undefined }}>
               <div className="tl-head">
+                <TrackIcon track={track} />
                 <span className="name" title={track.name}>
-                  {track.role === 'main' && <Magnet size={11} style={{ marginRight: 4, verticalAlign: -1 }} />}
                   {track.name}
                 </span>
                 <IconButton icon={track.locked ? <Lock size={13} /> : <Unlock size={13} />} title={track.locked ? 'Mở khoá track' : 'Khoá track'} active={track.locked} onClick={() => apply('Khoá track', (d) => updateTrack(d, track.id, { locked: !track.locked }))} />
@@ -624,7 +726,20 @@ export function Timeline() {
                 onDrop={(e) => void onDrop(e, track.id)}
               >
                 {track.clips.map((c) => (
-                  <ClipView key={c.id} clip={c} track={track} zoom={zoom} selected={selSet.has(c.id)} asset={'assetId' in c ? assets.get(c.assetId) : undefined} file={file} drag={drag?.clipId === c.id ? drag : null} offline={'assetId' in c && missingSet.has(c.assetId)} onPointerDown={onClipPointerDown} onMenu={openMenu} />
+                  <ClipView
+                    key={c.id}
+                    clip={c}
+                    track={track}
+                    zoom={zoom}
+                    selected={selSet.has(c.id)}
+                    asset={'assetId' in c ? assets.get(c.assetId) : undefined}
+                    file={file}
+                    drag={drag && (drag.clipId === c.id || drag.ids.includes(c.id)) ? drag : null}
+                    offline={'assetId' in c && missingSet.has(c.assetId)}
+                    onPointerDown={onClipPointerDown}
+                    onMenu={openMenu}
+                    onEditText={onEditText}
+                  />
                 ))}
               </div>
             </div>
@@ -635,6 +750,27 @@ export function Timeline() {
         </div>
       </div>
       {menu && <ContextMenu x={menu.x} y={menu.y} items={menuItems(menu.clip)} onClose={() => setMenu(null)} />}
+      {editing && (
+        <div className="tl-textedit" style={{ left: Math.min(editing.x, window.innerWidth - editing.w - 12), top: Math.max(8, editing.y - 6), width: editing.w }}>
+          <textarea
+            autoFocus
+            rows={Math.min(5, Math.max(2, editing.text.split('\n').length))}
+            value={editing.text}
+            onChange={(e) => setEditing({ ...editing, text: e.target.value })}
+            onFocus={(e) => e.currentTarget.select()}
+            onBlur={commitEdit}
+            onKeyDown={(e) => {
+              e.stopPropagation()
+              if (e.key === 'Escape') setEditing(null)
+              else if (e.key === 'Enter' && !e.shiftKey) {
+                e.preventDefault()
+                commitEdit()
+              }
+            }}
+          />
+          <div className="hint">Enter = lưu · Shift+Enter = xuống dòng · Esc = huỷ</div>
+        </div>
+      )}
       {sceneMenu && (
         <ContextMenu
           x={sceneMenu.x}

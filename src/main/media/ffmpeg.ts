@@ -98,6 +98,33 @@ export class CancelledError extends Error {
   }
 }
 
+/** ghi lại lệnh ffmpeg lỗi (đặt từ main → nsv-edit.log) — ffmpeg.ts không import electron */
+type FailHook = (info: { args: string[]; code: number | null; stderr: string }) => void
+let failHook: FailHook | null = null
+export function setFfmpegFailHook(fn: FailHook | null): void {
+  failHook = fn
+}
+
+/**
+ * Lý do dễ hiểu khi ffmpeg thoát lỗi mà không in gì ra stderr (VD mã 222 = ERANGE: bộ mã hoá phần cứng VideoToolbox từ chối
+ * thông số, hay gặp khi chạy bản Intel trên máy Apple Silicon) — để thông báo không chỉ còn «FFmpeg lỗi (mã 222):».
+ */
+export function ffmpegExitHint(code: number | null): string {
+  if (code === null) return 'ffmpeg bị hệ điều hành dừng giữa chừng (thiếu bộ nhớ hoặc bị tắt)'
+  const err = code > 128 ? 256 - code : 0
+  if (err === 34) return 'ffmpeg báo lỗi ERANGE (thường do bộ mã hoá phần cứng VideoToolbox từ chối thông số) — xuất lại bằng mã hoá phần mềm sẽ được'
+  if (err === 12) return 'ffmpeg hết bộ nhớ — đóng bớt ứng dụng rồi thử lại'
+  if (err === 28) return 'ổ đĩa đầy — dọn bớt dung lượng rồi thử lại'
+  if (err === 2) return 'ffmpeg không thấy file đầu vào (file bị dời / xoá?)'
+  if (err === 13) return 'ffmpeg không có quyền đọc / ghi thư mục này'
+  return 'ffmpeg không ghi lý do'
+}
+
+const failMessage = (code: number | null, text: string, lines = 15): string => {
+  const t = text.trim()
+  return t ? `FFmpeg lỗi (mã ${code}):\n${t.split('\n').slice(-lines).join('\n')}` : `FFmpeg lỗi (mã ${code}): ${ffmpegExitHint(code)}`
+}
+
 /** Chạy ffmpeg với tiến độ qua -progress */
 export function runFfmpeg(bins: FfmpegBins, args: string[], opts: RunOptions = {}): Promise<void> {
   return new Promise((resolve, reject) => {
@@ -128,8 +155,9 @@ export function runFfmpeg(bins: FfmpegBins, args: string[], opts: RunOptions = {
     child.on('close', (code) => {
       opts.signal?.removeEventListener('abort', onAbort)
       if (opts.signal?.aborted) return reject(new CancelledError())
-      if (code === 0) resolve()
-      else reject(new Error(`FFmpeg lỗi (mã ${code}):\n${tail.trim().split('\n').slice(-15).join('\n')}`))
+      if (code === 0) return resolve()
+      failHook?.({ args: full, code, stderr: tail })
+      reject(new Error(failMessage(code, tail)))
     })
   })
 }
@@ -151,7 +179,10 @@ export function runFfmpegCapture(bins: FfmpegBins, args: string[], signal?: Abor
       const text = Buffer.concat(chunks).toString()
       if (signal?.aborted) reject(new CancelledError())
       else if (code === 0) resolve(text)
-      else reject(new Error(`FFmpeg lỗi (mã ${code}): ${text.slice(-1500)}`))
+      else {
+        failHook?.({ args, code, stderr: text.slice(-3000) })
+        reject(new Error(failMessage(code, text.slice(-1500), 40).replace(/^(FFmpeg lỗi \(mã [^)]*\)):\n/, '$1: ')))
+      }
     })
   })
 }

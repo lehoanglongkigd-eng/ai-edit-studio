@@ -28,6 +28,7 @@ import { measureVoice } from '../media/voice-traits'
 import { listSystemVoices } from '../ai/providers/speech'
 import { ttsMissingReason } from '../brain/voice/ipc-voice'
 import { DEFAULT_CLAUDE_MODEL } from '../ai/providers/llm'
+import { readHookScript } from './script-file'
 import { transcribeHost } from '../brain/index/asr-v2'
 import { cached, cacheGet, cacheSet } from '../cache'
 import { lookUpright, uprightProject, type UprightCheck } from '../media/upright'
@@ -700,6 +701,7 @@ export function registerTemplateIpc(): void {
   ipcMain.handle(IPC.jobsCancel, async (_e, id: string) => (await q()).cancel(id))
   ipcMain.handle(IPC.jobsRemove, async (_e, id: string) => (await q()).remove(id))
   ipcMain.handle(IPC.jobsScanSource, (_e, folder: string) => scanSource(folder, false))
+  ipcMain.handle(IPC.jobsReadScript, (_e, path: string) => readHookScript(String(path)))
   ipcMain.handle(IPC.voiceElevenList, (_e, q: ElevenListQuery) => elevenList(q ?? {}))
   ipcMain.handle(IPC.voiceVbeeList, (_e, q?: { refresh?: boolean }) => vbeeList(q ?? {}))
   ipcMain.handle(IPC.voiceDemo, (_e, url: string) => voiceDemo(String(url)))

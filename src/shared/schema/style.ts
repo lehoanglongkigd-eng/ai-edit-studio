@@ -88,6 +88,8 @@ export const EditingStyleSchema = z.object({
       position: z.enum(['bottom', 'middle', 'top']),
       /** (0.9) vị trí 'bottom': đặt đáy phụ đề sát mép an toàn chung của TikTok / Shorts / Reels (thấp hơn 0,7 mặc định) */
       safeBottom: z.boolean().optional(),
+      /** (0.9.1) giữ nguyên kiểu chữ phụ đề (kiểu cố định như mẫu) — Brand kit không đổi font */
+      lockStyle: z.boolean().optional(),
       style: TextStyleSchema,
       animation: TextAnimationTypeSchema,
       /** Edit theo mẫu: số chữ mỗi lần hiện phụ đề (bỏ trống = theo số ký tự / dòng) */

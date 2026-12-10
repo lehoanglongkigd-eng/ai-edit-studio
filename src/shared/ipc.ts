@@ -16,6 +16,7 @@ import type { VoiceAiItem } from './brain/voice-ai'
 import type { SourceScan } from './control'
 import type { LibTrack, MusicMood } from './music-mood'
 import type { JobState, TemplateJobInput } from './templates/job'
+import type { HookScriptItem } from './templates/hook-script'
 import type { ElevenVoice, TtsKeys, VbeeVoice, VoiceEmotion, VoiceRegion } from './tts-voices'
 import type { VoiceTraits } from './voice-match'
 
@@ -114,6 +115,8 @@ export interface AppInfo {
   version: string
   platform: string
   arch: string
+  /** (0.9.1) bản Intel (x64) đang chạy qua Rosetta trên máy Apple Silicon → chậm hơn ~2 lần, nên cài bản arm64 */
+  rosetta?: boolean
   ffmpeg: { ok: boolean; path: string; version: string }
   ffprobe: { ok: boolean; path: string; version: string }
   userData: string
@@ -213,7 +216,18 @@ export interface AutoEditRequest {
    * 0.9 — Edit theo mẫu + chủ đề (kiểu edit `styleId` phải có mẫu đã học): Claude viết nội dung mới đúng khuôn mẫu theo
    * chủ đề, chọn footage đúng chủ đề trong `mediaFolders`, thiếu cảnh → tạo bằng AI; sau đó chép y chang ô chữ / nhạc / SFX.
    */
-  sampleTopic?: { topic: string; details?: string; durationSec?: number; voice: boolean }
+  sampleTopic?: {
+    topic: string
+    details?: string
+    durationSec?: number
+    voice: boolean
+    /** (0.9.2) hook người dùng chốt cho video này — đoạn HOOK dùng nguyên văn */
+    hook?: string
+    /** (0.9.2) nội dung / lời đọc có sẵn (từ file kịch bản hoặc gõ) — chia vào các đoạn, giữ lời */
+    script?: string
+    /** (0.9.2) video thứ mấy trong lượt nhiều video cùng chủ đề (để mỗi video một góc khác) */
+    variant?: { index: number; total: number }
+  }
 }
 
 export interface MontageOptions {
@@ -938,6 +952,8 @@ export interface StudioApi {
     onEvent(cb: (s: JobState) => void): () => void
     /** tóm tắt thư mục source (số clip, thời lượng) cho form */
     scanSource(folder: string): Promise<SourceScan>
+    /** (0.9.2) đọc file kịch bản từng video (Word / Excel / txt) → hook + tít + lời thân mỗi video */
+    readScript(path: string): Promise<HookScriptItem[]>
   }
   /** Kho nhạc theo mood */
   musicLib: {
@@ -1154,6 +1170,7 @@ export const IPC = {
   jobsRemove: 'jobs:remove',
   jobsEvent: 'jobs:event',
   jobsScanSource: 'jobs:scan-source',
+  jobsReadScript: 'jobs:read-script',
   musicLibList: 'musiclib:list',
   musicLibSetMood: 'musiclib:set-mood',
   controlInfo: 'control:info',

@@ -76,3 +76,49 @@ export function smallSubStyle(style: EditingStyle, brand: BrandKit | null): Edit
     },
   }
 }
+
+/** màu đỏ phụ đề đo từ clip mẫu kênh tin (chữ đỏ in hoa viền trắng) */
+export const SUB_RED = '#E8302D'
+
+/**
+ * PHỤ ĐỀ ĐỎ VIỀN TRẮNG (Mẫu nhanh 0.9.1, mặc định — y clip mẫu): chữ đỏ in hoa siêu đậm, viền trắng dày, không nền,
+ * hiện từng cụm 2–4 chữ, đáy sát mép an toàn chung (compile dùng `subtitleSafeY`). Cố định kiểu: Brand kit không đổi font.
+ */
+export function redSubStyle(style: EditingStyle): EditingStyle {
+  const subs = style.text.subtitles
+  return {
+    ...style,
+    text: {
+      ...style.text,
+      subtitles: {
+        ...subs,
+        enabled: true,
+        maxCharsPerLine: 16,
+        maxLines: 2,
+        position: 'bottom',
+        safeBottom: true,
+        lockStyle: true,
+        animation: 'pop',
+        wordsPerChunk: { min: 2, max: 4 },
+        style: {
+          ...subs.style,
+          fontFamily: fontCssById('montserrat'),
+          fontWeight: 900,
+          fontSize: 72,
+          lineHeight: 1.12,
+          letterSpacing: 0,
+          uppercase: true,
+          italic: false,
+          align: 'center',
+          maxWidth: 0.8,
+          color: SUB_RED,
+          stroke: { color: '#FFFFFF', width: 8 },
+          shadow: undefined,
+          background: undefined,
+          highlight: undefined,
+          emphasis: undefined,
+        },
+      },
+    },
+  }
+}

@@ -131,6 +131,12 @@ function style(ar: AspectRatio, kind: TextKind, patch: Partial<TextStyle>): Text
 export const NEWSBOX = { red: '#E3121B', ink: '#111111', paper: '#FFFFFF' } as const
 
 /**
+ * Vị trí «Dưới» của box tin tức khung dọc — đúng chỗ người dùng đã kéo tay và chốt (0.9.1): tâm hộp tít 0,751 chiều cao,
+ * tâm nhãn cách mép trên hộp 88px (tít 4 dòng → nhãn ở 0,61). Cố định, không kéo vào khung an toàn (đáy hộp lấn vùng mô tả).
+ */
+export const NEWSBOX_LOWER = { head: 0.751, kickAbovePx: 88 } as const
+
+/**
  * Cỡ chữ lớn nhất để tít box tin tức nằm gọn trong `maxLines` dòng (ước lượng ngắt dòng theo từ, in hoa đậm ≈ 0,6 cỡ chữ
  * mỗi ký tự). Hàm thuần — test kiểm tra tít dài không vượt 4 dòng.
  */
@@ -479,7 +485,7 @@ export function buildGraphic(g: Graphic, ctx: GraphicContext): TextClip[] {
           uppercase: true,
           color: L.onPrimary,
           stroke: NO_STROKE,
-          shadow: { color: 'rgba(0,0,0,0.35)', blur: 10, offsetX: 0, offsetY: 3 },
+          shadow: undefined,
           background: { color: L.primary, padding: 18, radius: 6 },
         }),
         sub: style(ar, 'caption', {
@@ -585,8 +591,10 @@ export function buildGraphic(g: Graphic, ctx: GraphicContext): TextClip[] {
       const safe = commonSafe(ar)
       const total = dy(ar, kH - overlap + hH + 14)
       const top0 = Math.min(Math.max(y0 - total / 2, safe.y + 0.005), safe.y + safe.h - total - 0.005)
-      const kickY = top0 + dy(ar, kH / 2)
-      const headY = top0 + dy(ar, kH - overlap + hH / 2)
+      // «Dưới» khung dọc: chỗ cố định người dùng đã chốt, nhãn nổi trên mép hộp
+      const fixed = v && ctx.slot === 'lower'
+      const headY = fixed ? NEWSBOX_LOWER.head : top0 + dy(ar, kH - overlap + hH / 2)
+      const kickY = fixed ? headY - dy(ar, hH / 2 + NEWSBOX_LOWER.kickAbovePx) : top0 + dy(ar, kH / 2)
       // hộp trước, nhãn sau → nhãn vẽ đè lên viền hộp
       parts.push({ text: headline, kind: 'caption', style: head, y: headY, animIn: POP() })
       if (kicker) parts.push({ text: kicker, kind: 'caption', style: kick, y: kickY, delay: sec(0.12), animIn: POP() })

@@ -496,7 +496,7 @@ async function xlsxToHtml(path: string): Promise<string> {
 }
 
 /** HTML bảng của file Word/Excel (null nếu không phải .docx/.xlsx) */
-async function tablesHtml(path: string): Promise<string | null> {
+export async function tablesHtml(path: string): Promise<string | null> {
   const ext = extname(path).toLowerCase()
   if (ext === '.xlsx') return xlsxToHtml(path)
   if (ext === '.docx') return (await (await mammothMod()).convertToHtml({ path })).value

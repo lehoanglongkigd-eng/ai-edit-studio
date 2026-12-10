@@ -16,15 +16,67 @@ export interface TextItem {
   trackId: string
   start: number
   kind: TextClip['kind']
+  /** nhóm để lọc / sửa kiểu hàng loạt */
+  group: TextGroup
   sceneId?: string
   text: string
+}
+
+/** nhóm chữ khi sửa hàng loạt: phụ đề · box tin tức cố định (nhãn + tít) · chữ khác (tít AI, chữ tóm ý, CTA, chữ tự thêm) */
+export type TextGroup = 'subtitle' | 'newsbox' | 'text'
+
+export function textGroup(c: TextClip): TextGroup {
+  if (c.kind === 'subtitle') return 'subtitle'
+  return c.name?.startsWith('Box tin tức') ? 'newsbox' : 'text'
+}
+
+/** đổi kiểu chung cho nhiều clip chữ — trường nào bỏ trống thì giữ nguyên */
+export interface TextStylePatch {
+  /** bật / tắt box nền */
+  box?: boolean
+  boxColor?: string
+  color?: string
+  strokeColor?: string
+  /** độ dày viền chữ (0 = không viền) */
+  strokeWidth?: number
+  fontSize?: number
+  /** vị trí dọc 0–1 (tâm chữ) */
+  y?: number
+  uppercase?: boolean
+}
+
+/** màu box mặc định khi bật box cho chữ chưa có box */
+export const DEFAULT_BOX = '#E11D2E'
+
+/** áp kiểu chung cho các clip chữ có id trong `ids` → số clip đã đổi */
+export function restyleTexts(p: Project, ids: ReadonlySet<string>, patch: TextStylePatch): number {
+  let n = 0
+  for (const t of p.tracks)
+    for (const c of t.clips) {
+      if (c.type !== 'text' || !ids.has(c.id)) continue
+      const st = c.style
+      if (patch.box === false) delete st.background
+      else if (patch.box === true && !st.background) st.background = { color: patch.boxColor ?? DEFAULT_BOX, padding: Math.max(8, Math.round(st.fontSize * 0.3)), radius: 6 }
+      if (patch.boxColor && st.background) st.background.color = patch.boxColor
+      if (patch.color) st.color = patch.color
+      if (patch.strokeColor !== undefined || patch.strokeWidth !== undefined) {
+        const width = Math.max(0, Math.min(30, patch.strokeWidth ?? st.stroke?.width ?? 0))
+        st.stroke = { color: patch.strokeColor ?? st.stroke?.color ?? '#000000', width }
+      }
+      if (patch.fontSize) st.fontSize = Math.max(8, Math.min(400, Math.round(patch.fontSize)))
+      if (patch.uppercase !== undefined) st.uppercase = patch.uppercase
+      if (patch.y !== undefined) c.transform = { ...c.transform, y: Math.max(0, Math.min(1, Math.round(patch.y * 1000) / 1000)) }
+      if (c.ai?.generated) c.ai = { ...c.ai, userModified: true }
+      n++
+    }
+  return n
 }
 
 /** mọi clip chữ theo thứ tự thời gian */
 export function textItems(p: Project): TextItem[] {
   const out: TextItem[] = []
   for (const t of p.tracks)
-    for (const c of t.clips) if (c.type === 'text') out.push({ clipId: c.id, trackId: t.id, start: c.start, kind: c.kind, ...(c.sceneId ? { sceneId: c.sceneId } : {}), text: c.text })
+    for (const c of t.clips) if (c.type === 'text') out.push({ clipId: c.id, trackId: t.id, start: c.start, kind: c.kind, group: textGroup(c), ...(c.sceneId ? { sceneId: c.sceneId } : {}), text: c.text })
   return out.sort((a, b) => a.start - b.start || a.clipId.localeCompare(b.clipId))
 }
 
