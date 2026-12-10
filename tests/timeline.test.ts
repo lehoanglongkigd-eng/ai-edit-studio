@@ -92,6 +92,32 @@ describe('Timeline ops', () => {
     expect(validateProjectIntegrity(p).errors).toEqual([])
   })
 
+  it('0.9.3 thay thế clip: chọn đoạn trong file mới (kẹp cho đủ dài) + giữ / bỏ hiệu ứng gốc', () => {
+    const p = createProject()
+    const c0 = insertMedia(p, video('goc', 4), 0)
+    if (c0.type !== 'video') throw new Error('cần clip video')
+    c0.duration = sec(3)
+    c0.color = { brightness: 0.2, contrast: 1, saturation: 1 }
+    c0.transitionIn = { type: 'fade', duration: sec(0.3) }
+    // giữ hiệu ứng, chọn đoạn từ giây 5 của file 10 s
+    replaceClipMedia(p, c0.id, video('moi', 10), { sourceIn: sec(5), keepEffects: true })
+    let c = findClip(p, c0.id)!.clip
+    expect(c.type === 'video' && c.sourceIn).toBe(sec(5))
+    expect(c.duration).toBe(sec(3))
+    expect(c.type === 'video' && c.transitionIn?.type).toBe('fade')
+    // điểm vào quá xa → kẹp để còn đủ 3 s
+    replaceClipMedia(p, c0.id, video('moi2', 10), { sourceIn: sec(9), keepEffects: true })
+    c = findClip(p, c0.id)!.clip
+    expect(c.type === 'video' && c.sourceIn).toBe(sec(7))
+    // bỏ hiệu ứng gốc → khung mặc định, không chuyển cảnh, không màu
+    replaceClipMedia(p, c0.id, video('moi3', 10), { sourceIn: 0, keepEffects: false })
+    c = findClip(p, c0.id)!.clip
+    expect(c.type === 'video' && c.transitionIn).toBeUndefined()
+    expect(c.type === 'video' && c.color).toBeUndefined()
+    expect(c.type === 'video' && c.transform.scale).toBe(1)
+    expect(validateProjectIntegrity(p).errors).toEqual([])
+  })
+
   it('đổi 16:9 → 9:16 đặt lại phụ đề theo vùng an toàn', () => {
     const p = createProject({ aspectRatio: '16:9' })
     const sub = createTrack('text', 'subtitle')

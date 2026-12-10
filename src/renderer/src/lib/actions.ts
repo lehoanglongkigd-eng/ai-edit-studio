@@ -7,7 +7,8 @@ import { lessonsFromEdit, mergeLessons } from '@shared/styles/lessons'
 import { EYE_ROLE_LABEL, eyeDescription } from '@shared/eye'
 import { sec } from '@shared/time'
 import { assetFromProbe } from '@shared/timeline/factory'
-import { clipEnd, deleteClips, detachAudio, duplicateClip, findClip, insertFreezeFrame, replaceClipMedia, splitAtPlayhead } from '@shared/timeline/ops'
+import { clipEnd, deleteClips, detachAudio, duplicateClip, findClip, insertFreezeFrame, splitAtPlayhead } from '@shared/timeline/ops'
+import { pickReplaceFile } from '../components/MediaPreview'
 import { absPath, api, cleanError } from '../api'
 import { editor } from '../store/editor'
 import { withLinkage } from '@shared/timeline/linkage'
@@ -82,16 +83,9 @@ export async function freezeFrame(id: string, durSec = 3): Promise<void> {
   }
 }
 
+/** (0.9.3) chọn file → hộp «Thay thế clip» (xem trước, chọn đoạn, giữ hiệu ứng) */
 export async function replaceFromFile(id: string): Promise<void> {
-  const files = await api.dialog.openFiles({ title: 'Chọn media thay thế', filters: [{ name: 'Media', extensions: ['mp4', 'mov', 'm4v', 'mkv', 'webm', 'jpg', 'jpeg', 'png', 'webp', 'mp3', 'wav', 'm4a'] }] })
-  if (!files[0]) return
-  try {
-    const [pr] = await api.media.probe(files)
-    if (!pr) throw new Error('Không đọc được file')
-    editor().apply('Thay media', (d) => replaceClipMedia(d, id, assetFromProbe(pr.path, pr.kind, pr.meta)))
-  } catch (e) {
-    fail(e)
-  }
+  await pickReplaceFile(id)
 }
 
 /** Tìm lại media bị thiếu trong một thư mục */

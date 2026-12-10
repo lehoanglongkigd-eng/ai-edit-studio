@@ -115,6 +115,8 @@ export function mockTemplateApis(): Pick<StudioApi, 'jobs' | 'musicLib' | 'contr
         const t = tracks.find((x) => x.path === path)
         if (t && mood) Object.assign(t, { mood, manual: true })
       },
+      save: async (paths) => ({ saved: [], known: paths }),
+      remove: async () => false,
     },
     control: {
       info: async () => control,

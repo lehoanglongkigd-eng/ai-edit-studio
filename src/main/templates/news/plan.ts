@@ -11,7 +11,7 @@
  *   CTA   — tiếng dâng (riser) kết đúng điểm vào CTA → SFX chốt hạ + loé sáng + rung, chữ CTA mạnh, nhạc dâng
  */
 import { createHash } from 'node:crypto'
-import type { Edl, EdlAroll, EdlBroll, EdlFx, EdlGraphic, EdlScene, FxKind, Grade, Graphic } from '@shared/brain/edl'
+import { CUT_SFX, TEXT_SFX, type Edl, type EdlAroll, type EdlBroll, type EdlFx, type EdlGraphic, type EdlScene, type FxKind, type Grade, type Graphic } from '@shared/brain/edl'
 import type { MediaEntry, MediaIndex, TakeCandidate, TakeIndex } from '@shared/brain/media-index'
 import type { ScriptSpec, SpecLine, SpecScene } from '@shared/brain/script-spec'
 import type { MusicMood, MusicWindow } from '@shared/music-mood'
@@ -264,6 +264,9 @@ export function planNews(inp: NewsPlanInput): NewsPlan {
   // ── THÂN ──
   const bodyLen = t.body.end - t.body.start
   const bodyFx: EdlFx[] = [{ kind: 'whoosh', anchor: { at: 'scene', offset: 0 }, gain: (segs.length ? 0.6 : 0.8) * (fxLevel === 'less' ? 0.6 : 1) }]
+  // (0.9.3) SFX sinh động hơn: xoay vòng nhiều tiếng theo seed (mỗi video một kiểu), riser nhỏ dẫn từ hook vào thân
+  const rot = Math.abs(Math.floor(inp.seed)) % 4
+  if (fxLevel !== 'less' && t.hook.end - t.hook.start >= 3) bodyFx.push({ kind: 'riser-short', anchor: { at: 'scene', offset: 0 }, gain: 0.7 })
   const bodyGraphics: EdlGraphic[] = []
   const textGraphic = (text: string): Graphic => (gossip ? { kind: 'punch', line1: text } : { kind: 'lowerthird', title: text })
   // chữ tóm ý từng đoạn lời (Claude viết) — neo đầu đoạn, ô trên
@@ -277,6 +280,8 @@ export function planNews(inp: NewsPlanInput): NewsPlan {
       slot: boxAll ? freeSlot : 'top',
       fromScript: true,
     })
+    // chữ tóm ý bật ra kèm tiếng pop nhẹ
+    if (fxLevel !== 'less') bodyFx.push({ kind: i % 2 ? 'bubble' : 'pop', anchor: { at: 'line', lineId: speechLines[i].id, word: 0 }, gain: 0.45 })
   })
   const cuts = segs.length ? [] : assigned.filter((a) => a.section === 'body').map((a) => a.start)
   const textLines = p.texts.on ? (p.texts.ai ? (inp.textLines ?? []) : p.texts.lines) : []
@@ -287,16 +292,24 @@ export function planNews(inp: NewsPlanInput): NewsPlan {
     for (const it of sp.items) {
       const offset = r3(it.start - t.body.start)
       bodyGraphics.push({ id: `body.t${it.index + 1}`, graphic: textGraphic(it.text), anchor: { at: 'scene', offset }, dur: r3(it.end - it.start), slot: boxAll ? freeSlot : gossip ? 'top' : 'lower', fromScript: true })
-      if (fxLevel !== 'less') bodyFx.push({ kind: 'swoosh', anchor: { at: 'scene', offset }, gain: 0.5 })
+      if (fxLevel !== 'less') bodyFx.push({ kind: TEXT_SFX[(it.index + rot) % TEXT_SFX.length], anchor: { at: 'scene', offset }, gain: 0.5 })
     }
   }
-  // ghi chú «bắt mắt»: whoosh ở mỗi điểm cắt thứ hai + punch-in nhẹ ở mỗi điểm cắt thứ ba
-  if (fxLevel === 'more' && !segs.length)
+  // điểm cắt: «Vừa» — cách một điểm cắt một tiếng vút (whoosh / vuốt / whoosh kép / zoom xoay vòng);
+  // ghi chú «bắt mắt» — mọi điểm cắt + punch-in nhẹ ở mỗi điểm cắt thứ ba. Không đè lên tiếng của chữ (< 0,35 s)
+  if (fxLevel !== 'less' && !segs.length) {
+    const every = fxLevel === 'more' ? 1 : 2
+    const textAt = bodyFx.map((f) => (f.anchor.at === 'scene' ? f.anchor.offset : -9)).filter((o) => o > 0)
+    let n = 0
     cuts.slice(1).forEach((c, i) => {
       const offset = r3(c - t.body.start)
-      if (i % 2 === 0) bodyFx.push({ kind: 'whoosh', anchor: { at: 'scene', offset: Math.max(0, r3(offset - 0.12)) }, gain: 0.45 })
-      if (i % 3 === 1) bodyFx.push({ kind: 'punch-in', anchor: { at: 'scene', offset }, dur: 0.8 })
+      if (i % every === 0 && !textAt.some((o) => Math.abs(o - offset) < 0.35)) {
+        const kind = CUT_SFX[(n++ + rot) % CUT_SFX.length]
+        bodyFx.push({ kind, anchor: { at: 'scene', offset: kind === 'whoosh' ? Math.max(0, r3(offset - 0.12)) : offset }, gain: fxLevel === 'more' ? 0.45 : 0.38 })
+      }
+      if (fxLevel === 'more' && i % 3 === 1) bodyFx.push({ kind: 'punch-in', anchor: { at: 'scene', offset }, dur: 0.8 })
     })
+  }
   const aroll: EdlAroll[] = segs.map((sg, i) => ({ id: `body.a${i + 1}`, lineIds: [speechLines[i].id], src: { mediaId: sg.clipId, in: sg.in, out: sg.out }, ...(sg.gain && Math.abs(sg.gain - 1) > 0.03 ? { gain: sg.gain } : {}), ...(sg.why ? { why: sg.why.slice(0, 120) } : {}) }))
   const bodyScene: EdlScene = {
     sceneId: 'body',

@@ -5,7 +5,7 @@ import type { Asset, MusicRights, Project } from '@shared/schema/project'
 import { assetFromProbe } from '@shared/timeline/factory'
 import { addAsset } from '@shared/timeline/ops'
 import { absPath, api, cleanError } from '../api'
-import { editor } from '../store/editor'
+import { editor, useEditor } from '../store/editor'
 
 /** Âm thanh cần kiểm tra bản quyền (bỏ giọng đọc AI) */
 export const isMusicAsset = (a: Asset): boolean => a.kind === 'audio' && a.origin.type !== 'tts'
@@ -74,4 +74,79 @@ export async function onMusicDownloaded(d: MusicDownload): Promise<void> {
   } catch (e) {
     editor().notify(cleanError(e), 'error')
   }
+}
+
+// ───────── (0.9.3) tự lưu nhạc nền đã nhập vào Kho nhạc của app ─────────
+
+const AUTO_KEY = 'nsv.music.autosave'
+export const musicAutoSaveOn = (): boolean => {
+  try {
+    return localStorage.getItem(AUTO_KEY) !== '0'
+  } catch {
+    return true
+  }
+}
+export function setMusicAutoSave(on: boolean): void {
+  try {
+    localStorage.setItem(AUTO_KEY, on ? '1' : '0')
+  } catch {
+    /* bỏ qua */
+  }
+}
+
+/** nhạc nền người dùng tự nhập (không phải giọng đọc, SFX, tiếng tách từ video) và đủ dài để là một bài nhạc */
+export const isImportedMusic = (a: Asset): boolean =>
+  a.kind === 'audio' &&
+  a.origin.type === 'local' &&
+  !a.tags.some((t) => t === 'sfx' || t === 'voice' || t === 'detached' || t === 'recording') &&
+  (a.meta.duration ?? 0) >= 20e6
+
+/** mỗi bài chỉ lưu một lần trong phiên (khoá = đường dẫn tuyệt đối) */
+const savedPaths = new Set<string>()
+
+/**
+ * Theo dõi dự án: có file nhạc nền MỚI được thêm vào (nhập từ bảng Media, kéo từ Finder, tải từ thư viện…) → chép vào
+ * Kho nhạc của app (Âm thanh → Kho nhạc). Lúc mở dự án thì không lưu lại nhạc cũ của dự án.
+ */
+export function startMusicAutoSave(): () => void {
+  let projectId: string | null = null
+  let known = new Set<string>()
+  let queue: string[] = []
+  let timer: ReturnType<typeof setTimeout> | null = null
+  const flush = (): void => {
+    timer = null
+    const paths = queue.filter((p) => !savedPaths.has(p))
+    queue = []
+    if (!paths.length || !musicAutoSaveOn()) return
+    for (const p of paths) savedPaths.add(p)
+    void api.musicLib.save(paths).then(
+      (r) => {
+        if (r.saved.length) editor().notify(`Đã lưu ${r.saved.length === 1 ? 'bài nhạc' : `${r.saved.length} bài nhạc`} vào Kho nhạc của app — dự án khác dùng lại được (Âm thanh → Kho nhạc)`, 'success')
+      },
+      () => {
+        for (const p of paths) savedPaths.delete(p)
+      },
+    )
+  }
+  return useEditor.subscribe((s) => {
+    const p = s.project
+    if (!p) {
+      projectId = null
+      known = new Set()
+      return
+    }
+    if (p.id !== projectId) {
+      // vừa mở / tạo dự án: nhạc có sẵn coi như đã biết
+      projectId = p.id
+      known = new Set(p.assets.map((a) => a.id))
+      return
+    }
+    if (p.assets.length === known.size) return
+    for (const a of p.assets) {
+      if (known.has(a.id)) continue
+      known.add(a.id)
+      if (isImportedMusic(a) && !/^(data:|https?:|blob:)/.test(a.path)) queue.push(absPath(a, s.file))
+    }
+    if (queue.length && !timer) timer = setTimeout(flush, 600)
+  })
 }

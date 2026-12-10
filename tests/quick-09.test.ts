@@ -391,6 +391,16 @@ describe('ghi chú khi dựng', () => {
     expect(less).not.toContain('swoosh')
   })
 
+  it('0.9.3 SFX sinh động: «Vừa» có tiếng ở điểm cắt, nhiều loại tiếng khác nhau, riser dẫn hook → thân', () => {
+    const body = build(params()).plan.edl.scenes.find((s) => s.sceneId === 'body')!.fx.map((f) => f.kind)
+    const sounds = body.filter((k) => !['punch-in', 'flash', 'shake'].includes(k))
+    expect(sounds.length).toBeGreaterThan(2)
+    expect(new Set(sounds).size).toBeGreaterThanOrEqual(3)
+    expect(body).not.toContain('punch-in')
+    const less = build(params(), { fx: 'less' }).plan.edl.scenes.find((s) => s.sceneId === 'body')!.fx.map((f) => f.kind)
+    expect(less).toEqual(['whoosh'])
+  })
+
   it('chữ thân «AI viết»: dùng dòng Claude viết, mỗi dòng một lần', () => {
     const lines = ['Lửa bùng lên lúc chiều tối', 'Hàng trăm người đổ ra đường', 'Cứu hoả có mặt kịp thời']
     const { r } = build(params({ texts: { on: true, ai: true } }), { textLines: lines })

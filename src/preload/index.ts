@@ -193,6 +193,8 @@ const api: StudioApi = {
   musicLib: {
     list: inv(IPC.musicLibList),
     setMood: inv(IPC.musicLibSetMood),
+    save: inv(IPC.musicLibSave),
+    remove: inv(IPC.musicLibRemove),
   },
   control: {
     info: inv(IPC.controlInfo),

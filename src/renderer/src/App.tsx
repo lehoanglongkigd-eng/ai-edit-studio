@@ -18,6 +18,7 @@ import { AiHub } from './components/ai/AiHub'
 import { AI_TABS } from './components/ai/AiTabs'
 import { JobsButton } from './components/templates/JobsPanel'
 import { TextFixDialog } from './components/TextFixDialog'
+import { MediaPopups } from './components/MediaPreview'
 import { watchJobs } from './store/jobs'
 import { ExportDialog } from './components/ExportDialog'
 import { buildTextOverlays } from './lib/overlays'
@@ -36,7 +37,7 @@ import { scriptStore } from './store/script'
 import { ensureProjectFonts, library } from './store/library'
 import { hydrateStickers } from './lib/stickerInsert'
 import { useProxies } from './lib/proxy'
-import { onMusicDownloaded } from './lib/music'
+import { onMusicDownloaded, startMusicAutoSave } from './lib/music'
 
 /** Hỏi trước khi bỏ thay đổi chưa lưu */
 export function confirmDiscard(): boolean {
@@ -347,6 +348,8 @@ export function App() {
         api.app.setDirty({ dirty: Boolean(s.project && s.dirty), projectId: s.project?.id ?? null })
       }
     })
+    // (0.9.3) nhạc nền mới nhập → tự lưu vào Kho nhạc của app
+    const offMusic = isDesktop ? startMusicAutoSave() : () => undefined
     // bấm nút đóng cửa sổ khi đang ở timeline → về trang chủ (main chặn thoát)
     const offHome = api.app.onGoHome(() => void goHome())
     const offClose = api.app.onSaveAndClose(() => {
@@ -357,6 +360,7 @@ export function App() {
     })
     return () => {
       unsub()
+      offMusic()
       offHome()
       offClose()
     }
@@ -552,6 +556,7 @@ export function App() {
       {dialog === 'export' && project && <ExportDialog />}
       {dialog === 'settings' && <SettingsDialog />}
       {dialog === 'textFix' && project && <TextFixDialog />}
+      <MediaPopups />
       <Toast />
     </div>
   )

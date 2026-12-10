@@ -2,16 +2,27 @@
  * TAB SFX: kho hiệu ứng âm thanh dựng sẵn (tạo ngay trên máy, không bản quyền), SFX của tôi (nhập / tải Pixabay),
  * tự gắn whoosh vào chỗ chuyển cảnh và pop khi sticker xuất hiện.
  */
-import { ExternalLink, FolderInput, LogIn, Play, Plus, Search, Square, Trash2, Wand2 } from 'lucide-react'
+import { ExternalLink, FolderInput, Loader2, LogIn, Play, Plus, Search, Sparkles, Square, Trash2, Wand2 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { mediaUrl, type SfxFile } from '@shared/ipc'
 import type { Asset } from '@shared/schema/project'
-import { SFX, SFX_GROUPS, SFX_SOURCES, sfxCuePoints, sfxDef, type SfxDef } from '@shared/sfx'
+import { planLivelySfx, SFX, SFX_GROUPS, SFX_LEVEL_LABEL, SFX_SOURCES, sfxCuePoints, sfxDef, type SfxDef, type SfxLevel } from '@shared/sfx'
 import { sec } from '@shared/time'
 import { assetFromProbe, createAudioClip } from '@shared/timeline/factory'
 import { addAsset, ensureTrack, placeClip } from '@shared/timeline/ops'
 import { api, cleanError, isDesktop } from '../api'
 import { editor } from '../store/editor'
+import { Segmented } from './ui'
+
+const LEVEL_KEY = 'nsv.sfx.level'
+const savedLevel = (): SfxLevel => {
+  try {
+    const v = localStorage.getItem(LEVEL_KEY)
+    return v === 'light' || v === 'lively' ? v : 'normal'
+  } catch {
+    return 'normal'
+  }
+}
 
 const BUILTIN_LICENSE = 'SFX dựng sẵn của NSV Edit (tổng hợp trên máy) — dùng tự do, không bản quyền'
 
@@ -40,6 +51,15 @@ export function SfxTab() {
   const [playing, setPlaying] = useState<string | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
   const audio = useRef<HTMLAudioElement | null>(null)
+  const [level, setLevelState] = useState<SfxLevel>(savedLevel)
+  const setLevel = (v: SfxLevel): void => {
+    setLevelState(v)
+    try {
+      localStorage.setItem(LEVEL_KEY, v)
+    } catch {
+      /* bỏ qua */
+    }
+  }
 
   const reload = (): void => void api.sfx.listMine().then(setMine, () => undefined)
   useEffect(() => {
@@ -113,6 +133,35 @@ export function SfxTab() {
     )
   }
 
+  /** (0.9.3) rải SFX cả video: chuyển cảnh (tiếng hợp kiểu chuyển cảnh, xoay vòng), chữ hiện, sticker, cao trào */
+  const autoLively = (): Promise<void> =>
+    run('lively', async () => {
+      const p = editor().project
+      if (!p) return
+      const cues = planLivelySfx(p, level)
+      if (!cues.length) {
+        editor().notify('Không còn chỗ cần thêm SFX — chưa có điểm cắt / chữ, hoặc các chỗ đó đã có SFX.', 'info')
+        return
+      }
+      const ids = [...new Set(cues.map((c) => c.id))]
+      const assets = new Map<string, Asset>()
+      for (const id of ids) {
+        const def = sfxDef(id)
+        if (def) assets.set(id, await sfxAsset(await api.sfx.ensure(id), `SFX · ${def.label}`, BUILTIN_LICENSE, 'nsv-sfx'))
+      }
+      editor().apply(`Rải ${cues.length} SFX (${SFX_LEVEL_LABEL[level]})`, (d) => {
+        const track = ensureTrack(d, 'audio', 'sfx')
+        for (const c of cues) {
+          const src = assets.get(c.id)
+          if (!src) continue
+          const a = addAsset(d, src)
+          placeClip(d, createAudioClip(a, Math.max(0, Math.round(c.at)), { volume: c.volume }), track.id)
+        }
+      })
+      const names = ids.map((id) => sfxDef(id)?.label ?? id).join(', ')
+      editor().notify(`Đã rải ${cues.length} SFX (${names}) lên track SFX — ⌘Z để hoàn tác.`, 'success')
+    })
+
   const remove = async (m: SfxFile): Promise<void> => {
     if (!window.confirm(`Xoá "${m.name}" khỏi SFX của tôi? (clip đã đặt trên timeline sẽ mất file nguồn)`)) return
     await api.sfx.remove(m.path).catch((e) => editor().notify(cleanError(e), 'error'))
@@ -141,6 +190,24 @@ export function SfxTab() {
       </div>
 
       <div className="preset-group" style={{ marginTop: 0 }}>Tự gắn</div>
+      <div className="sfx-auto">
+        <Segmented<SfxLevel>
+          value={level}
+          onChange={setLevel}
+          options={(['light', 'normal', 'lively'] as SfxLevel[]).map((v) => ({ value: v, label: SFX_LEVEL_LABEL[v] }))}
+        />
+        <button
+          className="btn sm primary block"
+          disabled={!isDesktop || busy !== null}
+          onClick={() => void autoLively()}
+          title="Tự đặt SFX cả video: tiếng chuyển cảnh hợp kiểu chuyển cảnh (zoom, glitch, vuốt…) xoay vòng nhiều tiếng, pop khi chữ / sticker hiện; Sôi động thêm riser + tiếng nện ở cao trào. Chỗ đã có SFX thì bỏ qua."
+        >
+          {busy === 'lively' ? <Loader2 size={12} className="spin" /> : <Sparkles size={12} />} Rải SFX cho sinh động
+        </button>
+        <div className="hint" style={{ margin: 0 }}>
+          {level === 'light' ? 'Chỉ chỗ chuyển cảnh + cách một điểm cắt, tít chính.' : level === 'lively' ? 'Mọi điểm cắt, chữ, sticker + riser dâng lên và tiếng nện ở cao trào, to hơn.' : 'Mọi điểm cắt (nhiều tiếng khác nhau), chữ và sticker hiện ra.'}
+        </div>
+      </div>
       <div style={{ display: 'flex', gap: 6, marginBottom: 6 }}>
         <button className="btn sm outline" style={{ flex: 1 }} disabled={!isDesktop || busy !== null} onClick={() => void autoAdd('cuts')} title="Đặt whoosh ở mọi chỗ chuyển cảnh trên track chính">
           <Wand2 size={12} /> Whoosh chuyển cảnh

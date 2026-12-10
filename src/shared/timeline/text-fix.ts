@@ -2,7 +2,9 @@
  * SỬA CHỮ HÀNG LOẠT trên timeline — phụ đề (whisper nghe sai), tít, chữ tóm ý, CTA… Tìm & thay trong mọi clip chữ,
  * hoặc sửa từng clip. Số từ không đổi thì giữ nguyên mốc karaoke từng từ; đổi số từ thì trình vẽ tự chia lại theo ký tự.
  */
-import type { Project, TextClip } from '../schema/project'
+import { fontCssById } from '../fonts'
+import type { Project, TextAnimationType, TextClip } from '../schema/project'
+import { sec } from '../time'
 
 export interface TextFixOptions {
   /** phân biệt hoa / thường (mặc định không) */
@@ -43,7 +45,92 @@ export interface TextStylePatch {
   /** vị trí dọc 0–1 (tâm chữ) */
   y?: number
   uppercase?: boolean
+  // ── 0.9.3: sửa hàng loạt cả phông, độ đậm, karaoke, đổ bóng, hiệu ứng vào / ra ──
+  fontFamily?: string
+  fontWeight?: number
+  /** màu từ đang nói (karaoke); null = tắt */
+  highlight?: string | null
+  /** đổ bóng chữ */
+  shadow?: boolean
+  /** hiệu ứng vào / ra (duration µs); null hoặc type 'none' = không có */
+  animIn?: { type: TextAnimationType; duration: number } | null
+  animOut?: { type: TextAnimationType; duration: number } | null
+  /** hiện dần từng từ / từng dòng; null = hiện cả câu */
+  reveal?: 'word' | 'line' | null
 }
+
+/** tên tiếng Việt các hiệu ứng chữ (dùng chung Inspector + Sửa hàng loạt) */
+export const TEXT_ANIM_OPTIONS: { value: TextAnimationType; label: string }[] = [
+  { value: 'none', label: 'Không' },
+  { value: 'fade', label: 'Mờ dần' },
+  { value: 'slide-up', label: 'Trượt lên' },
+  { value: 'slide-down', label: 'Trượt xuống' },
+  { value: 'pop', label: 'Bật nảy (pop)' },
+  { value: 'typewriter', label: 'Đánh máy' },
+]
+
+const SHADOW = { color: 'rgba(0,0,0,0.45)', blur: 8, offsetX: 0, offsetY: 3 }
+
+/** hiệu ứng không dài quá nửa clip (phụ đề từng cụm chỉ ~0,6 s) */
+const fitAnim = (a: { type: TextAnimationType; duration: number }, clipDur: number): { type: TextAnimationType; duration: number } => ({
+  type: a.type,
+  duration: Math.max(sec(0.06), Math.min(a.duration, Math.round(clipDur * 0.5))),
+})
+
+/** KIỂU NHANH cho cả nhóm chữ (bấm một lần đổi phông, màu, viền, box, karaoke, hiệu ứng) */
+export interface TextPreset {
+  id: string
+  label: string
+  patch: TextStylePatch
+  /** để vẽ mẫu nhỏ trên nút */
+  sample: { color: string; stroke?: string; box?: string; hl?: string; upper: boolean }
+}
+
+const RED = '#E8302D'
+export const TEXT_PRESETS: TextPreset[] = [
+  {
+    id: 'red-white',
+    label: 'Đỏ viền trắng',
+    patch: { fontFamily: fontCssById('montserrat'), fontWeight: 900, color: RED, strokeColor: '#FFFFFF', strokeWidth: 8, box: false, uppercase: true, highlight: null, shadow: false, animIn: { type: 'pop', duration: sec(0.3) }, animOut: null },
+    sample: { color: RED, stroke: '#FFFFFF', upper: true },
+  },
+  {
+    id: 'white-black',
+    label: 'Trắng viền đen',
+    patch: { fontFamily: fontCssById('be-vietnam-pro'), fontWeight: 700, color: '#FFFFFF', strokeColor: '#000000', strokeWidth: 4, box: false, uppercase: false, highlight: null, shadow: true, animIn: { type: 'fade', duration: sec(0.18) }, animOut: null },
+    sample: { color: '#FFFFFF', stroke: '#000000', upper: false },
+  },
+  {
+    id: 'karaoke-yellow',
+    label: 'Karaoke vàng',
+    patch: { fontFamily: fontCssById('montserrat'), fontWeight: 900, color: '#FFFFFF', strokeColor: '#000000', strokeWidth: 7, box: false, uppercase: true, highlight: '#FFE14D', shadow: true, animIn: { type: 'pop', duration: sec(0.25) }, animOut: null },
+    sample: { color: '#FFFFFF', stroke: '#000000', hl: '#FFE14D', upper: true },
+  },
+  {
+    id: 'gossip',
+    label: 'Hóng biến',
+    patch: { fontFamily: fontCssById('montserrat'), fontWeight: 900, color: '#FFFFFF', strokeColor: '#000000', strokeWidth: 9, box: false, uppercase: true, highlight: '#FF2A2A', shadow: true, animIn: { type: 'pop', duration: sec(0.3) }, animOut: null },
+    sample: { color: '#FFFFFF', stroke: '#000000', hl: '#FF2A2A', upper: true },
+  },
+  {
+    id: 'yellow-bold',
+    label: 'Vàng nổi',
+    patch: { fontFamily: fontCssById('montserrat'), fontWeight: 900, color: '#FFD400', strokeColor: '#000000', strokeWidth: 7, box: false, uppercase: true, highlight: null, shadow: true, animIn: { type: 'slide-up', duration: sec(0.25) }, animOut: { type: 'fade', duration: sec(0.15) } },
+    sample: { color: '#FFD400', stroke: '#000000', upper: true },
+  },
+  {
+    id: 'black-box',
+    label: 'Box đen',
+    patch: { fontFamily: fontCssById('be-vietnam-pro'), fontWeight: 700, color: '#FFFFFF', strokeWidth: 0, box: true, boxColor: '#111111', uppercase: false, highlight: null, shadow: false, animIn: { type: 'fade', duration: sec(0.18) }, animOut: { type: 'fade', duration: sec(0.15) } },
+    sample: { color: '#FFFFFF', box: '#111111', upper: false },
+  },
+  {
+    id: 'red-box',
+    label: 'Box đỏ',
+    patch: { fontFamily: fontCssById('montserrat'), fontWeight: 900, color: '#FFFFFF', strokeWidth: 0, box: true, boxColor: '#E11D2E', uppercase: true, highlight: null, shadow: false, animIn: { type: 'pop', duration: sec(0.25) }, animOut: null },
+    sample: { color: '#FFFFFF', box: '#E11D2E', upper: true },
+  },
+]
 
 /** màu box mặc định khi bật box cho chữ chưa có box */
 export const DEFAULT_BOX = '#E11D2E'
@@ -66,6 +153,24 @@ export function restyleTexts(p: Project, ids: ReadonlySet<string>, patch: TextSt
       if (patch.fontSize) st.fontSize = Math.max(8, Math.min(400, Math.round(patch.fontSize)))
       if (patch.uppercase !== undefined) st.uppercase = patch.uppercase
       if (patch.y !== undefined) c.transform = { ...c.transform, y: Math.max(0, Math.min(1, Math.round(patch.y * 1000) / 1000)) }
+      if (patch.fontFamily) st.fontFamily = patch.fontFamily
+      if (patch.fontWeight) st.fontWeight = Math.max(100, Math.min(900, Math.round(patch.fontWeight / 100) * 100))
+      if (patch.highlight === null) delete st.highlight
+      else if (patch.highlight) st.highlight = { color: patch.highlight }
+      if (patch.shadow === false) delete st.shadow
+      else if (patch.shadow === true && !st.shadow) st.shadow = { ...SHADOW }
+      if (patch.animIn !== undefined) {
+        if (!patch.animIn || patch.animIn.type === 'none') delete c.animationIn
+        else c.animationIn = fitAnim(patch.animIn, c.duration)
+      }
+      if (patch.animOut !== undefined) {
+        if (!patch.animOut || patch.animOut.type === 'none') delete c.animationOut
+        else c.animationOut = fitAnim(patch.animOut, c.duration)
+      }
+      if (patch.reveal !== undefined) {
+        if (patch.reveal) c.reveal = { unit: patch.reveal }
+        else delete c.reveal
+      }
       if (c.ai?.generated) c.ai = { ...c.ai, userModified: true }
       n++
     }

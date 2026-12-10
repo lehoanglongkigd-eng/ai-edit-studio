@@ -22,7 +22,7 @@ import {
   type VideoClip,
 } from '../schema/project'
 import { clamp, frameUs } from '../time'
-import { createAudioClip, createEffectClip, createImageClip, createTrack, createVideoClip } from './factory'
+import { createAudioClip, createEffectClip, createImageClip, createTrack, createVideoClip, defaultTransform } from './factory'
 import { shiftKeyframes } from './keyframes'
 
 export const clipEnd = (c: { start: number; duration: number }): number => c.start + c.duration
@@ -385,11 +385,23 @@ export function insertMedia(p: Project, asset: Asset, at: number, preferredTrack
   return clip
 }
 
+/** tuỳ chọn khi thay media (hộp «Thay thế clip» kiểu CapCut) */
+export interface ReplaceOpts {
+  /** điểm vào trong file mới (µs) — đoạn người dùng chọn trên dải khung hình; tự kẹp để đủ dài cho clip */
+  sourceIn?: number
+  /**
+   * true  = giữ mọi hiệu ứng của clip gốc (vị trí / zoom, màu, chuyển cảnh, keyframe, chuyển động, Ken Burns, âm lượng)
+   * false = clip mới «sạch»: khung mặc định, không màu, không keyframe, không chuyển cảnh
+   * bỏ trống = như cũ (giữ vị trí, màu, chuyển cảnh; bỏ keyframe)
+   */
+  keepEffects?: boolean
+}
+
 /**
  * Thay media cho clip nhưng GIỮ NGUYÊN vị trí & thời lượng (không làm lệch nhịp với voice).
  * Nếu nguồn mới ngắn hơn → giữ khung cuối và đánh dấu cần xem lại.
  */
-export function replaceClipMedia(p: Project, clipId: string, asset: Asset): void {
+export function replaceClipMedia(p: Project, clipId: string, asset: Asset, opts: ReplaceOpts = {}): void {
   const ref = findClip(p, clipId)
   if (!ref || ref.track.locked) return
   const old = ref.clip
@@ -398,14 +410,15 @@ export function replaceClipMedia(p: Project, clipId: string, asset: Asset): void
     if (old.type === 'audio' && a.kind === 'audio') {
       old.assetId = a.id
       old.name = a.name
-      old.sourceIn = 0
       const limit = a.meta.duration ? a.meta.duration / old.speed : old.duration
       old.duration = Math.max(1, Math.round(Math.min(old.duration, limit)))
+      old.sourceIn = clampSourceIn(opts.sourceIn ?? 0, a.meta.duration, old.duration * old.speed)
       markUserModified(old)
     }
     return
   }
   if (a.kind === 'audio') return
+  const keep = opts.keepEffects
   const common = {
     id: old.id,
     start: old.start,
@@ -415,22 +428,39 @@ export function replaceClipMedia(p: Project, clipId: string, asset: Asset): void
     assetId: a.id,
     name: a.name,
     fit: old.fit,
-    transform: old.transform,
-    formatOverrides: old.formatOverrides,
-    color: old.color,
-    transitionIn: old.transitionIn,
+    transform: keep === false ? defaultTransform() : old.transform,
+    formatOverrides: keep === false ? undefined : old.formatOverrides,
+    color: keep === false ? undefined : old.color,
+    transitionIn: keep === false ? undefined : old.transitionIn,
+    ...(keep ? { keyframes: old.keyframes, motion: old.motion } : {}),
     ai: old.ai ? { ...old.ai, userModified: true, needsReview: false } : undefined,
   }
   let next: Clip
   if (a.kind === 'video') {
-    const v: VideoClip = { ...common, type: 'video', sourceIn: 0, speed: 1, volume: 1, muted: old.type === 'video' ? old.muted : true }
-    if (a.meta.duration && a.meta.duration < old.duration && v.ai) v.ai.needsReview = true
+    const sourceIn = clampSourceIn(opts.sourceIn ?? 0, a.meta.duration, old.duration)
+    const v: VideoClip = {
+      ...common,
+      type: 'video',
+      sourceIn,
+      speed: 1,
+      volume: keep && old.type === 'video' ? old.volume : 1,
+      muted: old.type === 'video' ? old.muted : true,
+      ...(keep && old.type === 'video' && old.audioFx ? { audioFx: old.audioFx } : {}),
+      ...(keep && old.kenBurns ? { kenBurns: old.kenBurns } : {}),
+    }
+    if (a.meta.duration && a.meta.duration - sourceIn < old.duration && v.ai) v.ai.needsReview = true
     next = v
   } else {
-    next = { ...common, type: 'image', kenBurns: old.kenBurns } satisfies ImageClip
+    next = { ...common, type: 'image', kenBurns: keep === false ? undefined : old.kenBurns } satisfies ImageClip
   }
   for (const k of Object.keys(next) as (keyof Clip)[]) if (next[k] === undefined) delete next[k]
   ref.track.clips[ref.index] = next
+}
+
+/** điểm vào hợp lệ: ≥ 0 và để đủ `need` µs phía sau (file ngắn hơn clip → 0) */
+export function clampSourceIn(sourceIn: number, fileDur: number | undefined, need: number): number {
+  const maxIn = fileDur ? Math.max(0, fileDur - need) : sourceIn
+  return Math.max(0, Math.round(Math.min(sourceIn, maxIn)))
 }
 
 /** Đổi tỉ lệ khung hình 16:9 ⇄ 9:16, tự đặt lại vị trí phụ đề/tiêu đề theo vùng an toàn */

@@ -1,15 +1,35 @@
 /**
- * SỬA HÀNG LOẠT: lọc theo nhóm (phụ đề / chữ AI & tít / box tin tức) → đổi kiểu chung một lần (bật / tắt box, màu,
- * viền, cỡ chữ, vị trí dọc, in hoa); tìm & thay chính tả; sửa chữ từng dòng, bấm mốc giờ để nhảy tới.
+ * SỬA HÀNG LOẠT: lọc theo nhóm (phụ đề / chữ AI & tít / box tin tức) → đổi kiểu chung một lần: kiểu nhanh (bấm là đổi
+ * cả phông, màu, viền, box, karaoke, hiệu ứng), phông, độ đậm, box, màu, viền, đổ bóng, karaoke, cỡ chữ, vị trí dọc,
+ * hiệu ứng vào / ra, hiện từng từ; «Xem thử» phát đoạn chữ đầu; tìm & thay chính tả; sửa chữ từng dòng.
  */
-import { Replace, SpellCheck } from 'lucide-react'
+import { Play, Replace, SpellCheck } from 'lucide-react'
 import { useMemo, useState } from 'react'
-import type { TextClip } from '@shared/schema/project'
-import { formatClock } from '@shared/time'
+import { findFont, nearestWeight } from '@shared/fonts'
+import type { TextAnimationType, TextClip } from '@shared/schema/project'
+import { formatClock, sec } from '@shared/time'
 import { findClip } from '@shared/timeline/ops'
-import { countMatches, DEFAULT_BOX, findPattern, replaceAllText, restyleTexts, setClipText, textItems, type TextGroup, type TextStylePatch } from '@shared/timeline/text-fix'
+import { countMatches, DEFAULT_BOX, findPattern, replaceAllText, restyleTexts, setClipText, TEXT_ANIM_OPTIONS, TEXT_PRESETS, textItems, type TextGroup, type TextPreset, type TextStylePatch } from '@shared/timeline/text-fix'
 import { editor, useEditor } from '../store/editor'
-import { ColorField, Modal, Segmented, Slider, Toggle } from './ui'
+import { FontPicker } from './FontPicker'
+import { ColorField, Modal, Segmented, Select, Slider, Toggle, secs } from './ui'
+
+const WEIGHT_LABEL: Record<number, string> = { 400: 'Thường', 500: 'Vừa', 600: 'Hơi đậm', 700: 'Đậm', 800: 'Rất đậm', 900: 'Đậm nhất' }
+
+/** nút kiểu nhanh — vẽ chữ mẫu đúng màu / viền / box */
+function PresetChip({ p, onClick }: { p: TextPreset; onClick: () => void }) {
+  const s = p.sample
+  const stroke = s.stroke ? `-1.5px -1.5px 0 ${s.stroke}, 1.5px -1.5px 0 ${s.stroke}, -1.5px 1.5px 0 ${s.stroke}, 1.5px 1.5px 0 ${s.stroke}` : undefined
+  return (
+    <button className="tf-preset" onClick={onClick} title={`Áp kiểu «${p.label}» cho cả nhóm (⌘Z để hoàn tác)`}>
+      <span className="tf-preset-demo" style={{ background: s.box ?? undefined }}>
+        <b style={{ color: s.color, textShadow: stroke, textTransform: s.upper ? 'uppercase' : undefined }}>Chữ</b>
+        {s.hl && <b style={{ color: s.hl, textShadow: stroke, textTransform: s.upper ? 'uppercase' : undefined, marginLeft: 5 }}>mẫu</b>}
+      </span>
+      <span className="tf-preset-name">{p.label}</span>
+    </button>
+  )
+}
 
 const KIND: Record<TextClip['kind'], string> = { subtitle: 'Phụ đề', title: 'Tít', caption: 'Chữ', 'lower-third': 'Tên' }
 const GROUP: Record<TextGroup, string> = { subtitle: 'Phụ đề', text: 'Chữ AI & tít', newsbox: 'Box tin tức' }
@@ -57,6 +77,19 @@ export function TextFixDialog() {
     editor().setPlayhead(start)
     editor().select([id])
   }
+  /** phát thử từ dòng đầu của nhóm (lùi 0,3 s để thấy hiệu ứng vào) */
+  const preview = (): void => {
+    const x = inGroup[0]
+    if (!x) return
+    editor().setPlaying(false)
+    editor().setPlayhead(Math.max(0, x.start - sec(0.3)))
+    editor().setPlaying(true)
+  }
+  const anim = (which: 'in' | 'out', type: TextAnimationType, duration?: number): void => {
+    const cur = which === 'in' ? first?.animationIn : first?.animationOut
+    const dur = duration ?? cur?.duration ?? sec(which === 'in' ? 0.25 : 0.18)
+    restyle(which === 'in' ? 'Hiệu ứng vào hàng loạt' : 'Hiệu ứng ra hàng loạt', which === 'in' ? { animIn: type === 'none' ? null : { type, duration: dur } } : { animOut: type === 'none' ? null : { type, duration: dur } }, `anim-${which}${duration !== undefined ? '-t' : ''}`)
+  }
   const st = first?.style
   const filters: { value: Filter; label: string }[] = [
     { value: 'all', label: `Tất cả (${items.length})` },
@@ -84,8 +117,27 @@ export function TextFixDialog() {
             <span className="hint" style={{ margin: '0 0 0 8px' }}>
               đang hiện kiểu của dòng đầu · đổi ô nào thì mọi dòng đổi ô đó · ⌘Z để hoàn tác
             </span>
+            <button className="btn sm" style={{ marginLeft: 'auto' }} onClick={preview} title="Phát từ dòng đầu của nhóm để xem cỡ chữ và hiệu ứng trên trình phát">
+              <Play size={12} /> Xem thử
+            </button>
+          </div>
+          <div className="tf-presets">
+            {TEXT_PRESETS.map((p) => (
+              <PresetChip key={p.id} p={p} onClick={() => restyle(`Kiểu «${p.label}» hàng loạt`, p.patch, `preset-${p.id}`)} />
+            ))}
           </div>
           <div className="tf-style-grid">
+            <label>Phông</label>
+            <div className="tf-cell">
+              <div style={{ flex: 1, minWidth: 180 }}>
+                <FontPicker value={st.fontFamily} onChange={(v) => restyle('Đổi phông hàng loạt', { fontFamily: v }, 'font')} />
+              </div>
+              <Select
+                value={String(nearestWeight(findFont(st.fontFamily), st.fontWeight))}
+                onChange={(v) => restyle('Đổi độ đậm hàng loạt', { fontWeight: Number(v) }, 'weight')}
+                options={(findFont(st.fontFamily)?.weights ?? [400, 500, 600, 700, 800, 900]).map((w) => ({ value: String(w), label: WEIGHT_LABEL[w] ?? String(w) }))}
+              />
+            </div>
             <label>Box nền</label>
             <div className="tf-cell">
               <Toggle checked={Boolean(st.background)} onChange={(v) => restyle(v ? 'Bật box chữ hàng loạt' : 'Tắt box chữ hàng loạt', { box: v, ...(v ? { boxColor: st.background?.color ?? DEFAULT_BOX } : {}) }, 'box')} label={st.background ? 'Bật' : 'Tắt'} />
@@ -103,11 +155,48 @@ export function TextFixDialog() {
                 <Slider value={st.stroke?.width ?? 0} min={0} max={20} step={1} format={(v) => `${Math.round(v)}`} onChange={(v) => restyle('Đổi độ dày viền hàng loạt', { strokeWidth: v }, 'strokeWidth')} />
               </div>
             </div>
+            <label>Karaoke</label>
+            <div className="tf-cell">
+              <Toggle checked={Boolean(st.highlight)} onChange={(v) => restyle(v ? 'Bật karaoke hàng loạt' : 'Tắt karaoke hàng loạt', { highlight: v ? (st.highlight?.color ?? '#FFE14D') : null }, 'hl')} label={st.highlight ? 'Từ đang nói đổi màu' : 'Tắt'} />
+              {st.highlight && <ColorField value={st.highlight.color} onChange={(v) => restyle('Đổi màu karaoke hàng loạt', { highlight: v }, 'hlColor')} />}
+              <Toggle checked={Boolean(st.shadow)} onChange={(v) => restyle(v ? 'Bật đổ bóng hàng loạt' : 'Tắt đổ bóng hàng loạt', { shadow: v }, 'shadow')} label="Đổ bóng" />
+            </div>
             <label>Cỡ chữ</label>
             <Slider value={st.fontSize} min={16} max={160} step={1} format={(v) => `${Math.round(v)}`} onChange={(v) => restyle('Đổi cỡ chữ hàng loạt', { fontSize: v }, 'size')} />
             <label>Vị trí dọc</label>
             <Slider value={first.transform.y} min={0.05} max={0.95} step={0.005} format={(v) => `${Math.round(v * 1000) / 10}%`} parse={(s) => Number(s) / 100} onChange={(v) => restyle('Dời chữ hàng loạt', { y: v }, 'y')} />
+            <label>Hiệu ứng vào</label>
+            <div className="tf-cell">
+              <Select<TextAnimationType> value={first.animationIn?.type ?? 'none'} options={TEXT_ANIM_OPTIONS} onChange={(v) => anim('in', v)} />
+              {first.animationIn && (
+                <div style={{ flex: 1, minWidth: 140 }}>
+                  <Slider value={first.animationIn.duration / 1e6} min={0.1} max={1.5} step={0.05} format={secs} onChange={(v) => anim('in', first.animationIn!.type, sec(v))} />
+                </div>
+              )}
+            </div>
+            <label>Hiệu ứng ra</label>
+            <div className="tf-cell">
+              <Select<TextAnimationType> value={first.animationOut?.type ?? 'none'} options={TEXT_ANIM_OPTIONS} onChange={(v) => anim('out', v)} />
+              {first.animationOut && (
+                <div style={{ flex: 1, minWidth: 140 }}>
+                  <Slider value={first.animationOut.duration / 1e6} min={0.1} max={1.5} step={0.05} format={secs} onChange={(v) => anim('out', first.animationOut!.type, sec(v))} />
+                </div>
+              )}
+            </div>
+            <label>Hiện dần</label>
+            <div className="tf-cell">
+              <Segmented<'none' | 'word' | 'line'>
+                value={first.reveal?.unit === 'word' || first.reveal?.unit === 'line' ? first.reveal.unit : 'none'}
+                onChange={(v) => restyle('Hiện dần hàng loạt', { reveal: v === 'none' ? null : v }, 'reveal')}
+                options={[
+                  { value: 'none', label: 'Cả câu' },
+                  { value: 'word', label: 'Từng từ' },
+                  { value: 'line', label: 'Từng dòng' },
+                ]}
+              />
+            </div>
           </div>
+          <div className="hint" style={{ marginTop: 6 }}>Hiệu ứng tự ngắn lại nếu dài quá nửa dòng chữ (phụ đề từng cụm chỉ dài khoảng nửa giây).</div>
         </div>
       )}
       <div className="tf-bar">

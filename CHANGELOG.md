@@ -3,6 +3,32 @@
 Mỗi lần phát hành, thêm một mục `## [x.y.z] — ngày` ở trên cùng. Nội dung mục đó được đăng làm
 ghi chú phát hành trên GitHub và hiện trong app của người dùng ("Có gì mới").
 
+## [0.9.3] — 2026-12-10
+**Sửa hàng loạt chữ từ cỡ chữ tới hiệu ứng, thay thế clip kiểu CapCut, xem trước video trong bảng Media, kéo đầu phát ở bất cứ đâu, nhạc nền tự lưu vào app, SFX sinh động hơn.**
+
+- **Sửa hàng loạt chữ / phụ đề**:
+  - **Kiểu nhanh**: Đỏ viền trắng · Trắng viền đen · Karaoke vàng · Hóng biến · Vàng nổi · Box đen · Box đỏ. Bấm một lần là đổi cả nhóm: phông, độ đậm, màu, viền, box, karaoke, hiệu ứng.
+  - Ô mới: **phông**, **độ đậm**, **karaoke** (từ đang nói đổi màu, chọn màu), **đổ bóng**, **hiệu ứng vào / ra** (mờ dần, trượt lên, trượt xuống, bật nảy, đánh máy) kèm thời lượng, **hiện dần** từng từ / từng dòng.
+  - Hiệu ứng tự ngắn lại nếu dài quá nửa dòng chữ (phụ đề từng cụm chỉ dài khoảng nửa giây).
+  - Nút **Xem thử** phát từ dòng đầu của nhóm để xem ngay trên trình phát.
+- **Thay thế clip kiểu CapCut**:
+  - Kéo media từ bảng Media hoặc từ Finder **thả đè lên clip** trên timeline: clip sáng lên «Thả để thay thế» (giữ ⌥ khi thả để chèn như cũ).
+  - Hộp **Thay thế**: xem trước file mới, dải khung hình, khung chọn dài đúng bằng clip (kéo để chọn đoạn dùng), «Phát đoạn chọn».
+  - Ô **«Giữ hiệu ứng của clip gốc»** giữ vị trí / zoom, màu, chuyển cảnh, keyframe, chuyển động, âm lượng. Bỏ chọn thì clip mới sạch.
+  - Vị trí và độ dài clip trên timeline không đổi. File mới ngắn hơn clip thì app báo trước.
+  - Chuột phải → «Thay thế clip…» và nút «Thay media…» trong bảng bên phải cũng mở hộp này.
+- **Xem trước video trong bảng Media**:
+  - Rê chuột ngang trên thẻ video để tua xem trước (dùng bản proxy nếu có).
+  - Nút **xem** trên thẻ: xem có tiếng, tua bằng dải khung hình, «Chèn tại đầu phát» hoặc «Thay clip đang chọn».
+- **Kéo đầu phát ở bất cứ đâu** (như CapCut): bấm vùng trống của mọi hàng hoặc vùng dưới các hàng để đầu phát nhảy tới đó, kéo tiếp để tua; nắm đường đầu phát ở bất cứ đâu theo chiều dọc để kéo. Kéo sát mép thì timeline tự cuộn.
+- **Nhạc nền tự lưu vào app**:
+  - Nhạc nền bạn nhập vào dự án (từ Finder, bảng Media, thư viện nhạc) được chép vào **Kho nhạc của app** (thư mục «Nhạc đã nhập»). Dự án khác và Mẫu nhanh dùng lại được.
+  - Tab Âm thanh có mục **Kho nhạc của app**: nghe thử, thêm vào timeline tại đầu phát, bỏ khỏi kho (vào Thùng rác), mở thư mục kho, tìm bài.
+  - Tắt được bằng ô «Tự lưu nhạc nền đã nhập vào kho». Bài trùng không chép lại.
+- **SFX sinh động hơn**:
+  - Tab SFX có nút **«Rải SFX cho sinh động»** với 3 mức Nhẹ / Vừa / Sôi động: tiếng chuyển cảnh hợp kiểu chuyển cảnh (zoom → zoom vèo, glitch → glitch, trượt → vuốt…) và xoay vòng nhiều tiếng, pop khi chữ / sticker hiện. Mức Sôi động thêm riser dâng lên và tiếng nện ở cao trào. Chỗ đã có SFX thì bỏ qua.
+  - Mẫu nhanh dùng nhiều tiếng hơn: tiếng vút ở điểm cắt (whoosh, vuốt, whoosh kép, zoom vèo xoay vòng theo từng video), tiếng khi chữ hiện thay đổi (swoosh, pop, bong bóng), pop khi chữ tóm ý bật ra, riser nhỏ dẫn từ hook vào thân. Ghi chú «ít hiệu ứng» vẫn giữ tối giản.
+
 ## [0.9.2] — 2026-12-10
 **Sửa lỗi bản Mac chip Apple báo «Không tìm thấy FFmpeg».**
 

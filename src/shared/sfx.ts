@@ -166,3 +166,113 @@ export function sfxCuePoints(p: Project, kind: 'cuts' | 'stickers', onlyTransiti
   }
   return [...out].sort((a, b) => a - b)
 }
+
+// ───────── (0.9.3) RẢI SFX TỰ ĐỘNG cho sinh động ─────────
+
+export type SfxLevel = 'light' | 'normal' | 'lively'
+export const SFX_LEVEL_LABEL: Record<SfxLevel, string> = { light: 'Nhẹ', normal: 'Vừa', lively: 'Sôi động' }
+
+export interface SfxCue {
+  /** id SFX dựng sẵn */
+  id: string
+  /** lúc bắt đầu đặt clip (µs) — whoosh lùi sớm nửa tiếng để "vút" trùng điểm cắt, riser kết thúc đúng điểm */
+  at: number
+  /** mốc sự kiện (điểm cắt / chữ hiện) */
+  anchor: number
+  volume: number
+  why: string
+}
+
+/** tiếng chuyển cảnh theo kiểu chuyển cảnh (zoom → zoom vèo, glitch → glitch, trượt / quét → vuốt…) */
+function cutSoundFor(tr: string | undefined): string | null {
+  if (!tr || tr === 'none') return null
+  if (tr.startsWith('zoom') || tr === 'pop-in') return 'zoom'
+  if (tr === 'glitch' || tr === 'shake') return 'glitch'
+  if (tr.startsWith('flash') || tr === 'burn') return 'shutter'
+  if (tr.startsWith('whip') || tr.startsWith('push')) return 'swoosh'
+  if (tr.startsWith('slide') || tr.startsWith('wipe')) return 'swipe'
+  if (tr.startsWith('spin') || tr === 'twirl') return 'whoosh-double'
+  return null
+}
+
+const CUT_ROT = ['whoosh', 'swipe', 'whoosh-double', 'swoosh', 'zoom']
+const TEXT_ROT = ['pop', 'bubble', 'swoosh', 'tap', 'pop']
+const STICKER_ROT = ['pop', 'boing', 'sparkle', 'bubble']
+/** tiếng "vút" — đặt sao cho giữa tiếng trùng điểm cắt */
+const CENTERED = new Set(['whoosh', 'swoosh', 'whoosh-double', 'swipe', 'zoom', 'glitch'])
+
+/**
+ * Kế hoạch rải SFX cho cả dự án: chuyển cảnh trên track chính (tiếng hợp kiểu chuyển cảnh, xoay vòng nhiều tiếng
+ * khác nhau cho đỡ nhàm), chữ / tít hiện ra (pop, bubble…), sticker; mức «Sôi động» thêm riser dâng lên cao trào +
+ * tiếng nện ở điểm cắt cao trào. Các tiếng cách nhau ≥ 0,3 s, bỏ chỗ đã có SFX sẵn → bấm lại không bị chồng.
+ */
+export function planLivelySfx(p: Project, level: SfxLevel): SfxCue[] {
+  const mult = level === 'light' ? 0.8 : level === 'lively' ? 1.15 : 1
+  const cand: (SfxCue & { prio: number })[] = []
+  const push = (id: string, anchor: number, volume: number, why: string, prio: number): void => {
+    const def = sfxDef(id)
+    if (!def) return
+    const d = Math.round(def.dur * 1e6)
+    const at = ENDS_AT.has(id) ? anchor - d : CENTERED.has(id) ? anchor - Math.round(d / 2) : anchor
+    if (at < 0) return
+    cand.push({ id, at, anchor, volume: Math.round(Math.min(1.4, volume * mult) * 100) / 100, why, prio })
+  }
+  let end = 0
+  for (const t of p.tracks) for (const c of t.clips) end = Math.max(end, c.start + c.duration)
+
+  // 1) điểm cắt trên track chính
+  const main = p.tracks.find((t) => t.type === 'video' && t.role === 'main')
+  const cuts = (main?.clips ?? []).filter((c) => c.enabled && c.start > 0 && (c.type === 'video' || c.type === 'image')).sort((a, b) => a.start - b.start)
+  cuts.forEach((c, i) => {
+    const tr = c.type === 'video' || c.type === 'image' ? c.transitionIn?.type : undefined
+    const matched = cutSoundFor(tr)
+    // Nhẹ: chỗ có chuyển cảnh + cách 1 điểm cắt thường; Vừa / Sôi động: mọi điểm cắt
+    if (level === 'light' && !matched && i % 2 === 1) return
+    push(matched ?? CUT_ROT[i % CUT_ROT.length], c.start, matched ? 0.6 : 0.5, 'chuyển cảnh', 3)
+  })
+
+  // 2) chữ / tít hiện ra (không tính phụ đề chạy theo lời)
+  const texts = p.tracks
+    .filter((t) => t.type === 'text')
+    .flatMap((t) => t.clips)
+    .filter((c) => c.type === 'text' && c.enabled && c.kind !== 'subtitle' && (level !== 'light' || c.kind === 'title'))
+    .map((c) => c.start)
+    .sort((a, b) => a - b)
+  const textAt = [...new Set(texts)]
+  textAt.forEach((t, i) => push(TEXT_ROT[i % TEXT_ROT.length], t, 0.55, 'chữ hiện', 2))
+
+  // 3) sticker
+  const stickers = p.tracks.filter((t) => t.role === 'sticker').flatMap((t) => t.clips.filter((c) => c.enabled).map((c) => c.start))
+  ;[...new Set(stickers)].sort((a, b) => a - b).forEach((t, i) => push(STICKER_ROT[i % STICKER_ROT.length], t, 0.6, 'sticker', 2))
+
+  // 4) Sôi động: riser dâng tới điểm cắt cao trào (điểm cắt cuối trong 40% cuối video) + tiếng nện
+  if (level === 'lively' && end >= 8e6) {
+    const peak = [...cuts].reverse().find((c) => c.start >= end * 0.6 && c.start <= end - 1e6)
+    if (peak) {
+      push('riser-short', peak.start, 0.45, 'dâng lên cao trào', 4)
+      push('hit', peak.start, 0.6, 'nện ở cao trào', 4)
+    }
+  }
+
+  // SFX đã có sẵn trên timeline → không đặt chồng lên
+  const existing = p.tracks
+    .filter((t) => t.type === 'audio' && t.role === 'sfx')
+    .flatMap((t) => t.clips.map((c) => [c.start, c.start + c.duration] as const))
+  // có SFX bắt đầu ngay quanh mốc (whoosh lùi sớm ≤ 0,4 s) hoặc kết thúc đúng mốc (riser)
+  const busy = (x: number): boolean => existing.some(([a, b]) => (x - a > -150_000 && x - a < 400_000) || Math.abs(b - x) < 100_000)
+  const out: SfxCue[] = []
+  const taken: number[] = []
+  for (const c of [...cand].sort((a, b) => b.prio - a.prio || a.anchor - b.anchor)) {
+    if (busy(c.anchor)) continue
+    // cùng mốc riser + nện cao trào thì đặt cả hai; còn lại cách nhau ≥ 0,3 s
+    const near = taken.some((t) => Math.abs(t - c.anchor) < 300_000)
+    if (near && !(c.why.includes('cao trào') && out.some((o) => o.anchor === c.anchor && o.why.includes('cao trào')))) continue
+    taken.push(c.anchor)
+    const { prio: _p, ...cue } = c
+    void _p
+    out.push(cue)
+  }
+  return out.sort((a, b) => a.at - b.at)
+}
+
+const ENDS_AT = new Set(['riser', 'riser-short'])

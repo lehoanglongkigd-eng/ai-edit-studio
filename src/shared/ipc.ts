@@ -959,6 +959,10 @@ export interface StudioApi {
   musicLib: {
     list(refresh?: boolean): Promise<MusicLibInfo>
     setMood(path: string, mood: MusicMood | null): Promise<void>
+    /** (0.9.3) chép nhạc nền đã nhập vào Kho nhạc của app (thư mục «Nhạc đã nhập»); trùng thì bỏ qua */
+    save(paths: string[]): Promise<{ saved: string[]; known: string[] }>
+    /** (0.9.3) bỏ một bài khỏi Kho nhạc của app (chuyển vào Thùng rác, khôi phục được) */
+    remove(path: string): Promise<boolean>
   }
   /** Kết nối Claude (MCP) */
   control: {
@@ -1173,6 +1177,8 @@ export const IPC = {
   jobsReadScript: 'jobs:read-script',
   musicLibList: 'musiclib:list',
   musicLibSetMood: 'musiclib:set-mood',
+  musicLibSave: 'musiclib:save',
+  musicLibRemove: 'musiclib:remove',
   controlInfo: 'control:info',
   controlSetEnabled: 'control:set-enabled',
   controlInstall: 'control:install',

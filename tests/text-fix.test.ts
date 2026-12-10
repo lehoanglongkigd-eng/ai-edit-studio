@@ -5,7 +5,7 @@
 import { describe, expect, it } from 'vitest'
 import { createProject, createTextClip, createTrack } from '@shared/timeline/factory'
 import type { Project, TextClip } from '@shared/schema/project'
-import { countMatches, findPattern, replaceAllText, restyleTexts, setClipText, textItems } from '@shared/timeline/text-fix'
+import { countMatches, findPattern, replaceAllText, restyleTexts, setClipText, TEXT_PRESETS, textItems } from '@shared/timeline/text-fix'
 
 function world(): { p: Project; sub: TextClip; title: TextClip } {
   const p = createProject({ aspectRatio: '9:16' })
@@ -111,5 +111,46 @@ describe('sửa kiểu hàng loạt (0.9.1)', () => {
     // chỉ đổi độ dày → giữ màu viền
     restyleTexts(p, ids, { strokeWidth: 0 })
     expect(subs[0].style.stroke).toEqual({ color: '#FFFFFF', width: 0 })
+  })
+  it('0.9.3: phông, độ đậm, karaoke, đổ bóng, hiện từng từ cho cả nhóm', () => {
+    const { p, subs } = boxWorld()
+    const ids = new Set(subs.map((c) => c.id))
+    restyleTexts(p, ids, { fontFamily: "'Montserrat', sans-serif", fontWeight: 870, highlight: '#FFE14D', shadow: true, reveal: 'word' })
+    for (const c of subs) {
+      expect(c.style.fontFamily).toBe("'Montserrat', sans-serif")
+      expect(c.style.fontWeight).toBe(900)
+      expect(c.style.highlight).toEqual({ color: '#FFE14D' })
+      expect(c.style.shadow).toBeDefined()
+      expect(c.reveal).toEqual({ unit: 'word' })
+    }
+    restyleTexts(p, ids, { highlight: null, shadow: false, reveal: null })
+    expect(subs[0].style.highlight).toBeUndefined()
+    expect(subs[0].style.shadow).toBeUndefined()
+    expect(subs[0].reveal).toBeUndefined()
+  })
+
+  it('0.9.3: hiệu ứng vào / ra — không dài quá nửa dòng, «Không» thì xoá', () => {
+    const { p, subs } = boxWorld()
+    const ids = new Set(subs.map((c) => c.id))
+    const dur = subs[0].duration
+    restyleTexts(p, ids, { animIn: { type: 'pop', duration: 5_000_000 }, animOut: { type: 'fade', duration: 100_000 } })
+    expect(subs[0].animationIn).toEqual({ type: 'pop', duration: Math.round(dur * 0.5) })
+    expect(subs[0].animationOut).toEqual({ type: 'fade', duration: 100_000 })
+    restyleTexts(p, ids, { animIn: { type: 'none', duration: 0 }, animOut: null })
+    expect(subs[0].animationIn).toBeUndefined()
+    expect(subs[0].animationOut).toBeUndefined()
+  })
+
+  it('0.9.3: kiểu nhanh đổi cả bộ; «Box đen» bật box, «Đỏ viền trắng» tắt box', () => {
+    const { p, subs } = boxWorld()
+    const ids = new Set(subs.map((c) => c.id))
+    const by = (id: string) => TEXT_PRESETS.find((x) => x.id === id)!.patch
+    restyleTexts(p, ids, by('black-box'))
+    expect(subs[0].style.background?.color).toBe('#111111')
+    restyleTexts(p, ids, by('red-white'))
+    expect(subs[0].style).toMatchObject({ color: '#E8302D', stroke: { color: '#FFFFFF', width: 8 }, fontWeight: 900, uppercase: true })
+    expect(subs[0].style.background).toBeUndefined()
+    expect(subs[0].animationIn?.type).toBe('pop')
+    expect(new Set(TEXT_PRESETS.map((x) => x.id)).size).toBe(TEXT_PRESETS.length)
   })
 })

@@ -20,6 +20,8 @@ import { useThumb } from '../lib/media'
 import { editor, useEditor } from '../store/editor'
 import { TRANSITION_CATALOG } from '@shared/timeline/transitions'
 import { FontPicker } from './FontPicker'
+import { pickReplaceFile } from './MediaPreview'
+import { TEXT_ANIM_OPTIONS } from '@shared/timeline/text-fix'
 import { findFont, nearestWeight } from '@shared/fonts'
 
 const WEIGHT_LABEL: Record<number, string> = { 400: 'Thường', 500: 'Vừa', 600: 'Hơi đậm', 700: 'Đậm', 800: 'Rất đậm', 900: 'Đậm nhất' }
@@ -30,14 +32,7 @@ import type { CounterFormat } from '@shared/timeline/render-model'
 
 export const TRANSITIONS: { value: TransitionType; label: string }[] = TRANSITION_CATALOG.map((t) => ({ value: t.type, label: t.label }))
 
-const TEXT_ANIMS: { value: TextAnimationType; label: string }[] = [
-  { value: 'none', label: 'Không' },
-  { value: 'fade', label: 'Mờ dần' },
-  { value: 'slide-up', label: 'Trượt lên' },
-  { value: 'slide-down', label: 'Trượt xuống' },
-  { value: 'pop', label: 'Bật nảy (pop)' },
-  { value: 'typewriter', label: 'Đánh máy' },
-]
+const TEXT_ANIMS = TEXT_ANIM_OPTIONS
 
 const ORIGIN_LABEL: Record<string, { text: string; cls: string }> = {
   local: { text: 'Media có sẵn', cls: '' },
@@ -247,13 +242,7 @@ function VisualInspector({ clip, track, project }: { clip: VisualClip; track: Tr
   const origin = ORIGIN_LABEL[asset?.origin.type ?? 'local']
   const ar = project.settings.aspectRatio
 
-  const replaceFromFile = async (): Promise<void> => {
-    const files = await api.dialog.openFiles({ title: 'Chọn media thay thế', filters: [{ name: 'Video/Ảnh', extensions: ['mp4', 'mov', 'm4v', 'mkv', 'webm', 'jpg', 'jpeg', 'png', 'webp'] }] })
-    if (!files[0]) return
-    const [pr] = await api.media.probe(files)
-    if (!pr || pr.kind === 'audio') return editor().notify('File không phải video/ảnh', 'error')
-    apply('Thay media', (d) => replaceClipMedia(d, clip.id, assetFromProbe(pr.path, pr.kind, pr.meta)))
-  }
+  const replaceFromFile = (): Promise<void> => pickReplaceFile(clip.id)
   const generate = async (): Promise<void> => {
     const dir = projectDir()
     if (!dir) return editor().notify('Hãy lưu dự án trước để có thư mục chứa footage AI.', 'error')

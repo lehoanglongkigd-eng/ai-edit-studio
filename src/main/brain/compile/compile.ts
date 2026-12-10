@@ -545,8 +545,11 @@ export function compileEdl(input: CompileInput): CompileResult {
         if (!a) continue
         const len = a.meta.duration ?? sec(1)
         // riser kết thúc đúng điểm neo; whoosh vào sớm 0.3s cho "vút" trùng chỗ cắt; tiếng nện đặt đúng neo
-        const lead = ENDS_AT_ANCHOR.includes(fx.kind) ? len : fx.kind === 'whoosh' || fx.kind === 'swoosh' ? sec(0.3) : 0
-        const base = fx.kind === 'riser' || fx.kind === 'riser-short' ? 0.42 : fx.kind === 'whoosh' || fx.kind === 'swoosh' || fx.kind === 'pop' || fx.kind === 'ding' ? 0.5 : 0.7
+        // 0.9.3: whoosh kép / vuốt / zoom vèo đặt giữa tiếng trùng điểm cắt; pop / bubble / tap / lấp lánh nhẹ như pop
+        const centered = fx.kind === 'whoosh-double' || fx.kind === 'swipe' || fx.kind === 'zoom'
+        const lead = ENDS_AT_ANCHOR.includes(fx.kind) ? len : fx.kind === 'whoosh' || fx.kind === 'swoosh' ? sec(0.3) : centered ? Math.round(len / 2) : 0
+        const soft = fx.kind === 'whoosh' || fx.kind === 'swoosh' || fx.kind === 'pop' || fx.kind === 'ding' || centered || fx.kind === 'bubble' || fx.kind === 'tap' || fx.kind === 'sparkle'
+        const base = fx.kind === 'riser' || fx.kind === 'riser-short' ? 0.42 : soft ? 0.5 : 0.7
         sfxTrack.clips.push(createAudioClip(a, Math.max(0, at - lead), { volume: Math.min(1.5, base * (fx.gain ?? 1)), sceneId: sc.sceneId, ai: { generated: true, runId, reason: `SFX ${fx.kind}` } }))
       }
     }

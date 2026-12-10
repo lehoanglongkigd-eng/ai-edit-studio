@@ -101,10 +101,41 @@ export const EdlGraphicSchema = z.object({
 })
 export type EdlGraphic = z.infer<typeof EdlGraphicSchema>
 
-export const FxKindSchema = z.enum(['punch-in', 'flash', 'shake', 'whoosh', 'pop', 'swoosh', 'riser', 'riser-short', 'hit', 'boom', 'cine-hit', 'bass-drop', 'ding', 'punch', 'whoosh-deep', 'tape-stop', 'glitch', 'heartbeat', 'drum-roll'])
+export const FxKindSchema = z.enum([
+  'punch-in',
+  'flash',
+  'shake',
+  'whoosh',
+  'pop',
+  'swoosh',
+  'riser',
+  'riser-short',
+  'hit',
+  'boom',
+  'cine-hit',
+  'bass-drop',
+  'ding',
+  'punch',
+  'whoosh-deep',
+  'tape-stop',
+  'glitch',
+  'heartbeat',
+  'drum-roll',
+  // 0.9.3: thêm tiếng cho sinh động (xoay vòng ở điểm cắt / chữ hiện)
+  'whoosh-double',
+  'swipe',
+  'zoom',
+  'bubble',
+  'tap',
+  'sparkle',
+])
 export type FxKind = z.infer<typeof FxKindSchema>
 /** fx là tiếng (SFX) — id trùng id trong src/shared/sfx.ts */
-export const SOUND_FX: readonly FxKind[] = ['whoosh', 'pop', 'swoosh', 'riser', 'riser-short', 'hit', 'boom', 'cine-hit', 'bass-drop', 'ding', 'punch', 'whoosh-deep', 'tape-stop', 'glitch', 'heartbeat', 'drum-roll']
+export const SOUND_FX: readonly FxKind[] = ['whoosh', 'pop', 'swoosh', 'riser', 'riser-short', 'hit', 'boom', 'cine-hit', 'bass-drop', 'ding', 'punch', 'whoosh-deep', 'tape-stop', 'glitch', 'heartbeat', 'drum-roll', 'whoosh-double', 'swipe', 'zoom', 'bubble', 'tap', 'sparkle']
+/** (0.9.3) tiếng "vút" ở điểm cắt — xoay vòng cho đỡ nhàm (whoosh vẫn chiếm nửa) */
+export const CUT_SFX: readonly FxKind[] = ['whoosh', 'swipe', 'whoosh', 'whoosh-double', 'whoosh', 'zoom']
+/** (0.9.3) tiếng khi chữ hiện ra — xoay vòng */
+export const TEXT_SFX: readonly FxKind[] = ['swoosh', 'pop', 'swoosh', 'bubble']
 /** tiếng mở màn hook (Claude chọn theo không khí hook) */
 export const HOOK_SFX = ['hit', 'boom', 'cine-hit', 'bass-drop', 'whoosh-deep', 'tape-stop', 'glitch', 'heartbeat', 'drum-roll'] as const satisfies readonly FxKind[]
 export type HookSfx = (typeof HOOK_SFX)[number]

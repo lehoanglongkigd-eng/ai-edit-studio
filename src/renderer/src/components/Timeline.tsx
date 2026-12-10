@@ -59,6 +59,7 @@ import { keyframeTimes } from '@shared/timeline/keyframes'
 import { api, cleanError } from '../api'
 import { beatSyncAction, deleteSelected, detachAudioOf, duplicateSelected, freezeFrame, markReviewed, redoSceneAction, relinkFromFolder, replaceFromFile, splitSelected, toggleEnabled } from '../lib/actions'
 import { ContextMenu, type MenuItem } from './ContextMenu'
+import { canReplace, openReplace } from './MediaPreview'
 import { useThumb, useWaveform } from '../lib/media'
 import { editor, useEditor } from '../store/editor'
 import { IconButton } from './ui'
@@ -148,6 +149,8 @@ const ClipView = memo(function ClipView(props: {
   onPointerDown: (e: RPointerEvent, clip: Clip, track: Track, kind: DragState['kind']) => void
   onMenu: (e: React.MouseEvent, clip: Clip) => void
   onEditText: (e: React.MouseEvent, clip: Clip) => void
+  /** (0.9.3) đang kéo media đè lên clip này → thả để thay thế */
+  replaceOn?: boolean
 }) {
   const { clip, track, zoom, selected, asset, file, drag, offline } = props
   const thumb = useThumb(clip.type === 'video' || clip.type === 'image' ? asset : undefined, file)
@@ -166,7 +169,7 @@ const ClipView = memo(function ClipView(props: {
   const width = Math.max(3, (dur / 1e6) * zoom)
   const label =
     clip.type === 'text' ? clip.text.replace(/\n/g, ' ') : clip.type === 'effect' ? clip.name ?? clip.effect : clip.name ?? asset?.name ?? clip.type
-  const cls = ['clip', clipClass(track, clip), selected ? 'selected' : '', clip.ai?.needsReview ? 'review' : '', clip.enabled ? '' : 'disabled', offline ? 'offline' : ''].join(' ')
+  const cls = ['clip', clipClass(track, clip), selected ? 'selected' : '', clip.ai?.needsReview ? 'review' : '', clip.enabled ? '' : 'disabled', offline ? 'offline' : '', props.replaceOn ? 'drop-replace' : ''].join(' ')
   const kfTimes = selected ? keyframeTimes(clip) : []
   const volKf = (clip.type === 'audio' || clip.type === 'video') && clip.keyframes?.volume?.length ? clip.keyframes.volume : null
   const trType = clip.type === 'video' || clip.type === 'image' ? clip.transitionIn?.type : undefined
@@ -192,6 +195,7 @@ const ClipView = memo(function ClipView(props: {
       </div>
       {hasTr && <div className="tr-mark" title={`Chuyển cảnh: ${trType}`} />}
       {offline && <div className="offline-tag">Thiếu media</div>}
+      {props.replaceOn && <div className="replace-tag">Thả để thay thế{width > 150 ? ' · giữ ⌥ để chèn' : ''}</div>}
       {volKf && (
         <svg className="vol-curve" viewBox={`0 0 ${Math.max(1, (dur / 1e6) * zoom)} 100`} preserveAspectRatio="none">
           <polyline
@@ -276,7 +280,7 @@ function Ruler({ zoom, width, onSeek }: { zoom: number; width: number; onSeek: (
   )
 }
 
-function PlayheadLine({ zoom, scrollRef }: { zoom: number; scrollRef: React.RefObject<HTMLDivElement | null> }) {
+function PlayheadLine({ zoom, scrollRef, onGrab }: { zoom: number; scrollRef: React.RefObject<HTMLDivElement | null>; onGrab: (e: RPointerEvent<HTMLElement>) => void }) {
   const t = useEditor((s) => s.playhead)
   const playing = useEditor((s) => s.playing)
   const x = HEAD_W + (t / 1e6) * zoom
@@ -285,7 +289,12 @@ function PlayheadLine({ zoom, scrollRef }: { zoom: number; scrollRef: React.RefO
     if (!el || !playing) return
     if (x > el.scrollLeft + el.clientWidth - 60) el.scrollLeft = x - HEAD_W - 80
   }, [x, playing, scrollRef])
-  return <div className="playhead" style={{ left: x }} />
+  return (
+    <div className="playhead" style={{ left: x }}>
+      {/* (0.9.3) nắm đầu phát ở bất cứ đâu trên đường dọc để kéo (như CapCut) */}
+      <div className="playhead-grab" title="Kéo để tua" onPointerDown={onGrab} />
+    </div>
+  )
 }
 
 export function Timeline() {
@@ -310,6 +319,8 @@ export function Timeline() {
   const [drag, setDrag] = useState<DragState | null>(null)
   const dragRef = useRef<DragState | null>(null)
   const [dropHint, setDropHint] = useState(false)
+  /** (0.9.3) clip đang bị kéo media đè lên (thả = thay thế) */
+  const [replaceOn, setReplaceOn] = useState<string | null>(null)
   const [menu, setMenu] = useState<{ x: number; y: number; clip: Clip } | null>(null)
   const [sceneMenu, setSceneMenu] = useState<{ x: number; y: number; sceneId: string } | null>(null)
   const busy = useEditor((s) => s.busy)
@@ -463,14 +474,68 @@ export function Timeline() {
     const r = el.getBoundingClientRect()
     return Math.max(0, ((clientX - r.left + el.scrollLeft - HEAD_W) / zoom) * 1e6)
   }
+  /**
+   * (0.9.3) KÉO ĐẦU PHÁT TỪ BẤT CỨ ĐÂU (như CapCut): bấm vùng trống của mọi hàng, vùng dưới các hàng, hoặc nắm đường
+   * đầu phát → đầu phát nhảy tới đó và kéo tiếp để tua; không chỉ ở thước thời gian phía trên.
+   */
+  const startScrub = (e: RPointerEvent<HTMLElement>): void => {
+    if (e.button !== 0) return
+    e.preventDefault()
+    e.stopPropagation()
+    editor().setPlaying(false)
+    seek(timeAt(e.clientX))
+    const el = e.currentTarget
+    el.setPointerCapture(e.pointerId)
+    document.body.classList.add('tl-scrubbing')
+    const move = (ev: PointerEvent): void => {
+      seek(timeAt(ev.clientX))
+      // kéo sát mép → tự cuộn
+      const sc = scrollRef.current
+      if (!sc) return
+      const r = sc.getBoundingClientRect()
+      if (ev.clientX > r.right - 30) sc.scrollLeft += 14
+      else if (ev.clientX < r.left + HEAD_W + 20 && sc.scrollLeft > 0) sc.scrollLeft -= 14
+    }
+    const up = (): void => {
+      el.removeEventListener('pointermove', move)
+      el.removeEventListener('pointerup', up)
+      el.removeEventListener('pointercancel', up)
+      document.body.classList.remove('tl-scrubbing')
+    }
+    el.addEventListener('pointermove', move)
+    el.addEventListener('pointerup', up)
+    el.addEventListener('pointercancel', up)
+  }
+  /** bấm vùng trống (đúng phần tử nền, không phải clip) → bỏ chọn + tua */
+  const emptyDown = (e: RPointerEvent<HTMLElement>): void => {
+    if (e.target !== e.currentTarget) return
+    if (!e.shiftKey && !e.metaKey && !e.ctrlKey) editor().select([])
+    startScrub(e)
+  }
+
+  /** clip hình / tiếng dưới con trỏ khi kéo media (thả = thay thế) */
+  const replaceTarget = (e: DragEvent): Clip | null => {
+    const el = (e.target as HTMLElement | null)?.closest?.('[data-clip-id]') as HTMLElement | null
+    const id = el?.dataset.clipId
+    const p = editor().project
+    if (!id || !p) return null
+    const ref = findClip(p, id)
+    if (!ref || ref.track.locked) return null
+    return ref.clip.type === 'video' || ref.clip.type === 'image' || ref.clip.type === 'audio' ? ref.clip : null
+  }
+
   const onDrop = async (e: DragEvent, trackId?: string): Promise<void> => {
     e.preventDefault()
     e.stopPropagation()
     setDropHint(false)
+    setReplaceOn(null)
     const at = timeAt(e.clientX)
+    // thả đè lên clip = THAY THẾ (giữ ⌥ / Alt = chèn như cũ)
+    const target = e.altKey ? null : replaceTarget(e)
     const assetId = e.dataTransfer.getData(ASSET_DRAG_TYPE)
     if (assetId) {
       const a = editor().project?.assets.find((x) => x.id === assetId)
+      if (a && target && canReplace(target, a.kind)) return openReplace(target.id, a)
       if (a) apply('Thêm media', (d) => void insertMedia(d, a, at, trackId))
       return
     }
@@ -478,6 +543,7 @@ export function Timeline() {
     if (!files.length) return
     try {
       const probed = await api.media.probe(files)
+      if (target && probed.length === 1 && canReplace(target, probed[0].kind)) return openReplace(target.id, assetFromProbe(probed[0].path, probed[0].kind, probed[0].meta))
       let t = at
       apply('Thêm media', (d) => {
         for (const pr of probed) {
@@ -509,7 +575,7 @@ export function Timeline() {
       items.push({ label: 'Đóng băng khung (3 giây)', icon: <Pause size={13} />, disabled: !inside, onClick: () => void freezeFrame(clip.id) })
     }
     if (clip.type === 'video' || clip.type === 'image' || clip.type === 'audio') {
-      items.push({ label: 'Thay media…', icon: <RefreshCw size={13} />, onClick: () => void replaceFromFile(clip.id) })
+      items.push({ label: 'Thay thế clip…', icon: <RefreshCw size={13} />, onClick: () => void replaceFromFile(clip.id) })
     }
     if (clip.type === 'text') {
       items.push({ label: 'Sửa chữ ngay trên timeline', icon: <PencilLine size={13} />, shortcut: 'Nhấp đúp', onClick: () => startEdit(clip.id) })
@@ -654,13 +720,17 @@ export function Timeline() {
         onDragOver={(e) => {
           e.preventDefault()
           setDropHint(true)
+          setReplaceOn(e.altKey ? null : (replaceTarget(e)?.id ?? null))
         }}
         onDragLeave={(e) => {
-          if (e.currentTarget === e.target) setDropHint(false)
+          if (e.currentTarget === e.target || !e.currentTarget.contains(e.relatedTarget as Node | null)) {
+            setDropHint(false)
+            setReplaceOn(null)
+          }
         }}
         onDrop={(e) => void onDrop(e)}
       >
-        <div style={{ position: 'relative', width: HEAD_W + contentW, minHeight: '100%' }}>
+        <div style={{ position: 'relative', width: HEAD_W + contentW, minHeight: '100%' }} onPointerDown={emptyDown}>
           <div className="tl-row tl-ruler-row" style={{ height: RULER_H }}>
             <div className="tl-head" style={{ zIndex: 11 }}>
               <span className="timecode">{project.scenes.length ? `${project.scenes.length} phân cảnh` : ''}</span>
@@ -672,7 +742,7 @@ export function Timeline() {
               <div className="tl-head">
                 <span className="name">Phân cảnh (kịch bản)</span>
               </div>
-              <div className="tl-lane" style={{ width: contentW }}>
+              <div className="tl-lane" style={{ width: contentW }} onPointerDown={emptyDown}>
                 {project.scenes.map((sc) => (
                   <div
                     key={sc.id}
@@ -694,7 +764,7 @@ export function Timeline() {
           {/* vùng trống trên cùng: kéo clip lên đây → tạo hàng mới (như CapCut) */}
           <div className={`tl-row tl-newrow ${drag?.moved && drag.kind === 'move' && drag.ids.length === 1 ? 'show' : ''} ${drag?.targetTrackId === NEW_TRACK ? 'on' : ''}`} style={{ height: NEWROW_H }}>
             <div className="tl-head" />
-            <div className="tl-lane" data-track-id={NEW_TRACK} style={{ width: contentW }}>
+            <div className="tl-lane" data-track-id={NEW_TRACK} style={{ width: contentW }} onPointerDown={emptyDown}>
               <span>+ Thả vào đây để tạo hàng mới</span>
             </div>
           </div>
@@ -717,12 +787,7 @@ export function Timeline() {
                 className="tl-lane"
                 data-track-id={track.id}
                 style={{ width: contentW, opacity: track.hidden ? 0.5 : 1 }}
-                onPointerDown={(e) => {
-                  if (e.target !== e.currentTarget) return
-                  editor().select([])
-                  const r = e.currentTarget.getBoundingClientRect()
-                  seek(((e.clientX - r.left) / zoom) * 1e6)
-                }}
+                onPointerDown={emptyDown}
                 onDrop={(e) => void onDrop(e, track.id)}
               >
                 {track.clips.map((c) => (
@@ -739,14 +804,15 @@ export function Timeline() {
                     onPointerDown={onClipPointerDown}
                     onMenu={openMenu}
                     onEditText={onEditText}
+                    replaceOn={replaceOn === c.id}
                   />
                 ))}
               </div>
             </div>
           ))}
           {drag?.snapAt != null && <div className="snap-line" style={{ left: HEAD_W + (drag.snapAt / 1e6) * zoom }} />}
-          <PlayheadLine zoom={zoom} scrollRef={scrollRef} />
-          {dropHint && <div className="drop-hint">Thả media vào timeline</div>}
+          <PlayheadLine zoom={zoom} scrollRef={scrollRef} onGrab={startScrub} />
+          {dropHint && !replaceOn && <div className="drop-hint">Thả media vào timeline · thả đè lên clip để thay thế</div>}
         </div>
       </div>
       {menu && <ContextMenu x={menu.x} y={menu.y} items={menuItems(menu.clip)} onClose={() => setMenu(null)} />}

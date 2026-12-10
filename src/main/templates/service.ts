@@ -8,7 +8,7 @@ import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { renameRetry } from '../fs-retry'
 import { homedir, tmpdir } from 'node:os'
 import { basename, dirname, extname, join, resolve } from 'node:path'
-import { app, ipcMain } from 'electron'
+import { app, ipcMain, shell } from 'electron'
 import { APP_NAME } from '@shared/app'
 import type { ControlHandlers, MusicInfo, SourceScan, VoiceInfo } from '@shared/control'
 import { IPC, type ControlInfo, type ElevenListQuery, type ElevenListResult, type MusicLibInfo, type ProbeResult, type VbeeListResult } from '@shared/ipc'
@@ -49,6 +49,7 @@ import { musicDir } from '../music'
 import { analyzeMusic, parseLoudnessLog } from '../music-lib/features'
 import { moodCounts, musicLibraryFolders, scanMusicLibrary, setTrackMood } from '../music-lib/library'
 import { downloadOpenverseTrack, searchOpenverse } from '../music-lib/openverse'
+import { copyIntoLibrary, insideDir } from '../music-lib/my-music'
 import { allowPath } from '../protocol'
 import { videoPreview } from '../render/preview'
 import { exportHeadless } from '../render/service'
@@ -709,6 +710,26 @@ export function registerTemplateIpc(): void {
   ipcMain.handle(IPC.voiceFileTraits, (_e, path: string) => fileTraits(String(path)))
   ipcMain.handle(IPC.voiceElevenAdd, (_e, v: { ownerId: string; id: string; name: string }) => elevenAdd(v))
   ipcMain.handle(IPC.musicLibList, (_e, refresh?: boolean) => musicLibrary(!!refresh))
+  // (0.9.3) nhạc nền đã nhập → tự lưu vào Kho nhạc của app
+  ipcMain.handle(IPC.musicLibSave, async (_e, files: string[]) => {
+    const r = await copyIntoLibrary((Array.isArray(files) ? files : []).map(String), musicDir())
+    if (r.saved.length) {
+      allowPath(musicDir())
+      lib = null // quét lại lần tới
+    }
+    return r
+  })
+  ipcMain.handle(IPC.musicLibRemove, async (_e, file: string) => {
+    const f = String(file)
+    if (!insideDir(f, musicDir())) return false
+    await shell.trashItem(f)
+    await shell.trashItem(`${f}.license.json`).catch(() => undefined)
+    if (lib) {
+      lib.tracks = lib.tracks.filter((t) => t.path !== f)
+      lib.byMood = moodCounts(lib.tracks)
+    }
+    return true
+  })
   ipcMain.handle(IPC.musicLibSetMood, async (_e, path: string, mood: MusicMood | null) => {
     await setTrackMood(path, mood)
     if (lib) {

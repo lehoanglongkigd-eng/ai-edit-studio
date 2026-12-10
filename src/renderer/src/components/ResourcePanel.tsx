@@ -1,5 +1,5 @@
 import { AudioWaveform, Brain, Clapperboard, Contrast, Copy, Eye, FileUp, Film, FolderOpen, Gauge, GraduationCap, LayoutTemplate, Music, Palette, Plus, ShieldCheck, Shuffle, Sparkles, Sticker, SwatchBook, Type, Wand2 } from 'lucide-react'
-import { useEffect, useMemo, useState, type MouseEvent as ReactMouseEvent, type ReactElement } from 'react'
+import { useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactElement } from 'react'
 import type { Asset, AssetEye, EffectType, TransitionType } from '@shared/schema/project'
 import { EYE_ROLE_LABEL, EYE_ROLE_SHORT } from '@shared/eye'
 import { learnStyle } from '@shared/styles/learn'
@@ -10,6 +10,8 @@ import { absPath, api, cleanError, isDesktop } from '../api'
 import { ContextMenu, type MenuItem } from './ContextMenu'
 import { describeAllMedia, learnFromProject } from '../lib/actions'
 import { useThumb } from '../lib/media'
+import { usePreviewResolver } from '../lib/proxy'
+import { canReplace, openPreview, openReplace } from './MediaPreview'
 import { editor, useEditor, type Panel } from '../store/editor'
 import { activeBrand, library, useLibrary } from '../store/library'
 import type { TextPreset } from '@shared/library'
@@ -61,9 +63,43 @@ function eyeSummary(e: AssetEye): string {
   return parts.join(' — ')
 }
 
+/**
+ * (0.9.3) rê chuột trên thẻ video → tua xem trước (như CapCut): vị trí chuột trên thẻ = vị trí trong clip.
+ * Chỉ tạo <video> khi đang rê (bản proxy nếu có) → không tốn tài nguyên khi để yên.
+ */
+function HoverScrub({ asset, frac }: { asset: Asset; frac: number }) {
+  const resolve = usePreviewResolver()
+  const src = useMemo(() => resolve(asset), [resolve, asset])
+  const ref = useRef<HTMLVideoElement>(null)
+  const [ready, setReady] = useState(false)
+  const dur = asset.meta.duration ?? 0
+  useEffect(() => {
+    const v = ref.current
+    if (!v || !ready || !dur) return
+    const raf = requestAnimationFrame(() => {
+      v.currentTime = Math.min(dur / 1e6 - 0.05, Math.max(0, frac * (dur / 1e6)))
+    })
+    return () => cancelAnimationFrame(raf)
+  }, [frac, ready, dur])
+  return (
+    <>
+      <video ref={ref} className="scrub-video" src={src} muted preload="auto" playsInline onLoadedMetadata={() => setReady(true)} style={{ opacity: ready ? 1 : 0 }} />
+      <div className="scrub-line" style={{ left: `${frac * 100}%` }} />
+      <span className="scrub-time">{formatClock(frac * dur, 1)}</span>
+    </>
+  )
+}
+
 function MediaItem({ asset, file }: { asset: Asset; file: string | null }) {
   const thumb = useThumb(asset, file)
   const apply = useEditor((s) => s.apply)
+  const [scrub, setScrub] = useState<number | null>(null)
+  // đúng 1 clip hình / tiếng đang chọn và cùng loại → «Thay clip đang chọn bằng file này»
+  const swapTarget = useEditor((s) => {
+    if (s.selection.length !== 1 || !s.project) return null
+    const ref = findClip(s.project, s.selection[0])
+    return ref && !ref.track.locked && canReplace(ref.clip, asset.kind) ? ref.clip.id : null
+  })
   const badge = ORIGIN_BADGE[asset.origin.type]
   const rb = asset.kind === 'audio' ? rightsBadge(asset.rights?.status) : null
   const abs = absPath(asset, file)
@@ -77,7 +113,9 @@ function MediaItem({ asset, file }: { asset: Asset; file: string | null }) {
       else delete a.proxy
     })
   const items: MenuItem[] = [
+    { label: 'Xem trước', icon: <Eye size={13} />, onClick: () => openPreview(asset) },
     { label: 'Thêm vào timeline tại đầu phát', icon: <Plus size={13} />, onClick: () => apply('Thêm media', (d) => void insertMedia(d, asset, editor().playhead)) },
+    ...(swapTarget ? [{ label: 'Thay clip đang chọn bằng file này…', icon: <Shuffle size={13} />, onClick: () => openReplace(swapTarget, asset) }] : []),
     ...(asset.kind === 'audio' && asset.origin.type !== 'tts'
       ? ([
           { separator: true, label: '' },
@@ -127,8 +165,27 @@ function MediaItem({ asset, file }: { asset: Asset; file: string | null }) {
       }}
       title={`${asset.name}${asset.eye ? `\n${eyeSummary(asset.eye)}` : ''}${asset.description ? `\nAI thấy: ${asset.description}` : ''}${asset.origin.prompt ? `\nPrompt: ${asset.origin.prompt}` : ''}${asset.origin.license ? `\n${asset.origin.license}` : ''}${asset.rights ? `\nBản quyền: ${asset.rights.note}` : ''}`}
       onDoubleClick={() => apply('Thêm media', (d) => void insertMedia(d, asset, editor().playhead))}
+      onMouseMove={(e) => {
+        if (asset.kind !== 'video' || !isDesktop || !asset.meta.duration) return
+        const r = e.currentTarget.getBoundingClientRect()
+        setScrub(Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)))
+      }}
+      onMouseLeave={() => setScrub(null)}
+      onDragStartCapture={() => setScrub(null)}
     >
       {thumb ? <img src={thumb} /> : <div className="ph">{asset.kind === 'audio' ? <Music size={22} /> : <Film size={22} />}</div>}
+      {scrub !== null && <HoverScrub asset={asset} frac={scrub} />}
+      <button
+        className="peek"
+        title={asset.kind === 'audio' ? 'Nghe thử' : 'Xem trước (có tiếng, tua được)'}
+        onClick={(e) => {
+          e.stopPropagation()
+          openPreview(asset)
+        }}
+        onDoubleClick={(e) => e.stopPropagation()}
+      >
+        <Eye size={13} />
+      </button>
       {badge && <span className={`badge ${badge[1]} tag`}>{badge[0]}</span>}
       {rb && (
         <span className={`badge ${rb[1]} rights-badge`} title={`${rb[2]}: ${asset.rights?.note ?? ''}`}>
@@ -142,7 +199,7 @@ function MediaItem({ asset, file }: { asset: Asset; file: string | null }) {
       ) : (
         asset.description && asset.origin.type === 'local' && <span className="badge ai seen" title={asset.description}>👁</span>
       )}
-      <button className="add" title="Thêm vào timeline tại đầu phát" onClick={() => apply('Thêm media', (d) => void insertMedia(d, asset, editor().playhead))}>
+      <button className="add" title="Thêm vào timeline tại đầu phát" onDoubleClick={(e) => e.stopPropagation()} onClick={() => apply('Thêm media', (d) => void insertMedia(d, asset, editor().playhead))}>
         <Plus size={14} />
       </button>
       {proxyReady && (
