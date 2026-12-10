@@ -27,12 +27,16 @@ export interface Shot {
   pick?: Candidate
   footageKey?: string
   directive?: boolean
+  /** media có sẵn gần nhất khi phải tạo AI — dùng nếu hết lượt tạo AI (không mượn cảnh AI của phân cảnh khác / khung tạm) */
+  fallback?: Candidate
 }
 
 interface FootageJob {
   req: FootageRequest
   sceneIdx: number
   result?: Asset
+  /** điểm media có sẵn tốt nhất của shot cần job này (-1: không có) — lượt tạo AI ưu tiên shot không có media thay thế */
+  localScore?: number
 }
 
 const COLOR_PRESETS: Record<EditingStyle['effects']['colorPreset'], ColorAdjust | undefined> = {
@@ -202,6 +206,9 @@ export class VisualPlanner {
         else if (this.o.genEnabled) {
           const kind = decideFootageKind(`${sc.visual} ${sc.narration}`, fs.preferVideo, this.o.footageKind?.get(i))
           shot.footageKey = this.addJob(i, sc.visual || sc.narration.slice(0, 140) || sc.title || 'b-roll', sc.visualPrompt, kind, len)
+          const job = this.jobs.get(shot.footageKey)!
+          if (best && best.score >= fs.minMatchScore * 0.6) shot.fallback = best
+          job.localScore = Math.max(job.localScore ?? -1, shot.fallback?.score ?? -1)
         }
         else if (best) shot.pick = best
         else shot.footageKey = this.addJob(i, sc.visual || sc.narration.slice(0, 140) || 'b-roll', undefined, 'image', len)
@@ -221,7 +228,8 @@ export class VisualPlanner {
   ): Promise<Asset[]> {
     const created: Asset[] = []
     let done = 0
-    const jobs = [...this.jobs.values()].filter((j) => !j.result)
+    // lượt tạo AI (có trần) dành trước cho shot KHÔNG có media thay thế, rồi tới shot có media khớp yếu nhất
+    const jobs = [...this.jobs.values()].filter((j) => !j.result).sort((a, b) => (a.localScore ?? -1) - (b.localScore ?? -1))
     await mapLimit(jobs, 2, async (j) => {
       if (hooks.signal?.aborted) throw new Error('Đã huỷ')
       const chain = this.o.genEnabled ? providers.footage : providers.footage.filter((f) => f.source === 'placeholder')
@@ -238,19 +246,24 @@ export class VisualPlanner {
       if (got) {
         try {
           const pr = await probe(got.path)
-          const originType = got.provider === 'placeholder' ? 'placeholder' : got.provider === 'pexels' || got.provider === 'pixabay' ? 'stock' : 'generated'
-          const asset = assetFromProbe(relPath(pr.path), pr.kind, pr.meta, {
-            type: originType,
-            provider: got.provider,
-            prompt: got.prompt,
-            sceneId: this.o.scenes[j.sceneIdx].id,
-            sourceUrl: got.sourceUrl,
-            license: got.license,
-            createdAt: new Date().toISOString(),
-          })
-          asset.description = j.req.prompt
-          created.push(asset)
-          j.result = asset
+          // cùng một file (nguồn AI đã chạm trần → dùng lại cảnh đã tạo) → dùng chung một media
+          const same = created.find((a) => a.path === relPath(pr.path))
+          if (same) j.result = same
+          else {
+            const originType = got.provider === 'placeholder' ? 'placeholder' : got.provider === 'pexels' || got.provider === 'pixabay' ? 'stock' : 'generated'
+            const asset = assetFromProbe(relPath(pr.path), pr.kind, pr.meta, {
+              type: originType,
+              provider: got.provider,
+              prompt: got.prompt,
+              sceneId: this.o.scenes[j.sceneIdx].id,
+              sourceUrl: got.sourceUrl,
+              license: got.license,
+              createdAt: new Date().toISOString(),
+            })
+            asset.description = j.req.prompt
+            created.push(asset)
+            j.result = asset
+          }
         } catch (e) {
           hooks.warn(`Không đọc được footage tạo ra: ${(e as Error).message.slice(0, 120)}`)
         }
@@ -322,7 +335,13 @@ export class VisualPlanner {
       } else if (shot.footageKey) {
         const j = this.jobs.get(shot.footageKey)
         const asset = j?.result
-        if (asset) {
+        // hết lượt tạo AI: khung tạm / cảnh AI mượn của phân cảnh khác → media có sẵn gần nhất (nếu có)
+        const borrowed = asset && asset.origin.type !== 'local' && 'sceneId' in asset.origin && asset.origin.sceneId && asset.origin.sceneId !== sc.id
+        if (shot.fallback && (!asset || asset.origin.type === 'placeholder' || borrowed)) {
+          const fb = shot.fallback
+          this.markUsed(fb.asset.id)
+          clips = this.fill(fb.asset, shot.start, shot.end, { sceneId: sc.id, confidence: fb.score, reason: `${fb.reason} · hết lượt tạo AI → media có sẵn gần nhất`, needsReview: true })
+        } else if (asset) {
           const placeholder = asset.origin.type === 'placeholder'
           clips = this.fill(asset, shot.start, shot.end, {
             sceneId: sc.id,

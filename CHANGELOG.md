@@ -3,6 +3,64 @@
 Mỗi lần phát hành, thêm một mục `## [x.y.z] — ngày` ở trên cùng. Nội dung mục đó được đăng làm
 ghi chú phát hành trên GitHub và hiện trong app của người dùng ("Có gì mới").
 
+## [0.9.0] — 2026-12-10
+**Trang chủ gọn, Edit theo mẫu chép y chang chỉ đổi chủ đề, Mẫu nhanh có box tin tức + ghi chú, cảnh AI bằng Seedance, thumbnail AI khi xuất.**
+
+- **Trang chủ còn 2 lối vào**:
+  - **Tạo dự án mới**: chọn Ngang 16:9 hoặc Dọc 9:16.
+  - **Dựng video AI**: một hộp có 4 tab — Mẫu nhanh, Edit theo mẫu, Từ thư mục dự án, Viết kịch bản & voice.
+  - Mục Gần đây gọn hơn: tên dự án, thư mục, thời gian sửa.
+- **Edit theo mẫu — giống y chang clip mẫu, chỉ khác chủ đề**:
+  - Học đủ chi tiết ô chữ:
+    - Nền box, viền box, bóng đổ lệch, khoảng đệm, nhãn nhỏ trên box (kiểu «CHẤN ĐỘNG»).
+    - Vị trí trên khung, số dòng, số chữ mỗi dòng.
+    - Box giữ suốt video hay chỉ hiện từng đoạn.
+  - Học xong có bước **Yêu cầu**: nhập chủ đề (giá vàng, chiến sự, làm bánh, daily…), chi tiết thêm, thư mục footage, độ dài, tỉ lệ, giọng đọc. Bấm «Dựng theo mẫu».
+  - Claude viết nội dung đúng khuôn mẫu theo chủ đề, đủ số dòng / số chữ cho từng ô chữ.
+    - **Không bịa số liệu**: thiếu số liệu thì để «[…]» và báo bạn điền.
+    - Chọn cảnh trong thư mục đúng chủ đề, bỏ cảnh lạc đề.
+  - Thiếu cảnh → **tạo bằng AI** (Seedance, rồi ảnh OpenAI), có giới hạn số cảnh mỗi lần dựng.
+    - Lượt tạo AI dành trước cho đoạn không có cảnh nào khớp trong thư mục.
+    - Hết lượt thì dùng cảnh có sẵn gần nhất, không mượn cảnh AI của bước khác.
+    - Báo cáo dựng ghi đủ chi phí: Claude viết nội dung, Claude đạo diễn / xem hình, số cảnh AI đã tạo và credit Seevio.
+  - Tỉ lệ dựng theo clip mẫu: mẫu dọc → video dọc 9:16.
+  - Chữ đặt đúng kiểu + vị trí như mẫu và luôn nằm trong khung an toàn. Phụ đề không xuống vùng nút của TikTok.
+    - Mẫu có nhiều ô chữ (tít mở đầu, ô giá, ô cuối…): chữ mở đầu vào ô mở đầu, chữ từng đoạn vào ô hợp số chữ, câu kết vào ô cuối.
+    - Chữ dài hơn ô của mẫu tự thu cỡ. Chữ không đè lên phụ đề đang chạy.
+  - Mẫu có nhạc mà chưa tải bài giống mẫu → dùng bài giống nhất trong kho nhạc của bạn và nhắc tải.
+  - Học mẫu ổn định hơn: Claude xem mẫu làm 2 lượt (phong cách / bố cục chữ), không còn lỗi khi mẫu nhiều chi tiết.
+  - Nhạc: có thêm «Nhạc gốc của clip mẫu (y chang)», kèm cảnh báo bản quyền khi clip không phải của bạn. Đoạn bùng nổ của nhạc rơi đúng giây như mẫu.
+  - SFX «theo nhịp nhạc» đặt đúng phách.
+  - Chọn lại mẫu đã học ngay ở bước đầu, không phải học lại.
+- **Mẫu nhanh**:
+  - **Cảnh mở đầu**: AI chọn hoặc bạn chọn clip (+ giây bắt đầu).
+  - **Box tin tức cố định** (công tắc, nhớ giữa các lần dùng):
+    - Nhãn đỏ nền trắng, hộp trắng viền đen dày, bóng đỏ lệch, chữ đỏ in hoa viền trắng.
+    - Vị trí Giữa / Trên / Dưới. Hiện suốt video hoặc chỉ ở hook.
+    - Tít dài tự thu cỡ theo số đo chữ thật, tối đa 4 dòng. Nhãn nằm trên mép hộp, không che chữ.
+  - **Tít hook và chữ thân**: AI tự viết hoặc bạn tự ghi.
+  - **Phụ đề nhỏ** gần đáy, luôn trên mép an toàn của TikTok / Shorts / Reels / Facebook.
+  - Thân «giọng của mẫu»: bỏ câu nói vấp, câu nói với ekip / lỡ lời, và chỉ giữ một lần nói khi clip quay nhiều lần cùng một câu.
+  - Phụ đề lời mẫu tự sửa chữ máy nghe sai (VD «siêu xeo» → «siêu sale», «săn đi hơi» → «săn deal hời»). App chỉ nhận bản sửa khi giữ nguyên ý và mọi con số.
+  - Thông báo xong job ghi đủ chi phí: Claude, ảnh thumbnail OpenAI, cảnh AI tạo theo ghi chú.
+  - **Ghi chú khi dựng**: AI đọc và làm theo. Ví dụ: «nhịp nhanh, bắt mắt», «khúc giữa thiếu cảnh …, tìm và chèn» (cảnh thiếu được tạo bằng AI).
+- **Nguồn cảnh AI**:
+  - **Seedance qua BytePlus ModelArk hoặc Seevio (seevio.ai)**: dán khoá trong Cài đặt → Nguồn media. App tự nhận theo dạng khoá (`sk_live_…` = Seevio) hoặc bạn chọn rõ «Đi qua». App tạo, chờ, tải video về ngay; dùng lại khi dựng lại cùng mô tả; báo lỗi tiếng Việt rõ ràng (khoá sai, hết credit, nội dung bị từ chối…). Seevio tính theo credit — báo cáo dựng ghi số credit, nhập đơn giá USD / credit để quy ra tiền. «Kiểm tra tất cả» có thêm dòng Seedance (không tốn phí).
+  - Khoá dán vào được làm sạch: bỏ khoảng trắng, ký tự ẩn, chữ `Bearer ` / `Authorization:` và dấu ngoặc thừa.
+  - Ảnh OpenAI chuyển sang **gpt-image-2** (gpt-image-1 đã bị OpenAI tắt), tự đổi cài đặt cũ.
+- **Thumbnail khi xuất** (hộp Xuất và Mẫu nhanh):
+  - Bật «Tạo thumbnail», ghi kiểu ảnh muốn có. Ví dụ: «mặt người ngạc nhiên, nền đỏ».
+  - Claude chọn khung hình hợp ghi chú. AI OpenAI vẽ lại khung đó **không chữ**. App tự dán tít hook (sửa được) đúng dấu tiếng Việt.
+  - Lưu `<tên video>_thumb.jpg` cạnh video: video ngang 1280×720 (chuẩn YouTube), video dọc theo khung video. Hộp Xuất hiện ảnh xem trước + nút «Tạo lại».
+  - Chưa có khoá ảnh OpenAI → khung hình gốc + tít (miễn phí).
+  - Hộp Xuất ghi tiền mỗi thumbnail (ảnh AI + Claude chọn khung), tính theo bảng giá gpt-image-2.
+- **Claude ra lệnh (MCP)**: Mẫu nhanh nhận thêm cảnh mở đầu, box tin tức, ghi chú và `export.thumbnail`. Kết quả job trả đường dẫn thumbnail.
+- **Clip quay nghiêng tự xoay thẳng** (trên Mac): máy quay ghi sai hướng làm người trong clip nằm nghiêng ở mọi trình phát.
+  - App nhận ra theo góc nghiêng mặt người (Apple Vision, offline, miễn phí).
+  - Clip được xoay thẳng trên timeline, phóng vừa khung và căn theo mặt người. File gốc không đổi.
+  - Áp dụng cho Mẫu nhanh, Edit theo mẫu, Từ thư mục dự án và montage. App báo tên file đã xoay.
+- **Sửa lỗi**: AI thị giác thỉnh thoảng báo «không đọc được khung hình» khi xem nhiều clip cùng lúc.
+
 ## [0.8.0] — 2026-12-09
 **Edit theo mẫu, Cài đặt kiểu CapCut, kiểm tra và nối các AI với nhau, khung an toàn mạng xã hội.**
 

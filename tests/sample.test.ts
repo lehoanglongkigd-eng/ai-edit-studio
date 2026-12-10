@@ -114,7 +114,8 @@ describe('nghe âm thanh clip mẫu', () => {
   })
 })
 
-const ANALYSIS: SampleAnalysis = {
+/** phân tích kiểu 0.8 (chưa có số đo vị trí / box) — như bản lưu trong cache cũ */
+const ANALYSIS = {
   summary: 'Review nhanh kiểu TikTok, phụ đề vàng nảy theo lời.',
   texts: [
     { role: 'subtitle', present: true, position: 'middle', fontSeen: 'Bungee', fontId: 'bungee', googleFont: 'Bungee', paidFont: false, weight: 'black', italic: false, color: '#ffe14d', strokeColor: '#000000', strokeWidth: 8, boxRadius: 0, shadow: false, uppercase: true, size: 'large', letterSpacing: 'normal', animIn: 'pop', animInSpeed: 'fast', animOut: 'none', wordsMin: 2, wordsMax: 4, highlight: 'karaoke', highlightColor: '#FF3B30', holdSec: 0, note: 'Chữ vàng viền đen' },
@@ -138,7 +139,14 @@ const ANALYSIS: SampleAnalysis = {
     { trigger: 'number', sound: 'other', otherQuery: 'cash register', offsetSec: 0, every: 1, why: 'hiện giá' },
   ],
   rules: ['3 giây đầu cắt 0,5 giây / shot'],
-}
+} as unknown as SampleAnalysis
+
+/** Claude 0.9 luôn trả đủ trường đo vị trí / box (structured output bắt buộc) */
+/** đúng dạng Claude trả về (0.9: màu tuỳ chọn là chuỗi rỗng khi không có) */
+const full = (a: SampleAnalysis): SampleAnalysis => ({
+  ...a,
+  texts: a.texts.map((t) => Object.assign({ strokeColor: '', boxColor: '', highlightColor: '', y: 0.5, x: 0.5, widthFrac: 0.8, align: 'center' as const, lines: 2, wordsPerLine: 4, example: '', timing: 'scene' as const, boxPadding: 0, boxBorderColor: '', boxBorderWidth: 0, boxShadowColor: '', boxShadowOffset: 0, boxShadowBlur: 0, textShadowColor: '', kickerText: '', kickerColor: '', kickerBoxColor: '' }, t)),
+})
 
 const clip = (o: Partial<ClipMeasure['facts']> = {}, audio: ClipMeasure['audio'] = null): ClipMeasure => ({
   facts: { name: 'mau', path: '/x/mau.mp4', width: 1080, height: 1920, durationSec: 30, cuts: [0.5, 1, 1.5, 2, 2.5, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28], dissolves: [{ t: 9, durationSec: 0.5 }, { t: 15, durationSec: 0.7 }], flashes: [], medianShotSec: 2, bpm: 120, cutsOnBeat: 0.8, lufs: -14, speechRatio: 0.6, underVoiceDb: 10, ...o },
@@ -245,6 +253,17 @@ describe('ghép thành mẫu', () => {
     expect(changes.join('\n')).toMatch(/SFX:/)
   })
 
+  it('tỉ lệ theo clip mẫu, không kế thừa kiểu edit nền', () => {
+    const base = { ...BASE, format: { preferredAspect: '16:9' as const } }
+    const tall = buildSampleStyle(base, { name: 'x', sources: [], clips: [clip({}, AUDIO)], analysis: null, costUsd: 0, now: NOW })
+    expect(tall.style.format.preferredAspect).toBe('9:16')
+    expect(tall.changes).toContain('Tỉ lệ: dọc 9:16 như mẫu')
+    const wide = buildSampleStyle({ ...BASE, format: { preferredAspect: '9:16' } }, { name: 'x', sources: [], clips: [clip({ width: 1920, height: 1080 }, AUDIO)], analysis: null, costUsd: 0, now: NOW })
+    expect(wide.style.format.preferredAspect).toBe('16:9')
+    // không đo được kích thước → giữ như cũ
+    expect(buildSampleStyle(base, { name: 'x', sources: [], clips: [clip({ width: 0, height: 0 }, AUDIO)], analysis: null, costUsd: 0, now: NOW }).style.format.preferredAspect).toBe('16:9')
+  })
+
   it('không có Claude: vẫn học nhịp, màu, nhạc; chỉ đổi sang hoà tan khi đo thấy đủ nhiều', () => {
     const few = buildSampleStyle(BASE, { name: 'x', sources: [], clips: [clip({}, AUDIO)], analysis: null, costUsd: 0, now: NOW })
     expect(few.style.sample?.texts).toEqual([])
@@ -277,11 +296,19 @@ describe('Claude xem mẫu (Claude giả)', () => {
   const bins = { ffmpeg: 'ffmpeg', ffprobe: 'ffprobe' } as FfmpegBins
 
   it('chỉ có câu lệnh: gửi lời dặn + danh sách phông, đọc đúng JSON, tính chi phí', async () => {
-    const f = fakeClaude([{ content: [{ type: 'text', text: JSON.stringify(ANALYSIS) }], usage: { input_tokens: 3000, output_tokens: 1500 } }])
+    // 2 lượt song song (phong cách + đo bố cục chữ) — cùng một JSON đầy đủ đọc được cho cả hai lược đồ
+    const f = fakeClaude(() => ({ content: [{ type: 'text', text: JSON.stringify(full(ANALYSIS)) }], usage: { input_tokens: 3000, output_tokens: 1500 } }))
     setClaudeFactory(f.factory)
     const r = await claudeAnalyzeSample({ bins, apiKey: 'sk-test', clips: [], prompt: 'chữ vàng viền đen, nhạc sôi động, whoosh khi chuyển cảnh' })
     expect(r.analysis.texts[0].fontId).toBe('bungee')
     expect(r.costUsd).toBeGreaterThan(0)
+    expect(f.requests).toHaveLength(2)
+    const schemaOf = (i: number): string => JSON.stringify((f.requests[i].body.output_config as { format: { schema: unknown } }).format.schema)
+    expect(schemaOf(0)).toContain('"fontId"')
+    expect(schemaOf(0)).not.toContain('"widthFrac"')
+    expect(schemaOf(1)).toContain('"widthFrac"')
+    expect(schemaOf(1)).not.toContain('"fontId"')
+    expect(JSON.stringify(f.requests[1].body.messages)).toContain('chữ vàng viền đen')
     const body = f.requests[0].body as Record<string, unknown>
     expect(body.thinking).toEqual({ type: 'adaptive' })
     expect(JSON.stringify(body.messages)).toContain('chữ vàng viền đen')
@@ -297,7 +324,7 @@ describe('Claude xem mẫu (Claude giả)', () => {
   it('học từ câu lệnh: cần Claude; có Claude → mẫu đủ chữ + SFX, cache theo câu lệnh', async () => {
     const tmpRoot = join(tmpdir(), `nsv-sample-p-${Date.now()}`)
     await expect(analyzeSamples({ runId: 'r0', files: [], prompt: 'kiểu review' }, { bins, base: BASE, apiKey: null, tmpRoot, transcribe: null })).rejects.toThrow(/Claude/)
-    const f = fakeClaude(() => ({ content: [{ type: 'text', text: JSON.stringify(ANALYSIS) }] }))
+    const f = fakeClaude(() => ({ content: [{ type: 'text', text: JSON.stringify(full(ANALYSIS)) }] }))
     setClaudeFactory(f.factory)
     const cache = new Map<string, unknown>()
     const deps = {
@@ -320,7 +347,7 @@ describe('Claude xem mẫu (Claude giả)', () => {
     expect(r.style.sample?.sfx?.rules).toHaveLength(3)
     expect(steps).toEqual(['claude', 'build', 'done'])
     await analyzeSamples({ runId: 'r2', files: [], prompt: 'kiểu review nhanh' }, deps)
-    expect(f.requests).toHaveLength(1) // lần 2 lấy từ cache, không tốn phí
+    expect(f.requests).toHaveLength(2) // 2 lượt (phong cách + bố cục) lần đầu; lần 2 lấy từ cache, không tốn phí
     expect([...cache.keys()][0]).toMatch(/^sample-[0-9a-f]{24}$/)
     await rm(tmpRoot, { recursive: true, force: true })
   })
@@ -373,7 +400,7 @@ describe('học trọn một clip mẫu (FFmpeg thật, không Claude)', () => {
   })
 
   it('có Claude (giả): gửi số đo + khung hình (≤ 24 ảnh), mẫu có chữ + hoà tan đo được', async () => {
-    const f = fakeClaude(() => ({ content: [{ type: 'text', text: JSON.stringify(ANALYSIS) }] }))
+    const f = fakeClaude(() => ({ content: [{ type: 'text', text: JSON.stringify(full(ANALYSIS)) }] }))
     setClaudeFactory(f.factory)
     try {
       const r = await analyzeSamples({ runId: 'k', files: [{ path: file, own: false }, { path: file, own: false }] }, { bins, base: BASE, apiKey: 'sk-test', tmpRoot: join(root, 'tmp'), transcribe: null })

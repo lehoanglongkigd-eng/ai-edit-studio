@@ -5,6 +5,7 @@
  *  - Nhạc: phát hiện nhịp (BPM + vị trí beat) để cắt cảnh theo nhịp.
  *  - Trích khung hình nhỏ cho AI thị giác.
  */
+import { randomBytes } from 'node:crypto'
 import { mkdir, readFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { BeatInfo } from '@shared/ipc'
@@ -286,12 +287,15 @@ export async function detectBeats(bins: FfmpegBins, path: string): Promise<BeatI
 }
 
 /** Khung hình JPEG nhỏ (base64) để gửi AI thị giác: ảnh → 1 khung, video → 3 khung */
+/** tên file khung tạm, riêng cho mỗi lần gọi: AI thị giác xem 3 clip song song — chỉ dùng mili-giây thì 2 clip trùng tên, xoá mất khung của nhau (ENOENT) */
+export const visionFrameFile = (tmpDir: string, i: number): string => join(tmpDir, `v_${Date.now().toString(36)}_${randomBytes(4).toString('hex')}_${i}.jpg`)
+
 export async function visionFrames(bins: FfmpegBins, path: string, kind: 'image' | 'video', durationUs: number | undefined, tmpDir: string): Promise<string[]> {
   await mkdir(tmpDir, { recursive: true })
   const times = kind === 'video' && durationUs ? [0.15, 0.5, 0.85].map((f) => (durationUs / 1e6) * f) : [0]
   const out: string[] = []
   for (let i = 0; i < times.length; i++) {
-    const f = join(tmpDir, `v_${Date.now().toString(36)}_${i}.jpg`)
+    const f = visionFrameFile(tmpDir, i)
     const seek = kind === 'video' ? ['-ss', times[i].toFixed(2)] : []
     await runFfmpegCapture(bins, ['-loglevel', 'error', ...seek, '-i', path, '-frames:v', '1', '-vf', 'scale=512:512:force_original_aspect_ratio=decrease', '-q:v', '5', f])
     out.push((await readFile(f)).toString('base64'))

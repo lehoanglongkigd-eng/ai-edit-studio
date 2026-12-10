@@ -4,8 +4,9 @@
  */
 import { ASPECT_PRESETS, placeRect } from './aspect'
 import type { AspectRatio, AssetEye, Fit, Transform } from './schema/project'
+import type { UprightAngle } from './timeline/upright'
 
-export const EYE_VERSION = 1
+export const EYE_VERSION = 2
 
 export interface EyeText {
   s: string
@@ -16,7 +17,7 @@ export interface EyeText {
 /** Kết quả một khung hình từ công cụ native (Apple Vision) */
 export interface EyeFrame {
   t?: number
-  /** [x, y, w, h, conf] */
+  /** [x, y, w, h, conf, roll°] — roll (Mắt Thần bản 2): mặt nghiêng trong ảnh, ±90° = hình nằm nghiêng */
   faces: number[][]
   humans: number[][]
   text: EyeText[]
@@ -65,6 +66,34 @@ const r3 = (v: number): number => Math.round(v * 1000) / 1000
 /** Mặt đủ lớn & đủ chắc (bỏ mặt li ti trên poster/bao bì phía xa) */
 const realFace = (f: number[]): boolean => (f[4] ?? 1) >= 0.5 && f[2] * f[3] >= 0.002
 
+/** góc nghiêng mặt → góc xoay chuẩn gần nhất (null = nghiêng lưng chừng, không kết luận) */
+function snapRoll(roll: number): 0 | UprightAngle | null {
+  const a = ((((roll % 360) + 540) % 360) - 180) // −180..180
+  if (Math.abs(a) <= 30) return 0
+  if (a >= 60 && a <= 120) return 90
+  if (a <= -60 && a >= -120) return -90
+  if (Math.abs(a) >= 150) return 180
+  return null
+}
+
+/**
+ * Clip quay nghiêng? (hàm thuần) — theo góc nghiêng mặt người lớn nhất ở từng khung. Mặt nghiêng ≈ +90° (đầu quay sang
+ * trái) → cần xoay clip +90° theo chiều kim đồng hồ; ≈ −90° → −90°; ≈ 180° (lộn ngược) → 180°.
+ * Kết luận khi ≥ 2 khung có mặt và ≥ 60% số khung có mặt cùng một góc (người nghiêng đầu thoáng qua không tính).
+ */
+export function uprightFix(frames: EyeFrame[]): 0 | UprightAngle {
+  const rolls = frames
+    .map((f) => f.faces.filter(realFace).sort((a, b) => b[2] * b[3] - a[2] * a[3])[0])
+    .filter((f): f is number[] => Boolean(f) && f.length >= 6)
+    .map((f) => snapRoll(f[5]))
+  if (rolls.length < 2) return 0
+  const count = new Map<0 | UprightAngle, number>()
+  for (const r of rolls) if (r !== null) count.set(r, (count.get(r) ?? 0) + 1)
+  const best = [...count.entries()].sort((a, b) => b[1] - a[1])[0]
+  if (!best || best[0] === 0 || best[1] < 2 || best[1] < rolls.length * 0.6) return 0
+  return best[0]
+}
+
 /** Gộp các khung hình → hiểu biết về media */
 export function summarizeEye(input: EyeInput): AssetEye {
   const frames = input.native?.ok ? (input.native.frames ?? []) : []
@@ -104,6 +133,7 @@ export function summarizeEye(input: EyeInput): AssetEye {
   const cutsPerMin = input.kind === 'video' && input.cuts && dur > 0 ? Math.round((input.cuts.length / (dur / 60)) * 10) / 10 : undefined
   const speech = input.kind === 'video' && input.hasAudio !== false && input.speechRatio !== undefined ? Math.round(input.speechRatio * 100) / 100 : undefined
   const people = n ? peopleFrames / n : 0
+  const upright = uprightFix(frames)
 
   const productish = labels.some((l) => PRODUCT_LABEL.test(l))
   const graphicish = labels.some((l) => GRAPHIC_LABEL.test(l)) || text.length >= 8
@@ -128,6 +158,7 @@ export function summarizeEye(input: EyeInput): AssetEye {
     labels,
     ...(subject ? { subject } : {}),
     native: Boolean(input.native?.ok),
+    ...(upright ? { upright } : {}),
   }
 }
 

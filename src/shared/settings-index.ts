@@ -53,7 +53,7 @@ export const SETTINGS_BLOCKS: SettingsBlock[] = [
   { id: 'brain', tab: 'ai', title: 'Bộ não Kiểu Edit', keywords: 'tự học học kiểu edit phiên bản' },
   { id: 'tts', tab: 'voice', title: 'Giọng đọc AI (TTS)', keywords: 'tts giọng vbee fpt viettel elevenlabs giọng máy openai đọc thử nghe thử token app id' },
   { id: 'isolate', tab: 'voice', title: 'Xử lý giọng thu sẵn / tách từ video', keywords: 'tách giọng nhạc nền demucs audio-separator lọc ồn' },
-  { id: 'footage', tab: 'media', title: 'Nguồn footage tự động', keywords: 'pexels pixabay stock comfyui replicate video ai tạo ảnh wan kling veo lệnh script' },
+  { id: 'footage', tab: 'media', title: 'Nguồn footage tự động', keywords: 'pexels pixabay stock comfyui replicate seedance byteplus modelark bytedance video ai tạo ảnh openai gpt-image wan kling veo lệnh script' },
   { id: 'music', tab: 'media', title: 'Kho nhạc theo mood', keywords: 'nhạc music mood thư mục nhạc openverse quét bài hát' },
   { id: 'audd', tab: 'media', title: 'Nhận diện bài hát (AudD)', keywords: 'audd bản quyền nhận diện bài hát copyright' },
   { id: 'proxy', tab: 'performance', title: 'Xem trước mượt (proxy)', keywords: 'proxy xem trước 4k hevc prores lag giật tua' },

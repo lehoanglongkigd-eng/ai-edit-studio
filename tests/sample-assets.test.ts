@@ -205,6 +205,9 @@ describe('tải tài nguyên của mẫu (Openverse giả)', () => {
     expect(await resolveSampleMusic(s3, { bins: BINS, samplesDir: ROOT, library: async () => lib })).toMatchObject({ title: 'Sôi động' })
     const s4 = styleWith(sample({ music: { ...sample().music!, choice: 'sample-original' } })) // không có clip «của tôi»
     expect(await resolveSampleMusic(s4, { bins: BINS, samplesDir: ROOT })).toBeNull()
+    // 0.9: «nhạc miễn phí giống mẫu» chưa tải (bỏ qua bước tải) → bài giống nhất trong kho, không để video câm nhạc
+    expect(await resolveSampleMusic(s2, { bins: BINS, samplesDir: ROOT, library: async () => lib })).toMatchObject({ title: 'Sôi động', note: expect.stringMatching(/chưa tải bài giống mẫu/) })
+    expect(await resolveSampleMusic(s2, { bins: BINS, samplesDir: ROOT, library: async () => [] })).toBeNull()
   })
 })
 

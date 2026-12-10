@@ -465,7 +465,7 @@ function AiTab() {
     return (
       <div>
         <AutoEditReport report={report} onReport={setReport} />
-        <button className="btn block" style={{ marginTop: 12 }} onClick={() => editor().set('dialog', 'autoEdit')}>
+        <button className="btn block" style={{ marginTop: 12 }} onClick={() => editor().openAi('folder')}>
           <Sparkles size={14} /> Dựng video mới bằng AI…
         </button>
       </div>
@@ -479,8 +479,8 @@ function AiTab() {
           Chọn THƯ MỤC DỰ ÁN (kịch bản + các lần quay host + B-roll + ảnh SP + nhạc + clip mẫu). AI đọc hiểu kịch bản, nghe lời từng lần quay, nhìn hình từng shot, tự chọn lần quay tốt nhất, chèn B-roll, chữ đồ hoạ, nhạc, màu — rồi mở lên timeline kèm báo cáo để bạn sửa nhanh.
         </div>
       </div>
-      <button className="btn primary block" onClick={() => editor().set('dialog', 'autoEdit')}>
-        <Sparkles size={14} /> Dựng video bằng AI…
+      <button className="btn primary block" onClick={() => editor().openAi('folder')}>
+        <Sparkles size={14} /> Dựng video AI…
       </button>
       <button className="btn block" style={{ marginTop: 8 }} onClick={() => editor().openSettings('ai')}>
         Cài đặt AI (Local / API)…

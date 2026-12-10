@@ -65,6 +65,20 @@ export function activeMeter(): UsageMeter | null {
   return current
 }
 
+/**
+ * Đo tiền Claude của một việc chạy dài (Director, AI thị giác, viết câu lệnh ảnh…) qua đồng hồ chung:
+ * các adapter cũ ghi vào activeMeter(). Xong trả lại đồng hồ trước đó (nếu chưa ai đổi giữa chừng).
+ */
+export async function withMeter<T>(m: UsageMeter, fn: () => Promise<T>): Promise<T> {
+  const prev = current
+  current = m
+  try {
+    return await fn()
+  } finally {
+    if (current === m) current = prev
+  }
+}
+
 /** Ghép text từ các khối nội dung của một message */
 export function messageText(content: readonly { type: string; text?: string }[]): string {
   return content.flatMap((b) => (b.type === 'text' && typeof b.text === 'string' ? [b.text] : [])).join('')

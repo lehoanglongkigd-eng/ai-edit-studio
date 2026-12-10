@@ -4,6 +4,9 @@ import type { TtsKeys } from '@shared/tts-voices'
 import type { FfmpegBins } from '../../media/ffmpeg'
 import { comfyFootage, commandFootage, openAiImageFootage, pexelsFootage, pixabayFootage, placeholderFootage, replicateVideoFootage } from './footage'
 import { anthropicLlm, openAiCompatibleLlm } from './llm'
+import { seedanceFootage } from './seedance'
+import { seevioFootage } from './seevio'
+import { seedanceVia } from '@shared/seedance'
 import { elevenLabsTts, fptTts, openAiCompatibleAsr, openAiCompatibleTts, systemTts, whisperCppAsr } from './speech'
 import { anthropicVision, openAiCompatibleVision } from './vision'
 import { cleanVbeeAuth, vbeeTts, viettelTts } from './vn-tts'
@@ -88,6 +91,11 @@ export async function buildProviders(settings: AppSettings, secret: SecretGetter
   if (p.footage.command.enabled && p.footage.command.command) available.push(commandFootage(p.footage.command))
   const rep = p.footage.replicate
   if (rep?.enabled && rep.model && secret('replicate')) available.push(replicateVideoFootage(rep, secret('replicate')))
+  // Seedance (BytePlus) đứng trước Replicate trong cùng nhóm video AI
+  const sd = p.footage.seedance
+  const sdKey = secret('seedance')
+  if (sd?.enabled && sd.model && sdKey)
+    available.unshift(seedanceVia(sd, sdKey) === 'seevio' ? seevioFootage(sd, sdKey, { log: (m) => console.log(m) }) : seedanceFootage(sd, sdKey, { log: (m) => console.log(m) }))
   const ordered: FootageClient[] = []
   for (const src of sourcePriority) {
     if (src === 'local' || src === 'placeholder') continue

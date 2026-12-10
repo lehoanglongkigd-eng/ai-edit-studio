@@ -1,5 +1,5 @@
 /** Nút Job trên thanh trên + bảng tiến độ: job Mẫu nhanh của bạn và job Claude ra lệnh (MCP) */
-import { Bot, CheckCircle2, Clapperboard, FolderOpen, ListVideo, Loader2, Trash2, X, XCircle } from 'lucide-react'
+import { Bot, CheckCircle2, Clapperboard, FolderOpen, Image as ImageIcon, ListVideo, Loader2, Trash2, X, XCircle } from 'lucide-react'
 import { useEffect, useRef } from 'react'
 import type { JobState } from '@shared/templates/job'
 import { api, cleanError } from '../../api'
@@ -94,6 +94,11 @@ function JobRow({ j, onOpenProject }: { j: JobState; onOpenProject(file: string)
             {v.videoFile && (
               <button className="icon-btn" title="Mở thư mục chứa video" onClick={() => void api.render.reveal(v.videoFile!)}>
                 <FolderOpen size={11} />
+              </button>
+            )}
+            {v.thumbnailFile && (
+              <button className="icon-btn" title={`Thumbnail: ${v.thumbnailFile}`} onClick={() => void api.render.reveal(v.thumbnailFile!)}>
+                <ImageIcon size={11} />
               </button>
             )}
             {v.projectFile && (

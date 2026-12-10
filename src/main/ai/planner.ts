@@ -83,7 +83,9 @@ Với MỖI phân cảnh (giữ đúng "index"), trả về:
 Thêm musicMood: mô tả ngắn phong cách nhạc nền.
 Tuân thủ các quy tắc của kiểu edit được cung cấp.
 Nếu có "lessonsFromUserEdits": đó là những lần người dùng đã SỬA lựa chọn của AI trước đây — hãy rút ra sở thích của họ và áp dụng.
-Danh mục media có thể kèm "description" do AI thị giác mô tả nội dung thật của hình — ưu tiên dựa vào mô tả này hơn tên file.`
+Danh mục media có thể kèm "description" do AI thị giác mô tả nội dung thật của hình — ưu tiên dựa vào mô tả này hơn tên file.
+Nếu có "topic" (chủ đề video): đó là KHOÁ chọn hình — chỉ đưa vào assetIds media đúng chủ đề; media lạc đề thì bỏ, phân cảnh không còn media đúng chủ đề → needsFootage = true (app tạo bằng AI). visualPromptEn luôn bám chủ đề.
+Có "topic" và các phân cảnh là các bước / ý khác nhau: media phải thể hiện đúng HÀNH ĐỘNG CHÍNH của phân cảnh (vd bước «ủ cơm» cần cảnh nồi cơm / cơm chín — cảnh vo gạo là sai bước; nhưng vo gạo trong thau hay trong nồi đều đúng bước vo gạo, không cần khớp từng chi tiết dụng cụ / góc máy). Không có media nào đúng hành động chính → needsFootage = true, đừng dùng tạm cảnh của bước khác.`
 
 export async function planWithLlm(
   llm: LlmClient,
@@ -92,7 +94,7 @@ export async function planWithLlm(
   style: EditingStyle,
   aspect: AspectRatio,
   signal?: AbortSignal,
-  opts: { direct?: boolean; brand?: BrandKit | null } = {},
+  opts: { direct?: boolean; brand?: BrandKit | null; topic?: string } = {},
 ): Promise<ScenePlan> {
   const catalog = assets
     .filter((a) => a.kind !== 'audio')
@@ -117,6 +119,7 @@ export async function planWithLlm(
         footageStyle: style.footage.generationStyle,
         lessonsFromUserEdits: lessonsPrompt(style),
       },
+      ...(opts.topic?.trim() ? { topic: opts.topic.trim() } : {}),
       scenes: scenes.map((s, index) => ({ index, title: s.title, narration: s.narration, directives: s.directives })),
       assetCatalog: catalog,
       ...(opts.brand ? { brand: brandBrief(opts.brand) } : {}),

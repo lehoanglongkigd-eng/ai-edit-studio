@@ -14,7 +14,7 @@ import { clipEnd } from '@shared/timeline/ops'
 import { setClaudeFactory, UsageMeter } from '../src/main/brain/claude/client'
 import { compileEdl } from '../src/main/brain/compile/compile'
 import { qaCheck } from '../src/main/brain/qa/qa'
-import { alignQuote, cleanCut, pickSpeech, rulesCuts, snapToWords, speechExcerpt, type BrainCache, type PickSpeechInput, type SpeechClip, type SpeechSeg } from '../src/main/templates/editor'
+import { acceptFix, alignQuote, cleanCut, pickSpeech, rulesCuts, snapToWords, speechExcerpt, type BrainCache, type PickSpeechInput, type SpeechClip, type SpeechSeg, dropRepeatedTakes } from '../src/main/templates/editor'
 import type { ClipInfo } from '../src/main/templates/grid'
 import { guessMood, musicPrompt, pickMusic, shortlist } from '../src/main/templates/music-director'
 import { planNews } from '../src/main/templates/news/plan'
@@ -139,14 +139,14 @@ describe('Claude chọn lời (Claude giả)', () => {
     cuts: [
       {
         segments: [
-          { clip: 'c1', say: NOI, from: 5, to: 8.9, why: 'câu giá', line1: 'NỒI CHIÊN KHÔNG DẦU', line2: '199K RẺ ĐIÊNG' },
-          { clip: 'c2', say: MAY, from: 1, to: 3.9, why: 'giá sốc', line1: '', line2: '' },
+          { clip: 'c1', say: NOI, fixed: NOI, from: 5, to: 8.9, why: 'câu giá', line1: 'NỒI CHIÊN KHÔNG DẦU', line2: '199K RẺ ĐIÊNG' },
+          { clip: 'c2', say: MAY, fixed: MAY, from: 1, to: 3.9, why: 'giá sốc', line1: '', line2: '' },
         ],
       },
       {
         segments: [
-          { clip: 'c2', say: MAY, from: 1, to: 3.9, why: '', line1: 'MÁY XAY', line2: 'GIÁ SỐC!!!' },
-          { clip: 'c1', say: KHO, from: 0.5, to: 4, why: '', line1: '', line2: '' },
+          { clip: 'c2', say: MAY, fixed: MAY, from: 1, to: 3.9, why: '', line1: 'MÁY XAY', line2: 'GIÁ SỐC!!!' },
+          { clip: 'c1', say: KHO, fixed: KHO, from: 0.5, to: 4, why: '', line1: '', line2: '' },
         ],
       },
     ],
@@ -467,5 +467,61 @@ describe('planner thân «giọng của mẫu» → trình dựng', () => {
     expect(texts.some((c) => c.sceneId === 'body' && c.text === '199K RẺ ĐIÊNG')).toBe(true)
     const qa = qaCheck({ edl: plan.edl, spec: plan.spec, index: plan.index, takes: plan.takes, compiled: r })
     expect(qa.filter((q) => q.severity === 'block')).toEqual([])
+  })
+})
+
+describe('bỏ lần quay lặp / nói vấp trong thân «giọng của mẫu»', () => {
+  // lời thật từ lần chạy 0.9 (clip Teaser Magic): C5009 nói vấp rồi nói lại, C5010 là lần quay trọn của cùng câu
+  const seg = (clip: string, text: string): { clip: string; text: string } => ({ clip, text })
+  const real = [
+    seg('C5029', 'Hãy làm sữa hạt chỉ tầm 900k, nồi chiên không dầu chỉ tầm 1 triệu tư, bếp hồng ngoài chỉ tầm 700k, mua sắm thả ga mà lại còn có quà mang về.'),
+    seg('C5008', 'Black Friday, đại tiệc siêu xeo lớn nhất năm của Magic chính thức đổ bỡ!'),
+    seg('C5009', 'Mày làm sửa hẹt'),
+    seg('C5009', 'Máy làm sữa hạt 1 triệu rưỡi Chỉ còn 900 Nồi chiên không dầu 1 triệu'),
+    seg('C5010', 'Máy làm sữa hạt 1 triệu rưỡi chỉ còn 900 Nồi chiên không dầu 2 triệu rưỡi chỉ còn 1 triệu tư'),
+  ]
+
+  it('giữ lần nói trọn nhất, bỏ câu vấp và lần quay thiếu', () => {
+    const r = dropRepeatedTakes(real)
+    expect(r.dropped).toBe(2)
+    expect(r.kept.map((x) => x.clip)).toEqual(['C5029', 'C5008', 'C5010'])
+  })
+
+  it('câu chỉ khác con số là hai ý khác nhau; câu quá ngắn không xét', () => {
+    const r = dropRepeatedTakes([seg('a', 'Bếp hồng ngoại giá chỉ còn 700k'), seg('b', 'Nồi chiên không dầu giá chỉ còn 900k hôm nay'), seg('c', 'Giá sốc')])
+    expect(r.dropped).toBe(0)
+    // mẩu câu (≥ 3 chữ) nằm trọn trong câu khác → thừa, bỏ
+    expect(dropRepeatedTakes([seg('a', 'Giá chỉ còn'), seg('b', 'Nồi chiên giá chỉ còn 900k')]).kept.map((x) => x.clip)).toEqual(['b'])
+  })
+})
+
+describe('phụ đề lời mẫu: Claude sửa chữ máy nghe sai', () => {
+  it('nhận bản sửa chính tả; không nhận khi đổi số, viết lại câu hoặc dài / ngắn hẳn', () => {
+    const heard = 'Black Friday, đại tiệc siêu xeo lớn nhất năm của Magic chính thức đổ bỡ!'
+    expect(acceptFix(heard, 'Black Friday, đại tiệc siêu sale lớn nhất năm của Magic chính thức đổ bộ!')).toBe('Black Friday, đại tiệc siêu sale lớn nhất năm của Magic chính thức đổ bộ!')
+    expect(acceptFix('Muốn săn đi hơi, muốn nhận quà xịn', 'Muốn săn deal hời, muốn nhận quà xịn')).toBe('Muốn săn deal hời, muốn nhận quà xịn')
+    // giữ con số: 900 → 700 là đổi ý
+    expect(acceptFix('Máy làm sữa hạt chỉ còn 900', 'Máy làm sữa hạt chỉ còn 700')).toBeNull()
+    // viết lại câu / thêm ý
+    expect(acceptFix('bếp hồng ngoài chỉ tầm 700k', 'Mua ngay bếp hồng ngoại xịn giá chỉ 700k tại showroom Magic hôm nay')).toBeNull()
+    expect(acceptFix('Hôm nay trời rất đẹp quá', 'Giảm giá sốc toàn bộ cửa hàng')).toBeNull()
+    // không sai / trống → không có bản sửa
+    expect(acceptFix(heard, heard)).toBeNull()
+    expect(acceptFix(heard, '')).toBeNull()
+    expect(acceptFix(heard, undefined)).toBeNull()
+  })
+
+  it('đoạn căn được đúng chữ → phụ đề theo bản sửa; lời nghe (mốc karaoke) giữ nguyên', () => {
+    const cut = cleanCut(
+      [{ clip: 'c1', from: 5.4, to: 8.1, say: 'Nồi chiên không dầu này tui xả giá', fixed: 'Nồi chiên không dầu này tôi xả giá' }],
+      speechClips(),
+      20,
+      false,
+      () => undefined,
+    )
+    expect(cut.segments[0]).toMatchObject({ text: 'Nồi chiên không dầu này tui xả giá', shown: 'Nồi chiên không dầu này tôi xả giá' })
+    // không căn được chữ (lấy theo mốc giây) → không dùng bản sửa (có thể lệch chữ)
+    const off = cleanCut([{ clip: 'c1', from: 5.2, to: 6.0, say: 'hoàn toàn khác hẳn câu kia', fixed: 'hoàn toàn khác hẳn câu kìa' }], speechClips(), 20, false, () => undefined)
+    expect(off.segments[0].shown).toBeUndefined()
   })
 })

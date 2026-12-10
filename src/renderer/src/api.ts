@@ -27,7 +27,7 @@ function mockApi(): StudioApi {
   const lib: Partial<Record<LibraryKind, unknown[]>> = {}
   const settings: PublicSettings = {
     ...structuredClone(DEFAULT_SETTINGS),
-    secrets: { anthropic: false, llm: false, asr: false, tts: false, pexels: false, image: false, vision: false, fpt: false, elevenlabs: false, pixabay: false, replicate: false, audd: false, vbee: false, vbeeApp: false, viettel: false },
+    secrets: { anthropic: false, llm: false, asr: false, tts: false, pexels: false, image: false, vision: false, fpt: false, elevenlabs: false, pixabay: false, replicate: false, audd: false, vbee: false, vbeeApp: false, viettel: false, seedance: false },
   }
   const demoBrain = new URLSearchParams(location.search).has('brain')
   const desktopOnly = (): never => {
@@ -91,7 +91,12 @@ function mockApi(): StudioApi {
         return 'demo/project.json'
       },
       open: async () => ({ project: buildDemoProject(), file: null as unknown as string, warnings: [], missing: [] }),
-      recent: async () => [],
+      // bản web: vài dự án gần đây giả để xem giao diện trang chủ (bấm vào → mở dự án mẫu)
+      recent: async () => [
+        { name: 'Teaser livestream 27-11', file: '/Users/demo/Documents/AI Edit Studio/Teaser livestream 27-11/project.json', updatedAt: new Date(Date.now() - 3_600_000).toISOString() },
+        { name: 'Thời sự', file: '/Users/demo/Documents/AI Edit Studio/Thời sự-202612091146/Thời sự_v1/project.json', updatedAt: new Date(Date.now() - 86_400_000).toISOString() },
+        { name: 'Review nồi chiên', file: '/Users/demo/Documents/AI Edit Studio/Review nồi chiên/project.json', updatedAt: '2026-11-20T09:30:00.000Z' },
+      ],
       resolveAssetPath: async (f, p) => resolveAssetPath(f, p),
       autosave: async (p, f) => {
         try {
@@ -261,6 +266,7 @@ function mockApi(): StudioApi {
     },
     render: {
       exportVideo: async () => desktopOnly(),
+      thumbnail: async () => desktopOnly(),
       hwInfo: async () => ({ encoder: null, encoderLabel: null, decode: null, tried: [] }),
       cancel: async () => undefined,
       onProgress: () => () => undefined,

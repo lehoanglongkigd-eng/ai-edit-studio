@@ -3,9 +3,10 @@
  * Thời sự: Hook (giọng AI + khung tít) → Thân (giọng của mẫu — Claude chọn lời / chỉ nhạc / nhạc + giọng AI)
  * → CTA (chữ chốt + SFX). Nhạc: Claude chọn theo hook (mood «Tự động») hoặc theo mood người dùng chọn.
  */
-import { AlertTriangle, FolderOpen, FolderPlus, Loader2, Music, Play, Square, X, Zap } from 'lucide-react'
+import { AlertTriangle, FolderOpen, FolderPlus, Loader2, Music, NotebookPen, Play, Settings2, Sparkles, Square, X, Zap } from 'lucide-react'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { ASPECT_PRESETS } from '@shared/aspect'
+import type { SourceScan } from '@shared/control'
 import type { MusicLibInfo } from '@shared/ipc'
 import { MOODS, type MusicMood } from '@shared/music-mood'
 import type { AspectRatio } from '@shared/schema/project'
@@ -23,6 +24,10 @@ import { playFile, stopPlayback, useVoiceOptions, VoicePicker } from '../VoicePi
 import { WhisperSetup } from '../WhisperSetup'
 import { ElevenVoices } from './ElevenVoices'
 import { EstimateBar } from './EstimateBar'
+import { HookPicker } from './HookPicker'
+import { AI_MODAL, AI_TITLE, AI_WIDTH } from '../ai/AiTabs'
+import { aiFootageSources } from '../../lib/ai-sources'
+import { ThumbNote } from '../ThumbNote'
 
 const MUSIC_EXTS = ['mp3', 'wav', 'm4a', 'aac', 'flac', 'ogg', 'opus']
 const DURATIONS = [15, 20, 30, 45, 60]
@@ -67,7 +72,26 @@ interface Draft {
   ctaText: string
   ctaSfx: CtaSfx
   subtitles: boolean
+  /** (0.9) cảnh mở đầu: AI chọn / file người dùng chọn (+ giây bắt đầu) */
+  hookMode: 'auto' | 'file'
+  hookPath: string | null
+  hookFrom: number | null
+  /** (0.9) tít: AI tự viết / tự ghi */
+  headlineMode: 'ai' | 'manual'
+  /** (0.9) box tin tức cố định — nhớ giữa các lần dùng */
+  newsboxOn: boolean
+  newsboxPos: 'middle' | 'top' | 'lower'
+  newsboxSpan: 'video' | 'hook'
+  /** (0.9) chữ thân: Claude viết */
+  textsAi: boolean
+  /** (0.9) cỡ phụ đề */
+  subSize: 'small' | 'big'
+  /** (0.9) ghi chú khi dựng — AI đọc và làm theo */
+  notes: string
   exportOn: boolean
+  /** (0.9) thumbnail cho nền tảng khi xuất */
+  thumbOn: boolean
+  thumbNote: string
   quality: 'draft' | 'standard' | 'high'
   outDir: string | null
   brandId: string | null
@@ -97,7 +121,19 @@ const EMPTY: Draft = {
   ctaText: 'Theo dõi ngay',
   ctaSfx: 'cine-hit',
   subtitles: true,
+  hookMode: 'auto',
+  hookPath: null,
+  hookFrom: null,
+  headlineMode: 'ai',
+  newsboxOn: false,
+  newsboxPos: 'middle',
+  newsboxSpan: 'video',
+  textsAi: false,
+  subSize: 'small',
+  notes: '',
   exportOn: true,
+  thumbOn: false,
+  thumbNote: '',
   quality: 'standard',
   outDir: null,
   brandId: null,
@@ -106,7 +142,13 @@ const EMPTY: Draft = {
 function loadDraft(): Draft {
   try {
     const raw = localStorage.getItem(DRAFT_KEY)
-    if (raw) return { ...EMPTY, ...(JSON.parse(raw) as Partial<Draft>) }
+    if (raw) {
+      const saved = JSON.parse(raw) as Partial<Draft>
+      const d = { ...EMPTY, ...saved }
+      // nháp 0.8: tít đã gõ → «Tự ghi»
+      if (!saved.headlineMode) d.headlineMode = d.headline.trim() ? 'manual' : 'ai'
+      return d
+    }
     const old = localStorage.getItem(DRAFT_KEY_V1)
     if (!old) return EMPTY
     const { mood: _mood, ...rest } = JSON.parse(old) as Partial<Draft>
@@ -133,6 +175,7 @@ const FIELD: Record<string, string> = {
   'template.params.body.narration': 'Lời đọc tiếp',
   'template.params.texts.lines': 'Chữ',
   'template.params.cta.text': 'Câu CTA',
+  'template.params.notes': 'Ghi chú khi dựng',
   name: 'Tên',
 }
 
@@ -144,7 +187,7 @@ export function buildJob(d: Draft): TemplateJobInput {
     count: d.count,
     aspect: d.aspect,
     ...(d.brandId ? { brandId: d.brandId } : {}),
-    export: { on: d.exportOn, quality: d.quality, hardware: true, ...(d.outDir ? { dir: d.outDir } : {}) },
+    export: { on: d.exportOn, quality: d.quality, hardware: true, ...(d.outDir ? { dir: d.outDir } : {}), ...(d.exportOn && d.thumbOn ? { thumbnail: { on: true, note: d.thumbNote.trim().slice(0, 500) } } : {}) },
     template: {
       id: 'news',
       params: {
@@ -152,16 +195,20 @@ export function buildJob(d: Draft): TemplateJobInput {
           text: d.hookText.trim(),
           emotion: d.emotion,
           ...(d.voice ? { voice: d.voice } : {}),
-          card: { kicker: d.kicker.trim(), ...(d.headline.trim() ? { headline: d.headline.trim() } : {}), slot: d.cardSlot },
+          card: { kicker: d.kicker.trim(), ...(d.headlineMode === 'manual' && d.headline.trim() ? { headline: d.headline.trim() } : {}), slot: d.cardSlot },
+          clip: d.hookMode === 'file' && d.hookPath ? { mode: 'file', path: d.hookPath, ...(d.hookFrom !== null ? { from: d.hookFrom } : {}) } : { mode: 'auto' },
         },
         look: d.look,
+        newsbox: { on: d.newsboxOn, position: d.newsboxPos, span: d.newsboxSpan },
         ...(d.form !== 'voice' ? { durationSec: d.durationSec } : {}),
         body: d.form === 'music' ? { form: 'music' } : d.form === 'speech' ? { form: 'speech', captions: d.captions } : { form: 'voice', narration: d.narration.trim() },
         mood: d.mood,
         ...(d.musicPath ? { musicPath: d.musicPath } : {}),
-        texts: { on: d.textsOn, lines: d.textsOn ? lines(d.texts) : [] },
+        texts: { on: d.textsOn, ai: d.textsOn && d.textsAi, lines: d.textsOn && !d.textsAi ? lines(d.texts) : [] },
         cta: { on: d.ctaOn, sfx: d.ctaSfx, ...(d.ctaOn ? { text: d.ctaText.trim() } : {}) },
         subtitles: d.subtitles ? 'narration' : 'off',
+        subtitleSize: d.subSize,
+        ...(d.notes.trim() ? { notes: d.notes.trim() } : {}),
       },
     },
   }
@@ -186,7 +233,7 @@ export function TemplateDialog({ top, onClose }: { top: ReactNode; onClose(): vo
   const [kind, setKind] = useState<'news' | 'beauty' | 'batch'>('news')
   const [d, setD] = useState<Draft>(loadDraft)
   const set = <K extends keyof Draft>(k: K, v: Draft[K]): void => setD((x) => ({ ...x, [k]: v }))
-  const [scan, setScan] = useState<Record<string, { video: number; image: number; sec: number } | 'busy' | string>>({})
+  const [scan, setScan] = useState<Record<string, { video: number; image: number; sec: number; files: SourceScan['files'] } | 'busy' | string>>({})
   const [lib, setLib] = useState<MusicLibInfo | null>(null)
   const [sending, setSending] = useState(false)
   const [sfxStop, setSfxStop] = useState<null | (() => void)>(null)
@@ -214,7 +261,7 @@ export function TemplateDialog({ top, onClose }: { top: ReactNode; onClose(): vo
       if (scan[f]) continue
       setScan((s) => ({ ...s, [f]: 'busy' }))
       void api.jobs.scanSource(f).then(
-        (r) => setScan((s) => ({ ...s, [f]: { video: r.totals.video, image: r.totals.image, sec: r.totals.durationSec } })),
+        (r) => setScan((s) => ({ ...s, [f]: { video: r.totals.video, image: r.totals.image, sec: r.totals.durationSec, files: r.files } })),
         (e) => setScan((s) => ({ ...s, [f]: cleanError(e) })),
       )
     }
@@ -236,9 +283,9 @@ export function TemplateDialog({ top, onClose }: { top: ReactNode; onClose(): vo
       cta,
     })
     const tl = lines(d.texts)
-    const spread = d.textsOn && tl.length ? spreadTexts(tl, timing.body.start, timing.body.end) : null
+    const spread = d.textsOn && !d.textsAi && tl.length ? spreadTexts(tl, timing.body.start, timing.body.end) : null
     return { timing, spread }
-  }, [d.hookText, d.voice, d.form, d.durationSec, d.narration, d.ctaOn, d.ctaText, d.textsOn, d.texts])
+  }, [d.hookText, d.voice, d.form, d.durationSec, d.narration, d.ctaOn, d.ctaText, d.textsOn, d.textsAi, d.texts])
   const speechNoWhisper = d.form === 'speech' && !hasWhisper
 
   const job = useMemo(() => buildJob(d), [d])
@@ -253,8 +300,10 @@ export function TemplateDialog({ top, onClose }: { top: ReactNode; onClose(): vo
     if (est.timing.error) out.push(est.timing.error)
     if (est.spread?.error) out.push(est.spread.error)
     if (speechNoWhisper) out.push('Thân «Giọng của mẫu» cần nhận lời nói (whisper.cpp) — bấm «Tự cài nhận lời nói» ở mục Thân.')
+    if (d.hookMode === 'file' && !d.hookPath) out.push('Cảnh mở đầu: bấm chọn một clip (hoặc để «AI chọn»).')
+    if (d.headlineMode === 'manual' && (d.look === 'gossip' || d.newsboxOn) && !d.headline.trim()) out.push('Tít: đang chọn «Tự ghi» nhưng còn trống.')
     return out
-  }, [job, est, speechNoWhisper])
+  }, [job, est, speechNoWhisper, d.hookMode, d.hookPath, d.headlineMode, d.headline, d.look, d.newsboxOn])
 
   const addFolder = async (): Promise<void> => {
     const f = await api.dialog.openFolder({ title: 'Chọn thư mục source (clip quay, B-roll, ảnh)' })
@@ -301,14 +350,35 @@ export function TemplateDialog({ top, onClose }: { top: ReactNode; onClose(): vo
         ? `Claude đọc hook, chọn bài hợp không khí (kiểu hóng biến / giật tít) trong ${libTotal} bài của kho${lib?.online ? ' — thiếu thì tự tìm nhạc cho phép dùng thương mại' : ''}, và chọn tiếng mở màn hook.`
         : 'Chưa kết nối Claude → app đoán mood theo từ khoá của hook rồi chọn bài như cũ.'
       : `${hasClaude ? 'Claude xếp hạng các bài hợp hook trong mood này' : 'App tự chọn bài hợp mood'}, đủ dài, kết đúng phách${(lib?.byMood[d.mood] ?? 0) === 0 ? (lib?.online ? ' — kho chưa có bài mood này: tự tìm nhạc cho phép dùng thương mại' : ' — kho chưa có bài mood này (bật tìm online trong Cài đặt → Kho nhạc)') : ''}.`
+  const sources = d.folders.flatMap((f) => {
+    const s = scan[f]
+    return s && typeof s === 'object' ? [{ folder: f, files: s.files }] : []
+  })
+  const aiSources = aiFootageSources(settings)
+  const addNote = (t: string): void => set('notes', d.notes.trim() ? `${d.notes.trim().replace(/[.,;]?$/, '.')} ${t}` : t)
+  const subSizePick =
+    d.subtitles && d.form !== 'music' ? (
+      <span style={{ display: 'inline-flex', gap: 6, alignItems: 'center' }}>
+        <span className="hint" style={{ margin: 0 }}>Cỡ phụ đề</span>
+        <Segmented<Draft['subSize']>
+          value={d.subSize}
+          onChange={(v) => set('subSize', v)}
+          options={[
+            { value: 'small', label: 'Nhỏ gọn' },
+            { value: 'big', label: 'To từng cụm' },
+          ]}
+        />
+      </span>
+    ) : null
   const kickerCustom = d.kicker !== 'auto' && d.kicker !== '' && !(KICKER_SUGGESTIONS as readonly string[]).includes(d.kicker)
 
   return (
     <Modal
-      title="Dựng video bằng AI"
-      icon={<Zap size={16} color="var(--accent)" />}
+      title={AI_TITLE}
+      icon={<Sparkles size={16} color="var(--accent)" />}
       onClose={onClose}
-      width={860}
+      width={AI_WIDTH}
+      className={AI_MODAL}
       footer={
         <>
           {problems.length > 0 && (
@@ -321,7 +391,7 @@ export function TemplateDialog({ top, onClose }: { top: ReactNode; onClose(): vo
             Đóng
           </button>
           <button className="btn primary" disabled={kind !== 'news' || problems.length > 0 || sending} onClick={() => void submit()}>
-            {sending ? <Loader2 size={14} className="spin" /> : <Zap size={14} />} Dựng {d.count} video{d.exportOn ? ' + xuất MP4' : ''}
+            {sending ? <Loader2 size={14} className="spin" /> : <Zap size={14} />} Dựng {d.count} video{d.exportOn ? ' + xuất MP4' : ''}{d.exportOn && d.thumbOn ? ' + thumbnail' : ''}
           </button>
         </>
       }
@@ -378,7 +448,7 @@ export function TemplateDialog({ top, onClose }: { top: ReactNode; onClose(): vo
           </div>
           <div className="hint">
             {d.look === 'gossip'
-              ? 'Hóng biến: khung tít nhãn đỏ + hộp trắng chữ đỏ ở hook, chữ tóm ý 2 dòng (trắng / đỏ) ở trên, phụ đề hiện từng cụm chữ to in hoa.'
+              ? 'Hóng biến: khung tít nhãn đỏ + hộp trắng chữ đỏ ở hook, chữ tóm ý 2 dòng (trắng / đỏ) ở trên.'
               : 'Bản tin: tít chạy theo từng chữ ở hook, chữ dạng thanh tên ở dưới, phụ đề theo style đã chọn.'}
           </div>
           {d.count > 1 && <div className="hint">Mỗi bản mở đầu bằng cảnh khác, thứ tự cảnh và bài nhạc khác nhau — đăng nhiều kênh không bị trùng.</div>}
@@ -390,12 +460,45 @@ export function TemplateDialog({ top, onClose }: { top: ReactNode; onClose(): vo
         <div>
           <h4>Hook — giọng AI đọc</h4>
           <textarea className="textarea" rows={2} style={{ minHeight: 48 }} value={d.hookText} onChange={(e) => set('hookText', e.target.value)} placeholder="VD: Phạm Thoại đứng hình khi cả kho hàng ướt sũng — quyết định xả hàng như cho không!" />
-          {d.look === 'gossip' && (
+          <HookPicker value={{ mode: d.hookMode, path: d.hookPath, from: d.hookFrom }} onChange={(v) => setD((x) => ({ ...x, hookMode: v.mode, hookPath: v.path, hookFrom: v.from }))} sources={sources} hasClaude={hasClaude} />
+          <div className={`qt-newsbox ${d.newsboxOn ? 'on' : ''}`}>
+            <div className="nb-preview" aria-hidden>
+              <span className="nb-kick">{d.kicker === 'auto' || !d.kicker ? 'CHẤN ĐỘNG' : d.kicker}</span>
+              <span className="nb-box">TÍT GIẬT 3–4 DÒNG CHỮ ĐỎ IN HOA</span>
+            </div>
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <Toggle checked={d.newsboxOn} onChange={(v) => set('newsboxOn', v)} label="Box tin tức cố định" />
+              <div className="hint">Nhãn chữ đỏ nền trắng + hộp trắng viền đen, bóng đỏ, tít đỏ in hoa — giữ nguyên kiểu này mọi video, luôn nằm trong vùng an toàn.</div>
+              {d.newsboxOn && (
+                <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: 6, flexWrap: 'wrap' }}>
+                  <span className="hint" style={{ margin: 0 }}>Vị trí</span>
+                  <Segmented<Draft['newsboxPos']>
+                    value={d.newsboxPos}
+                    onChange={(v) => set('newsboxPos', v)}
+                    options={[
+                      { value: 'top', label: 'Trên' },
+                      { value: 'middle', label: 'Giữa' },
+                      { value: 'lower', label: 'Dưới' },
+                    ]}
+                  />
+                  <Segmented<Draft['newsboxSpan']>
+                    value={d.newsboxSpan}
+                    onChange={(v) => set('newsboxSpan', v)}
+                    options={[
+                      { value: 'video', label: 'Hiện suốt video' },
+                      { value: 'hook', label: 'Chỉ đoạn hook' },
+                    ]}
+                  />
+                </div>
+              )}
+            </div>
+          </div>
+          {(d.look === 'gossip' || d.newsboxOn) && (
             <div className="qt-card">
               <div className="chip-set">
                 <span className="hint" style={{ margin: '0 6px 0 0' }}>Nhãn</span>
                 <button className={`chip-toggle ${d.kicker === 'auto' ? 'on' : ''}`} onClick={() => set('kicker', 'auto')} title={hasClaude ? 'Claude chọn nhãn hợp nội dung' : 'Chưa kết nối Claude → dùng «CHẤN ĐỘNG»'}>
-                  Claude chọn
+                  AI chọn
                 </button>
                 {KICKER_SUGGESTIONS.map((k) => (
                   <button key={k} className={`chip-toggle ${d.kicker === k ? 'on' : ''}`} onClick={() => set('kicker', k)}>
@@ -412,25 +515,34 @@ export function TemplateDialog({ top, onClose }: { top: ReactNode; onClose(): vo
                   value={kickerCustom ? d.kicker : ''}
                   onChange={(e) => set('kicker', e.target.value.toUpperCase())}
                   placeholder="Nhãn khác…"
+                  aria-label="Nhãn tự gõ"
                 />
               </div>
-              <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: 6 }}>
-                <input
-                  className="input"
-                  style={{ flex: 1 }}
-                  maxLength={200}
-                  value={d.headline}
-                  onChange={(e) => set('headline', e.target.value)}
-                  placeholder={hasClaude ? 'Tít trong khung — để trống: Claude viết từ lời hook (và lời nói trong clip)' : 'Tít trong khung — để trống: dùng chính lời hook'}
-                />
-                <Segmented<Draft['cardSlot']>
-                  value={d.cardSlot}
-                  onChange={(v) => set('cardSlot', v)}
+              <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: 6, flexWrap: 'wrap' }}>
+                <span className="hint" style={{ margin: 0 }}>Tít</span>
+                <Segmented<Draft['headlineMode']>
+                  value={d.headlineMode}
+                  onChange={(v) => set('headlineMode', v)}
                   options={[
-                    { value: 'lower', label: 'Dưới' },
-                    { value: 'top', label: 'Trên' },
+                    { value: 'ai', label: 'AI tự viết' },
+                    { value: 'manual', label: 'Tự ghi' },
                   ]}
                 />
+                {d.headlineMode === 'manual' ? (
+                  <input className="input" style={{ flex: 1, minWidth: 220 }} maxLength={200} value={d.headline} onChange={(e) => set('headline', e.target.value)} placeholder={d.newsboxOn ? 'Tít trong box, 10–20 chữ (app tự chia 3–4 dòng)' : 'Tít trong khung'} aria-label="Tít" />
+                ) : (
+                  <span className="hint" style={{ margin: 0, flex: 1 }}>{hasClaude ? 'Claude viết tít giật từ lời hook (và lời nói trong clip).' : 'Chưa kết nối Claude → dùng chính lời hook làm tít.'}</span>
+                )}
+                {!d.newsboxOn && (
+                  <Segmented<Draft['cardSlot']>
+                    value={d.cardSlot}
+                    onChange={(v) => set('cardSlot', v)}
+                    options={[
+                      { value: 'lower', label: 'Dưới' },
+                      { value: 'top', label: 'Trên' },
+                    ]}
+                  />
+                )}
               </div>
             </div>
           )}
@@ -490,13 +602,17 @@ export function TemplateDialog({ top, onClose }: { top: ReactNode; onClose(): vo
                 <div style={{ display: 'flex', gap: 14, width: '100%', flexWrap: 'wrap' }}>
                   <Toggle checked={d.captions} onChange={(v) => set('captions', v)} label={`Chữ tóm ý từng đoạn${hasClaude ? ' (Claude viết, VD «NỒI CHIÊN KHÔNG DẦU / 199K RẺ ĐIÊNG»)' : ''}`} />
                   <Toggle checked={d.subtitles} onChange={(v) => set('subtitles', v)} label="Phụ đề lời nói" />
+                  {subSizePick}
                 </div>
               )}
             </div>
           ) : (
             <>
               <textarea className="textarea" rows={3} style={{ marginTop: 8 }} value={d.narration} onChange={(e) => set('narration', e.target.value)} placeholder="Lời đọc tiếp sau hook (cùng giọng) — độ dài video theo độ dài lời." />
-              <Toggle checked={d.subtitles} onChange={(v) => set('subtitles', v)} label="Phụ đề cho lời đọc" />
+              <div style={{ display: 'flex', gap: 14, alignItems: 'center', flexWrap: 'wrap' }}>
+                <Toggle checked={d.subtitles} onChange={(v) => set('subtitles', v)} label="Phụ đề cho lời đọc" />
+                {subSizePick}
+              </div>
             </>
           )}
           <div className="qt-moods">
@@ -536,9 +652,22 @@ export function TemplateDialog({ top, onClose }: { top: ReactNode; onClose(): vo
               Chọn bài cụ thể…
             </button>
           </div>
-          <div style={{ marginTop: 8 }}>
-            <Toggle checked={d.textsOn} onChange={(v) => set('textsOn', v)} label={d.form === 'speech' ? 'Chữ thêm của bạn (ngoài chữ tóm ý, rải đều trong thân)' : 'Chữ trên màn hình (rải đều tới gần cuối, mỗi dòng một lần)'} />
-            {d.textsOn && (
+          {d.subtitles && d.form !== 'music' && <div className="hint">{d.subSize === 'small' ? 'Phụ đề nhỏ gọn tối đa 2 dòng, không nằm giữa khung — đáy sát mép an toàn của TikTok / Reels / Shorts, chừa cột nút bên phải.' : 'Phụ đề to in hoa hiện từng cụm 1–3 chữ (kiểu hóng biến 0.8).'}</div>}
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: 8, flexWrap: 'wrap' }}>
+            <span className="hint" style={{ margin: 0 }}>{d.form === 'speech' ? 'Chữ thêm trong thân' : 'Chữ trên màn hình'}</span>
+            <Segmented<'off' | 'ai' | 'manual'>
+              value={!d.textsOn ? 'off' : d.textsAi ? 'ai' : 'manual'}
+              onChange={(v) => setD((x) => ({ ...x, textsOn: v !== 'off', textsAi: v === 'ai' }))}
+              options={[
+                { value: 'off', label: 'Tắt' },
+                { value: 'ai', label: 'AI viết' },
+                { value: 'manual', label: 'Tự ghi' },
+              ]}
+            />
+            {d.textsOn && d.textsAi && <span className="hint" style={{ margin: 0 }}>{hasClaude ? 'Claude viết 3–8 dòng ngắn theo nội dung clip, rải đều trong thân.' : 'Cần kết nối Claude.'}</span>}
+          </div>
+          <div>
+            {d.textsOn && !d.textsAi && (
               <>
                 <textarea className="textarea" rows={4} style={{ marginTop: 6 }} value={d.texts} onChange={(e) => set('texts', e.target.value)} placeholder={'Mỗi dòng một câu, VD:\nGiá tăng 3 phiên liên tiếp\nNgười dân đổ xô đi mua\nChuyên gia khuyên thận trọng'} />
                 <div className="hint">
@@ -554,6 +683,40 @@ export function TemplateDialog({ top, onClose }: { top: ReactNode; onClose(): vo
 
       <div className="step">
         <div className="step-num">4</div>
+        <div>
+          <h4>
+            <NotebookPen size={13} /> Ghi chú khi dựng <span className="hint" style={{ margin: 0, fontWeight: 400 }}>— AI đọc và làm theo</span>
+          </h4>
+          <textarea
+            className="textarea"
+            rows={3}
+            maxLength={1000}
+            value={d.notes}
+            onChange={(e) => set('notes', e.target.value)}
+            aria-label="Ghi chú khi dựng"
+            placeholder={'VD: Clip nhịp nhanh, bắt mắt. Khúc giữa thiếu cảnh xe cứu hoả, tìm và chèn giúp. Mở đầu bằng cảnh khói bốc cao.'}
+          />
+          <div className="chip-set" style={{ marginTop: 4 }}>
+            {['Nhịp nhanh, bắt mắt', 'Nhịp chậm, cảm xúc', 'Ít hiệu ứng, sạch', 'Khúc giữa thiếu cảnh …, tìm và chèn'].map((t) => (
+              <button key={t} className="chip-toggle" onClick={() => addNote(t)}>
+                + {t}
+              </button>
+            ))}
+          </div>
+          <div className="hint">
+            {hasClaude ? 'Claude đọc ghi chú: đổi nhịp cắt, độ mạnh hiệu ứng, cảnh mở đầu, viết chữ; chỗ nào thiếu cảnh thì tạo cảnh mới bằng AI rồi chèn đúng chỗ. Phần chưa làm được sẽ báo lại.' : 'Chưa kết nối Claude → app hiểu vài từ khoá (nhanh / chậm / bắt mắt / ít hiệu ứng / thiếu cảnh).'}{' '}
+            {aiSources.length ? `Cảnh thiếu tạo bằng: ${aiSources.join(', ')} — tốn phí theo tài khoản của bạn.` : 'Chưa bật nguồn tạo cảnh AI — ghi chú «thiếu cảnh» sẽ chỉ được báo lại.'}
+            {!aiSources.length && (
+              <button className="btn sm ghost" style={{ marginLeft: 6 }} onClick={() => editor().openSettings('media')}>
+                <Settings2 size={12} /> Bật Seedance / ảnh AI
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+
+      <div className="step">
+        <div className="step-num">5</div>
         <div>
           <h4>Kết</h4>
           <Toggle checked={d.ctaOn} onChange={(v) => set('ctaOn', v)} label="CTA — chữ chốt mạnh + SFX chốt hạ" />
@@ -583,7 +746,7 @@ export function TemplateDialog({ top, onClose }: { top: ReactNode; onClose(): vo
       </div>
 
       <div className="step">
-        <div className="step-num">5</div>
+        <div className="step-num">6</div>
         <div>
           <h4>Xuất</h4>
           <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
@@ -621,6 +784,16 @@ export function TemplateDialog({ top, onClose }: { top: ReactNode; onClose(): vo
             )}
           </div>
           <div className="hint">{d.exportOn ? 'Xuất 2 video cùng lúc bằng phần cứng; dự án vẫn được lưu để mở lại chỉnh hoặc «Sửa bằng lời».' : 'Chỉ lưu dự án — mở từ bảng Job để chỉnh rồi xuất tay.'}</div>
+          {d.exportOn && (
+            <div style={{ marginTop: 10 }}>
+              <Toggle checked={d.thumbOn} onChange={(v) => set('thumbOn', v)} label="Tạo thumbnail cho nền tảng (mỗi bản một ảnh _thumb.jpg, tít = tít hook)" />
+              {d.thumbOn && (
+                <div style={{ marginTop: 6 }}>
+                  <ThumbNote value={d.thumbNote} onChange={(v) => set('thumbNote', v)} />
+                </div>
+              )}
+            </div>
+          )}
         </div>
       </div>
 

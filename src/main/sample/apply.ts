@@ -10,10 +10,13 @@
  * Số chữ mỗi lần hiện phụ đề + thời lượng chuyển cảnh đã áp ngay lúc dựng (qua kiểu edit).
  */
 import type { ProbeResult } from '@shared/ipc'
-import type { Asset, AudioClip, Project, TextClip, Track } from '@shared/schema/project'
+import { ASPECT_PRESETS } from '@shared/aspect'
+import { pickTextY, textBlockHeight } from '@shared/eye'
+import { commonSafe, subtitleSafeBottom } from '@shared/safe-zones'
+import type { AspectRatio, Asset, AudioClip, Project, TextClip, TextStyle, Track } from '@shared/schema/project'
 import type { SampleProfile, SampleText, SfxRef, SfxRule, SfxTrigger } from '@shared/schema/sample'
 import type { EditingStyle } from '@shared/schema/style'
-import { assetFromProbe, createAudioClip, createTrack } from '@shared/timeline/factory'
+import { assetFromProbe, createAudioClip, createTextClip, createTrack } from '@shared/timeline/factory'
 import { placeClip, projectGrade, setProjectGrade } from '@shared/timeline/ops'
 import { existsSync } from 'node:fs'
 import { matchProjectToStats } from '../brain/compile/grade'
@@ -108,7 +111,6 @@ export async function applySampleMusic(project: Project, style: EditingStyle, pi
   const tracks = project.tracks.filter((t) => t.role === 'music')
   const aiClips = tracks.flatMap((t) => t.clips.filter((c) => c.ai?.generated))
   const byId = new Map(project.assets.map((a) => [a.id, a]))
-  if (aiClips.length && aiClips.every((c) => c.type === 'audio' && byId.get(c.assetId)?.path === pick.path)) return false
   if (tracks.some((t) => t.clips.some((c) => !c.ai?.generated))) return false // bạn đã tự đặt nhạc
   const asset = await assetFor(project, pick.path, 'music', pick.title, d)
   if (!asset) return false
@@ -117,6 +119,11 @@ export async function applySampleMusic(project: Project, style: EditingStyle, pi
   const trackUs = asset.meta.duration ?? 0
   if (trackUs < 1_000_000) return false
   const inSec = musicInPoint(pick.dropSec, style.sample?.music?.dropSec, pick.bpm, trackUs / US)
+  // bài đã đúng VÀ đã vào bài đúng điểm (montage cắt theo nhịp từ điểm này) → giữ nguyên, không phá nhịp cắt.
+  // Director đặt bài từ giây 0 → đặt lại để đoạn bùng nổ rơi đúng giây như mẫu
+  const first = [...aiClips].sort((a, b) => a.start - b.start)[0]
+  if (aiClips.length && aiClips.every((c) => c.type === 'audio' && byId.get(c.assetId)?.path === pick.path) && first?.type === 'audio' && Math.abs(first.sourceIn - Math.round(inSec * US)) < 60_000)
+    return false
   let track = tracks[0]
   if (!track) {
     track = createTrack('audio', 'music')
@@ -176,6 +183,16 @@ export function sfxAnchors(project: Project, trigger: SfxTrigger, sample: Sample
       const at = musicDropUs ?? (sample.music?.dropSec != null ? Math.round(sample.music.dropSec * US) : undefined)
       return at != null && at > 0 && at < total ? [at] : []
     }
+    case 'beat': {
+      // theo nhịp nhạc của mẫu: lưới phách canh theo đoạn bùng nổ (nếu biết), từ giây 0 → hết video
+      const bpm = sample.music?.bpm ?? 0
+      if (!(bpm >= 40 && bpm <= 240)) return []
+      const step = Math.round((60 / bpm) * US)
+      const ref = musicDropUs ?? 0
+      const out: number[] = []
+      for (let t = ((ref % step) + step) % step; t < total - 50_000 && out.length < 2000; t += step) if (t > 50_000) out.push(t)
+      return out
+    }
     default:
       return []
   }
@@ -225,6 +242,174 @@ export async function applySampleSfx(project: Project, sample: SampleProfile, d:
   // SFX dài (riser…) vướng SFX kế tiếp → sang track SFX khác (không đè nhau trên cùng track)
   for (const c of out) placeClip(project, c, track.id)
   return out.length
+}
+
+const clamp = (v: number, a: number, b: number): number => Math.min(b, Math.max(a, v))
+const r4 = (v: number): number => Math.round(v * 10000) / 10000
+
+/** chiều cao khối chữ (tỉ lệ khung) kể cả đệm khối nền */
+function blockH(text: string, st: TextStyle, ar: AspectRatio): number {
+  const H = ar === '9:16' ? 1920 : 1080
+  const k = Math.min(ar === '9:16' ? 1080 : 1920, H) / 1080
+  return textBlockHeight(st.uppercase ? text.toUpperCase() : text, st.fontSize, st.lineHeight, st.maxWidth, ar) + (st.background ? (2 * st.background.padding * k) / H : 0)
+}
+
+/** kéo tâm dọc vào vùng an toàn chung của các nền tảng (phụ đề: đáy không quá mép an toàn thấp nhất) — hàm thuần */
+export function safeY(y: number, h: number, ar: AspectRatio, subtitle = false): number {
+  const s = commonSafe(ar)
+  const top = s.y + h / 2
+  const bottom = (subtitle ? subtitleSafeBottom(ar) - 0.012 : s.y + s.h) - h / 2
+  return r4(bottom <= top ? (s.y + s.y + s.h) / 2 : clamp(y, top, bottom))
+}
+
+export interface SampleLayoutResult {
+  /** số chữ đã chép kiểu + vị trí */
+  styled: number
+  /** số nhãn (kicker) đã thêm */
+  kickers: number
+  /** có box giữ suốt video */
+  pinned: boolean
+}
+
+/**
+ * CHÉP Y CHANG Ô CHỮ (0.9, chỉ mẫu có số đo vị trí): chữ do AI tạo lấy đúng kiểu (phông, màu, khối nền, viền, bóng lệch),
+ * vị trí, nhãn dính trên box và cách giữ (box suốt video) của ô chữ tương ứng trong mẫu — kéo vào vùng an toàn.
+ * Brand kit KHÔNG đè (chế độ y chang). Chữ bạn tự thêm giữ nguyên. Hàm thuần.
+ */
+export function applySampleLayout(project: Project, sample: SampleProfile, ar: AspectRatio, opts: { kickerText?: string; runId?: string; parts?: SamplePart[] } = {}): SampleLayoutResult {
+  const out: SampleLayoutResult = { styled: 0, kickers: 0, pinned: false }
+  const laid = sample.texts.filter((t) => t.layout)
+  if (!laid.length) return out
+  const total = projectEnd(project)
+  const texts = project.tracks.flatMap((tr) => tr.clips.filter((c): c is TextClip => c.type === 'text' && Boolean(c.ai?.generated)))
+  const sceneIdx = new Map(project.scenes.map((s, i) => [s.id, i]))
+  const parts = opts.parts?.length === project.scenes.length ? opts.parts : undefined
+  const chosen = new Map<TextClip, SampleText | undefined>()
+  const slotOf = (c: TextClip): SampleText | undefined => {
+    if (!chosen.has(c)) chosen.set(c, pickSlot(c, laid, partOf(c, sceneIdx, parts)))
+    return chosen.get(c)
+  }
+  const kickers: TextClip[] = []
+  const firstOf = new Map<SampleText, TextClip>()
+  for (const c of [...texts].sort((a, b) => a.start - b.start)) {
+    const t = slotOf(c)
+    if (!t?.layout) continue
+    if (!firstOf.has(t)) firstOf.set(t, c)
+    const keep = { emphasis: c.style.emphasis?.words.length ? c.style.emphasis : undefined }
+    c.style = { ...structuredClone(t.style), ...(keep.emphasis ? { emphasis: keep.emphasis } : {}) }
+    if (!c.style.emphasis) delete c.style.emphasis
+    if (c.kind !== 'subtitle') fitLines(c, t, ar)
+    const h = blockH(c.text, c.style, ar)
+    c.transform = { ...c.transform, x: r4(clamp(t.layout.x, 0.1, 0.9)), y: safeY(t.layout.y, h, ar, c.kind === 'subtitle') }
+    out.styled++
+  }
+  // box giữ suốt video: chữ đầu tiên của ô đó kéo tới hết video; chữ cùng ô xuất hiện sau đó dời sang nửa kia khung
+  for (const [t, c] of firstOf) {
+    if (t.timing !== 'video' || c.kind === 'subtitle') continue
+    c.duration = Math.max(c.duration, total - c.start)
+    out.pinned = true
+    for (const o of texts) {
+      if (o === c || slotOf(o) !== t || o.start >= c.start + c.duration) continue
+      const h = blockH(o.text, o.style, ar)
+      o.transform = { ...o.transform, y: safeY(t.layout!.y < 0.5 ? 0.66 : 0.24, h, ar) }
+    }
+  }
+  // chữ khác hiện cùng lúc với phụ đề mà đè lên dải phụ đề → dời sang chỗ trống gần nhất (phụ đề giữ chỗ, vì chạy suốt lời đọc)
+  const subs = texts.filter((c) => c.kind === 'subtitle' && slotOf(c))
+  for (const c of texts) {
+    if (c.kind === 'subtitle' || !slotOf(c) || !subs.length) continue
+    const avoid = subs
+      .filter((s) => s.start < c.start + c.duration && c.start < s.start + s.duration)
+      .map((s) => {
+        const sh = blockH(s.text, s.style, ar)
+        return { y0: s.transform.y - sh / 2, y1: s.transform.y + sh / 2 }
+      })
+    if (!avoid.length) continue
+    const h = blockH(c.text, c.style, ar)
+    if (!avoid.some((a) => c.transform.y - h / 2 < a.y1 && a.y0 < c.transform.y + h / 2)) continue
+    // chỉ tìm trong vùng an toàn (tìm ngoài rồi kéo vào lại sẽ rơi đúng chỗ đè cũ — vd dời xuống dưới phụ đề rồi bị kéo lên)
+    const s = commonSafe(ar)
+    c.transform = { ...c.transform, y: safeY(pickTextY(c.transform.y, h, avoid, 0.015, { lo: s.y + h / 2, hi: s.y + s.h - h / 2 }), h, ar) }
+  }
+  // nhãn dính trên box (vd «CHẤN ĐỘNG»): mỗi chữ của ô có nhãn trong mẫu; chữ đầu dùng nhãn Claude viết theo chủ đề
+  for (const [t, first] of firstOf) {
+    if (!t.kicker || first.kind === 'subtitle') continue
+    for (const c of texts) {
+      if (slotOf(c) !== t) continue
+      const label = (c === first && opts.kickerText?.trim()) || t.kicker.text
+      if (!label) continue
+      const st = structuredClone(t.kicker.style)
+      const kh = blockH(label, st, ar)
+      const h = blockH(c.text, c.style, ar)
+      const k = createTextClip(label.slice(0, 40), c.start, {
+        kind: 'caption',
+        duration: c.duration,
+        style: st,
+        ai: { generated: true, runId: opts.runId ?? 'sample', reason: 'Nhãn trên box theo mẫu' },
+        ...(c.sceneId ? { sceneId: c.sceneId } : {}),
+      })
+      // nhãn đè lên mép trên box ~30% chiều cao nhãn (như mẫu tin tức)
+      k.transform = { ...k.transform, x: c.transform.x, y: r4(Math.max(commonSafe(ar).y + kh / 2, c.transform.y - h / 2 - kh * 0.2)) }
+      if (c.animationIn) k.animationIn = { ...c.animationIn }
+      kickers.push(k)
+    }
+  }
+  if (kickers.length) {
+    const track = createTrack('text', 'title', 'Nhãn theo mẫu')
+    track.clips = kickers
+    // nhãn vẽ TRÊN box: track đứng sau track chữ cuối cùng (track sau vẽ đè lên)
+    const last = project.tracks.reduce((k, tr, i) => (tr.type === 'text' ? i : k), -1)
+    project.tracks.splice(last + 1, 0, track)
+    out.kickers = kickers.length
+  }
+  return out
+}
+
+/** phần của video mà một đoạn (phân cảnh) thuộc về — theo kịch bản «mẫu + chủ đề» */
+export type SamplePart = 'hook' | 'body' | 'cta'
+
+/** đoạn chứa chữ → hook / thân / kết; không biết đoạn thì chữ trong giây đầu là hook */
+function partOf(c: TextClip, sceneIdx: Map<string, number>, parts: SamplePart[] | undefined): SamplePart {
+  const i = c.sceneId ? sceneIdx.get(c.sceneId) : undefined
+  if (i != null && parts) return parts[i]
+  return i === 0 || (i == null && c.start < 1_000_000) ? 'hook' : 'body'
+}
+
+const wordCount = (s: string): number => (s.match(/\S+/g) ?? []).length
+
+/**
+ * Ô chữ của mẫu cho một chữ AI (hàm thuần): phụ đề → ô phụ đề; chữ khác → ô cùng thời điểm (hook: ô đầu video / giữ suốt video,
+ * thân: ô mỗi đoạn, kết: ô cuối video), trong đó chọn ô có sức chứa (dòng × chữ) gần số chữ nhất, ưu tiên cùng vai trò.
+ * Mẫu có 2 ô tít (tít hook to ở trên + ô giá nhỏ) → tít hook vào ô hook, không dồn hết vào một ô.
+ */
+export function pickSlot(c: TextClip, slots: SampleText[], part: SamplePart): SampleText | undefined {
+  const role = ROLE_OF[c.kind]
+  if (role === 'subtitle') return slots.find((t) => t.role === 'subtitle')
+  const pool = slots.filter((t) => t.role !== 'subtitle')
+  if (!pool.length) return undefined
+  const timing = (t: SampleText): string => t.timing ?? 'scene'
+  const want = part === 'hook' ? ['hook', 'video'] : part === 'cta' ? ['end'] : ['scene']
+  let cands = pool.filter((t) => want.includes(timing(t)))
+  if (!cands.length && part === 'cta') cands = pool.filter((t) => timing(t) === 'scene')
+  if (!cands.length) cands = pool.filter((t) => t.role === role)
+  if (!cands.length) cands = pool
+  const n = Math.max(1, wordCount(c.text))
+  const score = (t: SampleText): number => Math.abs(Math.log(n / Math.max(1, (t.lines ?? 1) * (t.wordsPerLine ?? 4)))) + (t.role === role ? 0 : 0.3)
+  return cands.reduce((best, t) => (score(t) < score(best) ? t : best))
+}
+
+/** chữ dài hơn ô của mẫu → thu cỡ chữ (tối đa còn 55%) cho vừa số dòng của ô (+1 dòng) */
+function fitLines(c: TextClip, t: SampleText, ar: AspectRatio): void {
+  const st = c.style
+  const text = st.uppercase ? c.text.toUpperCase() : c.text
+  const { width: W, height: H } = ASPECT_PRESETS[ar]
+  const k = Math.min(W, H) / 1080
+  const lines = (size: number): number => Math.round((textBlockHeight(text, size, st.lineHeight, st.maxWidth, ar) * H) / (size * st.lineHeight * k))
+  const max = Math.max(1, t.lines ?? 2) + 1
+  const floor = Math.round(st.fontSize * 0.55)
+  let size = st.fontSize
+  while (lines(size) > max && size > floor) size = Math.max(floor, Math.round(size * 0.9))
+  if (size !== st.fontSize) c.style = { ...st, fontSize: size, ...(st.stroke ? { stroke: { ...st.stroke, width: Math.max(1, Math.round((st.stroke.width * size) / st.fontSize)) } } : {}) }
 }
 
 /** Áp mẫu → ghi chú cho người dùng + cảnh báo (không làm hỏng bản dựng nếu một bước lỗi) */

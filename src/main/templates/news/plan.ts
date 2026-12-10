@@ -19,6 +19,7 @@ import type { NewsParams, TemplateJob } from '@shared/templates/job'
 import { spreadTexts } from '@shared/templates/spread'
 import type { SectionTiming } from '@shared/templates/timing'
 import { ttsCandidate } from '../../brain/voice/tts-stage'
+import { PACE_SCALE, type FxLevel, type Pace } from '../directives'
 import type { SpeechSeg } from '../editor'
 import { assignClips, cutGrid, type Assigned, type ClipInfo } from '../grid'
 
@@ -42,6 +43,17 @@ export interface PlannedCard {
   kicker?: string
   headline: string
   slot: 'lower' | 'top'
+}
+
+/** cảnh AI tạo (Seedance / ảnh AI) cho chỗ ghi chú nói thiếu cảnh — chèn vào đúng phần, đúng vị trí */
+export interface PlannedInsert {
+  section: 'hook' | 'body' | 'cta'
+  /** vị trí trong phần (0 = đầu, 1 = cuối) */
+  at: number
+  sec: number
+  clip: ClipInfo
+  media: MediaEntry
+  prompt: string
 }
 
 export interface PlannedSpeech {
@@ -76,6 +88,15 @@ export interface NewsPlanInput {
   /** đoạn / clip hook đã dùng ở bản trước (cập nhật tại chỗ) */
   used: Map<string, number>
   hookUsed: Set<string>
+  /** (0.9) cảnh mở đầu chỉ định — người dùng chọn file hoặc Claude chọn khớp lời hook */
+  forceHook?: { clipId: string; from?: number; what?: string }
+  /** (0.9) lệnh từ ghi chú khi dựng */
+  pace?: Pace
+  fx?: FxLevel
+  /** (0.9) chữ thân AI viết (khi texts.ai) */
+  textLines?: string[]
+  /** (0.9) cảnh AI chèn vào chỗ thiếu */
+  inserts?: PlannedInsert[]
 }
 
 export interface NewsPlan {
@@ -99,6 +120,41 @@ const LOOK: Record<MusicMood, { look: string; amount: number }> = {
 
 const r3 = (v: number): number => Math.round(v * 1000) / 1000
 
+/**
+ * Chèn cảnh AI vào lưới đã chọn (hàm thuần): mỗi cảnh thay shot gần vị trí `at` nhất trong phần của nó; shot ngắn hơn
+ * 2,5 s thì gộp với shot kế tiếp cùng phần (để cảnh AI đủ thời gian hiểu). Mỗi shot chỉ nhận một cảnh.
+ */
+export function applyInserts(assigned: Assigned[], inserts: PlannedInsert[], t: Pick<SectionTiming, 'hook' | 'body' | 'cta'>, warn: (m: string) => void): Assigned[] {
+  const out = [...assigned]
+  const done = new Set<Assigned>()
+  for (const ins of inserts) {
+    const span = ins.section === 'hook' ? t.hook : ins.section === 'cta' ? t.cta : t.body
+    if (!span) continue
+    const pos = span.start + Math.max(0, Math.min(1, ins.at)) * (span.end - span.start)
+    const cands = out.filter((a) => a.section === ins.section && !done.has(a))
+    if (!cands.length) {
+      warn(`Không còn chỗ chèn cảnh AI «${ins.prompt.slice(0, 60)}» (phần ${ins.section}).`)
+      continue
+    }
+    const target = cands.reduce((b, a) => (Math.abs(a.start + a.dur / 2 - pos) < Math.abs(b.start + b.dur / 2 - pos) ? a : b))
+    let i = out.indexOf(target)
+    let dur = target.dur
+    const want = Math.min(Math.max(2.5, ins.sec), 6)
+    while (dur < want && out[i + 1] && out[i + 1].section === ins.section && !done.has(out[i + 1])) {
+      dur += out[i + 1].dur
+      out.splice(i + 1, 1)
+    }
+    const c = ins.clip
+    const len = c.kind === 'image' ? 0 : Math.min(c.durationSec, dur)
+    const speed = c.kind === 'video' && c.durationSec < dur ? Math.max(0.5, Math.round((c.durationSec / dur) * 20) / 20) : 1
+    const shot: Assigned = { section: target.section, start: target.start, dur, clipId: c.id, in: 0, out: r3(len), speed, motion: c.kind === 'image' ? 'kenburns' : 'push-in', key: `${c.id}@ai`, what: `Cảnh AI: ${ins.prompt}`.slice(0, 120) }
+    i = out.indexOf(target)
+    out[i] = shot
+    done.add(shot)
+  }
+  return out
+}
+
 const line = (id: string, text: string): SpecLine => ({ id, text, codes: [], numbers: [], delivery: 'vo' })
 const scene = (id: string, index: number, label: string, lines: SpecLine[]): SpecScene => ({
   id,
@@ -118,7 +174,8 @@ export function planNews(inp: NewsPlanInput): NewsPlan {
   const hookLine = line(HOOK_LINE, inp.hook.text)
   const bodyLine = inp.body ? line(BODY_LINE, inp.body.text) : null
   const segs = inp.speech?.segments ?? []
-  const speechLines: SpecLine[] = segs.map((sg, i) => ({ ...line(`body.s${i + 1}`, sg.text || '…'), delivery: 'host' }))
+  // phụ đề theo lời đã sửa chính tả (nếu Claude sửa); mốc karaoke vẫn theo từng chữ nghe được
+  const speechLines: SpecLine[] = segs.map((sg, i) => ({ ...line(`body.s${i + 1}`, sg.shown || sg.text || '…'), delivery: 'host' }))
   const bodyLines = bodyLine ? [bodyLine] : speechLines
   const spec: ScriptSpec = {
     v: 1,
@@ -135,7 +192,8 @@ export function planNews(inp: NewsPlanInput): NewsPlan {
   // clip có lời dùng làm A-roll → thay bằng entry role host + transcript (giữ tiếng, nhạc tự nhỏ khi có lời, né mặt)
   const hostById = new Map((inp.speech?.media ?? []).map((m) => [m.id, m]))
   const clipMedia = inp.media.map((m) => hostById.get(m.id) ?? m)
-  const media = [...clipMedia, inp.hook.entry, ...(inp.body ? [inp.body.entry] : []), ...(inp.music ? [inp.music.entry] : [])]
+  const aiMedia = (inp.inserts ?? []).map((x) => x.media).filter((m, i, arr) => arr.findIndex((y) => y.id === m.id) === i)
+  const media = [...clipMedia, ...aiMedia, inp.hook.entry, ...(inp.body ? [inp.body.entry] : []), ...(inp.music ? [inp.music.entry] : [])]
   const index: MediaIndex = { v: 1, media, ignored: [], hash: createHash('sha1').update(media.map((m) => m.id).join(',')).digest('hex').slice(0, 16) }
   const hookTake = ttsCandidate(hookLine, inp.hook.entry)
   const bodyTake = bodyLine && inp.body ? ttsCandidate(bodyLine, inp.body.entry) : null
@@ -149,12 +207,16 @@ export function planNews(inp: NewsPlanInput): NewsPlan {
   const takes: TakeIndex = { lines: { [HOOK_LINE]: [hookTake], ...(bodyTake ? { [BODY_LINE]: [bodyTake] } : {}), ...hostTakes } }
 
   // ── lưới shot + chọn clip (thân «giọng của mẫu» không cần B-roll; hook tránh cảnh đã làm A-roll) ──
-  const grid0 = cutGrid(t, inp.beats, mood, inp.seed)
+  const grid0 = cutGrid(t, inp.beats, mood, inp.seed, PACE_SCALE[inp.pace ?? 'normal'])
   const grid = segs.length ? grid0.filter((g) => g.section !== 'body') : grid0
   const avoid = new Map<string, { from: number; to: number }[]>()
   for (const sg of segs) avoid.set(sg.clipId, [...(avoid.get(sg.clipId) ?? []), { from: sg.in, to: sg.out }])
-  const { assigned, warnings: w2 } = assignClips(grid, inp.clips, { seed: inp.seed, mood, used: inp.used, hookUsed: inp.hookUsed, avoid })
-  warnings.push(...w2)
+  const a0 = assignClips(grid, inp.clips, { seed: inp.seed, mood, used: inp.used, hookUsed: inp.hookUsed, avoid, ...(inp.forceHook ? { forceHook: inp.forceHook } : {}) })
+  warnings.push(...a0.warnings)
+  const inserts = inp.inserts ?? []
+  if (segs.length && inserts.some((x) => x.section === 'body')) warnings.push('Thân «Giọng của mẫu» dùng lời thật làm hình — cảnh AI chỉ chèn được ở hook / CTA.')
+  const assigned = inserts.length ? applyInserts(a0.assigned, inserts, t, (m) => warnings.push(m)) : a0.assigned
+  const fxLevel: FxLevel = inp.fx ?? 'normal'
   const brollOf = (sec: 'hook' | 'body' | 'cta', s0: number): EdlBroll[] =>
     assigned
       .filter((a) => a.section === sec)
@@ -170,10 +232,17 @@ export function planNews(inp: NewsPlanInput): NewsPlan {
 
   // ── HOOK ──
   const hookVoiceLen = Math.max(0.3, hookTake.out - hookTake.in)
-  const card = gossip ? inp.card : null
+  // box tin tức cố định (0.9) thay khung tít / tít chạy chữ; «hiện suốt video» → các chữ khác né ô của box
+  const nb = p.newsbox.on && inp.card ? p.newsbox : null
+  const card = nb ? inp.card : gossip ? inp.card : null
+  const boxAll = Boolean(nb && nb.span === 'video')
+  /** ô cho chữ khác khi box chiếm suốt video */
+  const freeSlot: EdlGraphic['slot'] = nb?.position === 'top' ? 'lower' : 'top'
   const hookTitle = !card && inp.hook.text.length <= HOOK_TITLE_MAX
   const hookDur = r3(Math.max(1, t.hook.end - 0.05))
-  const hookGraphics: EdlGraphic[] = card
+  const hookGraphics: EdlGraphic[] = nb && card
+    ? [{ id: 'hook.box', graphic: { kind: 'newsbox', ...(card.kicker?.trim() ? { kicker: card.kicker.trim() } : {}), headline: card.headline }, anchor: { at: 'scene', offset: 0 }, ...(boxAll ? { span: 'video' as const } : { dur: hookDur }), slot: nb.position, fromScript: true }]
+    : card
     ? [{ id: 'hook.card', graphic: { kind: 'newscard', ...(card.kicker?.trim() ? { kicker: card.kicker.trim() } : {}), headline: card.headline }, anchor: { at: 'scene', offset: 0 }, dur: hookDur, slot: card.slot, fromScript: true }]
     : hookTitle
       ? [{ id: 'hook.t', graphic: { kind: 'keyword', text: inp.hook.text, reveal: 'word' }, anchor: { at: 'line', lineId: HOOK_LINE, word: 0 }, dur: hookDur, slot: 'top', fromScript: true }]
@@ -188,13 +257,13 @@ export function planNews(inp: NewsPlanInput): NewsPlan {
     subtitles: !card && !hookTitle,
     broll: brollOf('hook', t.hook.start),
     graphics: hookGraphics,
-    fx: [{ kind: inp.hookSfx ?? 'hit', anchor: { at: 'scene', offset: 0 }, gain: 0.9 }],
-    why: card ? 'Hook: khoảnh khắc mạnh nhất + voice mở đầu + khung tít' : 'Hook: khoảnh khắc mạnh nhất + voice mở đầu',
+    fx: [{ kind: inp.hookSfx ?? 'hit', anchor: { at: 'scene', offset: 0 }, gain: 0.9 }, ...(fxLevel === 'more' ? [{ kind: 'punch-in' as const, anchor: { at: 'scene' as const, offset: 0 }, dur: 1 }] : [])],
+    why: nb ? 'Hook: cảnh mở đầu + voice + box tin tức' : card ? 'Hook: khoảnh khắc mạnh nhất + voice mở đầu + khung tít' : 'Hook: khoảnh khắc mạnh nhất + voice mở đầu',
   }
 
   // ── THÂN ──
   const bodyLen = t.body.end - t.body.start
-  const bodyFx: EdlFx[] = [{ kind: 'whoosh', anchor: { at: 'scene', offset: 0 }, gain: segs.length ? 0.6 : 0.8 }]
+  const bodyFx: EdlFx[] = [{ kind: 'whoosh', anchor: { at: 'scene', offset: 0 }, gain: (segs.length ? 0.6 : 0.8) * (fxLevel === 'less' ? 0.6 : 1) }]
   const bodyGraphics: EdlGraphic[] = []
   const textGraphic = (text: string): Graphic => (gossip ? { kind: 'punch', line1: text } : { kind: 'lowerthird', title: text })
   // chữ tóm ý từng đoạn lời (Claude viết) — neo đầu đoạn, ô trên
@@ -205,20 +274,29 @@ export function planNews(inp: NewsPlanInput): NewsPlan {
       graphic: { kind: 'punch', line1: sg.caption.line1, ...(sg.caption.line2 ? { line2: sg.caption.line2 } : {}) },
       anchor: { at: 'line', lineId: speechLines[i].id, word: 0 },
       dur: r3(Math.min(6, Math.max(1.2, sg.out - sg.in))),
-      slot: 'top',
+      slot: boxAll ? freeSlot : 'top',
       fromScript: true,
     })
   })
   const cuts = segs.length ? [] : assigned.filter((a) => a.section === 'body').map((a) => a.start)
-  if (p.texts.on && p.texts.lines.length) {
-    const sp = spreadTexts(p.texts.lines, t.body.start, t.body.end, { cuts })
+  const textLines = p.texts.on ? (p.texts.ai ? (inp.textLines ?? []) : p.texts.lines) : []
+  if (p.texts.on && p.texts.ai && !textLines.length) warnings.push('Chữ thân «AI viết»: chưa có dòng nào (cần Claude) — video không có chữ thân.')
+  if (textLines.length) {
+    const sp = spreadTexts(textLines, t.body.start, t.body.end, { cuts })
     if (!sp.fits) warnings.push(sp.error ?? 'Chữ không đủ chỗ trong thân video.')
     for (const it of sp.items) {
       const offset = r3(it.start - t.body.start)
-      bodyGraphics.push({ id: `body.t${it.index + 1}`, graphic: textGraphic(it.text), anchor: { at: 'scene', offset }, dur: r3(it.end - it.start), slot: gossip ? 'top' : 'lower', fromScript: true })
-      bodyFx.push({ kind: 'swoosh', anchor: { at: 'scene', offset }, gain: 0.5 })
+      bodyGraphics.push({ id: `body.t${it.index + 1}`, graphic: textGraphic(it.text), anchor: { at: 'scene', offset }, dur: r3(it.end - it.start), slot: boxAll ? freeSlot : gossip ? 'top' : 'lower', fromScript: true })
+      if (fxLevel !== 'less') bodyFx.push({ kind: 'swoosh', anchor: { at: 'scene', offset }, gain: 0.5 })
     }
   }
+  // ghi chú «bắt mắt»: whoosh ở mỗi điểm cắt thứ hai + punch-in nhẹ ở mỗi điểm cắt thứ ba
+  if (fxLevel === 'more' && !segs.length)
+    cuts.slice(1).forEach((c, i) => {
+      const offset = r3(c - t.body.start)
+      if (i % 2 === 0) bodyFx.push({ kind: 'whoosh', anchor: { at: 'scene', offset: Math.max(0, r3(offset - 0.12)) }, gain: 0.45 })
+      if (i % 3 === 1) bodyFx.push({ kind: 'punch-in', anchor: { at: 'scene', offset }, dur: 0.8 })
+    })
   const aroll: EdlAroll[] = segs.map((sg, i) => ({ id: `body.a${i + 1}`, lineIds: [speechLines[i].id], src: { mediaId: sg.clipId, in: sg.in, out: sg.out }, ...(sg.gain && Math.abs(sg.gain - 1) > 0.03 ? { gain: sg.gain } : {}), ...(sg.why ? { why: sg.why.slice(0, 120) } : {}) }))
   const bodyScene: EdlScene = {
     sceneId: 'body',
@@ -242,7 +320,7 @@ export function planNews(inp: NewsPlanInput): NewsPlan {
       ...(bodyLen >= 4 ? [{ kind: (bodyLen >= 7 ? 'riser' : 'riser-short') as EdlFx['kind'], anchor: { at: 'scene' as const, offset: 0 } }] : []),
       { kind: p.cta.sfx, anchor: { at: 'scene', offset: 0 }, gain: 1.1 },
       { kind: 'flash', anchor: { at: 'scene', offset: 0 } },
-      ...(hard ? [{ kind: 'shake' as const, anchor: { at: 'scene' as const, offset: 0 }, dur: 0.35 }] : []),
+      ...((hard && fxLevel !== 'less') || fxLevel === 'more' ? [{ kind: 'shake' as const, anchor: { at: 'scene' as const, offset: 0 }, dur: 0.35 }] : []),
     ]
     const ctaText = p.cta.text?.trim()
     scenes.push({
@@ -252,7 +330,7 @@ export function planNews(inp: NewsPlanInput): NewsPlan {
       vo: [],
       lengthSec: r3(ctaLen),
       broll: brollOf('cta', t.cta.start),
-      graphics: ctaText ? [{ id: 'cta.t', graphic: gossip ? { kind: 'punch', line1: ctaText } : { kind: 'cta', text: ctaText }, anchor: { at: 'scene', offset: 0.08 }, dur: r3(Math.max(1, ctaLen - 0.08)), slot: 'middle', fromScript: true }] : [],
+      graphics: ctaText ? [{ id: 'cta.t', graphic: gossip ? { kind: 'punch', line1: ctaText } : { kind: 'cta', text: ctaText }, anchor: { at: 'scene', offset: 0.08 }, dur: r3(Math.max(1, ctaLen - 0.08)), slot: boxAll ? freeSlot : 'middle', fromScript: true }] : [],
       fx,
       why: 'CTA: câu chốt + SFX chốt hạ',
     })
@@ -295,7 +373,15 @@ export function planNews(inp: NewsPlanInput): NewsPlan {
     subtitles: { on: hookScene.subtitles === true || bodyScene.subtitles === true, mode: 'karaoke' },
     ...(music ? { music } : {}),
     grade,
-    notes: [`Mẫu nhanh · Thời sự · ${gossip ? 'Hóng biến' : 'Bản tin'} · bản ${inp.variant}`, `Mood ${mood}`, ...(segs.length ? [`Giọng của mẫu: ${segs.length} đoạn lời`] : [])],
+    notes: [
+      `Mẫu nhanh · Thời sự · ${gossip ? 'Hóng biến' : 'Bản tin'} · bản ${inp.variant}`,
+      `Mood ${mood}`,
+      ...(segs.length ? [`Giọng của mẫu: ${segs.length} đoạn lời`] : []),
+      ...(nb ? [`Box tin tức ${nb.span === 'video' ? 'suốt video' : 'ở hook'} (${nb.position})`] : []),
+      ...(p.notes?.trim() ? [`Ghi chú khi dựng: ${p.notes.trim().slice(0, 300)}`] : []),
+      ...(inp.pace && inp.pace !== 'normal' ? [`Nhịp ${inp.pace === 'fast' ? 'nhanh' : 'chậm'} theo ghi chú`] : []),
+      ...(inserts.length ? [`${inserts.length} cảnh AI chèn vào chỗ thiếu`] : []),
+    ],
   }
   return { spec, index, takes, edl, assigned, warnings }
 }

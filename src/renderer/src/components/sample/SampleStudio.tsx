@@ -5,20 +5,23 @@
  *  3. Mẫu đã học: xem lại chữ (phông, màu, hiệu ứng), nhịp + chuyển cảnh, nhạc, SFX, màu, tài nguyên cần tải
  *     → đặt tên → «Lưu mẫu» hoặc «Dựng theo mẫu» (mở hộp dựng AI, chọn sẵn mẫu).
  */
-import { Check, Clapperboard, Download, Film, Link2, Loader2, Music2, Palette, Play, Sparkles, Square, Trash2, Type, Upload, Volume2, Wand2, X } from 'lucide-react'
+import { AlertTriangle, ArrowLeft, Check, Download, Film, FolderOpen, Link2, Loader2, Music2, Palette, Play, Sparkles, Square, Trash2, Type, Upload, Volume2, Wand2, X } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
-import { mediaUrl, type SampleAssetProgress, type SampleLinkProgress, type SampleProgress, type SampleResult } from '@shared/ipc'
+import { mediaUrl, type AutoEditRequest, type ProgressEvent, type SampleAssetProgress, type SampleLinkProgress, type SampleProgress, type SampleResult } from '@shared/ipc'
 import { COLOR_LOOKS } from '@shared/color'
 import { moodLabel, type MusicMood } from '@shared/music-mood'
-import type { TextStyle } from '@shared/schema/project'
+import type { AspectRatio, TextStyle } from '@shared/schema/project'
+import type { PublicSettings } from '@shared/schema/settings'
 import { SFX_TRIGGER_LABEL, type AssetNeed, type SampleProfile, type SampleText } from '@shared/schema/sample'
 import type { EditingStyle } from '@shared/schema/style'
 import { TRANSITION_CATALOG } from '@shared/timeline/transitions'
 import { api, cleanError, isDesktop } from '../../api'
 import { editor, useEditor } from '../../store/editor'
 import { registerGoogleFonts } from '../../store/library'
-import { openAutoEditWithStyle } from '../AutoEditDialog'
-import { Modal, Select, Toggle } from '../ui'
+import { AI_MODAL, AI_TITLE, AI_WIDTH, AiTabs } from '../ai/AiTabs'
+import { Modal, Segmented, Select, Toggle } from '../ui'
+import { hydrateStickers } from '../../lib/stickerInsert'
+import { aiFootageSources } from '../../lib/ai-sources'
 
 const VIDEO_EXTS = ['mp4', 'mov', 'm4v', 'mkv', 'webm']
 const MAX_CLIPS = 5
@@ -60,7 +63,14 @@ export function SampleStudio() {
   const preset = useEditor((s) => s.sampleFiles)
   const styles = useEditor((s) => s.styles)
   const active = useEditor((s) => s.activeStyleId)
-  const [phase, setPhase] = useState<'input' | 'run' | 'review'>('input')
+  const [phase, setPhase] = useState<'input' | 'run' | 'review' | 'topic' | 'build'>('input')
+  /** mẫu (kiểu edit đã lưu) dùng cho bước «Yêu cầu» */
+  const [topicStyle, setTopicStyle] = useState<EditingStyle | null>(null)
+  const [req, setReq] = useState<TopicDraft>(loadTopicDraft)
+  const [settings, setSettings] = useState<PublicSettings | null>(null)
+  const [buildLog, setBuildLog] = useState<ProgressEvent[]>([])
+  const [buildErr, setBuildErr] = useState<string | null>(null)
+  const buildRun = useRef<string | null>(null)
   const [files, setFiles] = useState<InFile[]>(() => preset.slice(0, MAX_CLIPS).map((path) => ({ path, own: false })))
   const [prompt, setPrompt] = useState('')
   const [baseId, setBaseId] = useState<string>(active ?? styles[0]?.id ?? '')
@@ -75,8 +85,26 @@ export function SampleStudio() {
 
   useEffect(() => {
     // bản xem thử trên trình duyệt: Claude giả lập
-    void api.settings.get().then((s) => setHasClaude(s.secrets.anthropic || !isDesktop))
+    void api.settings.get().then((s) => {
+      setHasClaude(s.secrets.anthropic || !isDesktop)
+      setSettings(s)
+    })
   }, [])
+  useEffect(
+    () =>
+      api.ai.onProgress((e) => {
+        if (e.runId !== buildRun.current || !e.message) return
+        setBuildLog((l) => [...l, e].slice(-60))
+      }),
+    [],
+  )
+  useEffect(() => {
+    try {
+      localStorage.setItem(TOPIC_KEY, JSON.stringify({ ...req, topic: '', details: '' }))
+    } catch {
+      /* bỏ qua */
+    }
+  }, [req])
   useEffect(() => api.ai.onSampleProgress((p) => p.runId === runId.current && setProg(p)), [])
   // clip tải từ link (không phải clip của bạn) → xoá khi đóng màn này
   const filesRef = useRef(files)
@@ -90,7 +118,59 @@ export function SampleStudio() {
   )
   const close = (): void => {
     if (runId.current) void api.ai.cancelSample(runId.current)
+    if (buildRun.current) void api.ai.cancel(buildRun.current)
     editor().set('dialog', null)
+  }
+  /** sang bước «Yêu cầu» với một mẫu đã lưu */
+  const toTopic = (st: EditingStyle): void => {
+    setTopicStyle(st)
+    setReq((r) => ({ ...r, ar: st.format.preferredAspect ?? r.ar, voice: sampleHasVoice(st.sample) }))
+    setBuildErr(null)
+    setPhase('topic')
+  }
+  const build = async (): Promise<void> => {
+    if (!topicStyle || !req.topic.trim()) return
+    const id = newRunId()
+    buildRun.current = id
+    setBuildLog([])
+    setBuildErr(null)
+    setPhase('build')
+    const body: AutoEditRequest = {
+      runId: id,
+      projectName: req.topic.trim().slice(0, 60),
+      mediaFolders: req.folder ? [req.folder] : [],
+      mediaFiles: [],
+      voicePaths: [],
+      voiceMode: req.voice ? 'tts' : 'estimate',
+      styleId: topicStyle.id,
+      aspectRatio: req.ar,
+      generateFootage: true,
+      useLlm: true,
+      useVision: true,
+      smartSegments: true,
+      sampleTopic: { topic: req.topic.trim(), ...(req.details.trim() ? { details: req.details.trim() } : {}), ...(req.durationSec ? { durationSec: req.durationSec } : {}), voice: req.voice },
+    }
+    try {
+      const r = await api.ai.autoEdit(body)
+      if (buildRun.current !== id) return
+      await hydrateStickers(r.project, r.file || null).catch(() => 0)
+      editor().load(r.project, r.file || null)
+      editor().set('activeStyleId', topicStyle.id)
+      editor().set('dialog', null)
+      editor().notify(`Đã dựng theo mẫu «${topicStyle.name.replace(/^Mẫu: /, '')}» · chủ đề «${req.topic.trim()}»${r.warnings.length ? ` · ${r.warnings.length} lưu ý (xem Chi tiết dự án)` : ''}. Sửa tiếp trên timeline nhé!`, 'success')
+    } catch (e) {
+      if (buildRun.current !== id) return
+      const msg = cleanError(e)
+      setBuildErr(/huỷ/i.test(msg) ? null : msg)
+      setPhase('topic')
+    } finally {
+      if (buildRun.current === id) buildRun.current = null
+    }
+  }
+  const cancelBuild = (): void => {
+    if (buildRun.current) void api.ai.cancel(buildRun.current)
+    buildRun.current = null
+    setPhase('topic')
   }
 
   const addPaths = (paths: string[]): void => {
@@ -150,7 +230,7 @@ export function SampleStudio() {
       editor().set('styles', [...editor().styles.filter((s) => s.id !== saved.id), saved])
       editor().set('activeStyleId', saved.id)
       editor().notify(`Đã lưu mẫu «${saved.name}» và chọn cho lần dựng AI tiếp theo.`, 'success')
-      if (thenBuild) openAutoEditWithStyle()
+      if (thenBuild) toTopic(saved)
       else editor().set('dialog', null)
     } catch (e) {
       editor().notify(cleanError(e), 'error')
@@ -160,7 +240,7 @@ export function SampleStudio() {
   }
 
   const canStart = (files.length > 0 || prompt.trim().length > 0) && (files.length > 0 || hasClaude !== false) && isDesktopOrDemo()
-  const estUsd = hasClaude ? (files.length ? 0.22 * files.length : 0.05) : 0
+  const estUsd = hasClaude ? (files.length ? 0.35 * files.length : 0.08) : 0
 
   const footer =
     phase === 'input' ? (
@@ -179,7 +259,7 @@ export function SampleStudio() {
       <button className="btn" onClick={cancel}>
         <X size={14} /> Huỷ
       </button>
-    ) : (
+    ) : phase === 'review' ? (
       <>
         <button className="btn ghost" style={{ marginRight: 'auto' }} onClick={() => setPhase('input')}>
           Học lại
@@ -188,13 +268,33 @@ export function SampleStudio() {
           <Check size={14} /> Lưu mẫu
         </button>
         <button className="btn primary" disabled={saving} onClick={() => void save(true)}>
+          Tiếp: nhập yêu cầu →
+        </button>
+      </>
+    ) : phase === 'topic' ? (
+      <>
+        <button className="btn ghost" style={{ marginRight: 'auto' }} onClick={() => (result && draft ? setPhase('review') : setPhase('input'))}>
+          <ArrowLeft size={14} /> {result && draft ? 'Mẫu đã học' : 'Chọn mẫu khác'}
+        </button>
+        <button className="btn ghost" onClick={close}>
+          Đóng
+        </button>
+        <button className="btn primary" disabled={!req.topic.trim() || hasClaude === false} onClick={() => void build()}>
           <Wand2 size={14} /> Dựng theo mẫu
         </button>
       </>
+    ) : (
+      <button className="btn" onClick={cancelBuild}>
+        <X size={14} /> Huỷ
+      </button>
     )
 
   return (
-    <Modal title="Edit theo mẫu" icon={<Clapperboard size={16} color="var(--accent)" />} onClose={close} width={860} footer={footer}>
+    <Modal title={AI_TITLE} icon={<Sparkles size={16} color="var(--accent)" />} onClose={close} width={AI_WIDTH} className={AI_MODAL} footer={footer}>
+      <AiTabs locked={phase === 'run' || phase === 'build'} />
+      {phase === 'input' && (
+        <LearnedPicker styles={styles} onPick={toTopic} />
+      )}
       {phase === 'input' && (
         <InputStep
           files={files}
@@ -213,7 +313,203 @@ export function SampleStudio() {
       )}
       {phase === 'run' && <RunStep prog={prog} clips={files.length} hasClaude={Boolean(hasClaude)} />}
       {phase === 'review' && result && draft && <ReviewStep result={result} draft={draft} setDraft={setDraft} name={name} setName={setName} />}
+      {phase === 'topic' && topicStyle && <TopicStep style={topicStyle} req={req} setReq={setReq} settings={settings} hasClaude={hasClaude} error={buildErr} />}
+      {phase === 'build' && topicStyle && <BuildStep style={topicStyle} topic={req.topic} log={buildLog} />}
     </Modal>
+  )
+}
+
+// ───────────────────────── Bước 4: yêu cầu (chủ đề) ─────────────────────────
+
+const TOPIC_KEY = 'nsv.sample.topic'
+interface TopicDraft {
+  topic: string
+  details: string
+  folder: string | null
+  /** 0 = dài như mẫu */
+  durationSec: number
+  ar: AspectRatio
+  voice: boolean
+}
+function loadTopicDraft(): TopicDraft {
+  const d: TopicDraft = { topic: '', details: '', folder: null, durationSec: 0, ar: '9:16', voice: false }
+  try {
+    const raw = JSON.parse(localStorage.getItem(TOPIC_KEY) ?? 'null') as Partial<TopicDraft> | null
+    return raw ? { ...d, ...raw, topic: '', details: '' } : d
+  } catch {
+    return d
+  }
+}
+/** mẫu có lời đọc (đo được lời nói / nhạc thấp hơn giọng) */
+const sampleHasVoice = (s: SampleProfile | undefined): boolean => Boolean(s && ((s.speechRatio ?? 0) >= 0.3 || (s.speechRatio == null && s.music?.underVoiceDb != null)))
+const TOPIC_EXAMPLES = ['Giá vàng hôm nay', 'Tình hình chiến sự', 'Làm bánh bông lan', 'Daily đi chợ cuối tuần']
+const DURATIONS: { value: string; label: string }[] = [
+  { value: '0', label: 'Như mẫu' },
+  { value: '15', label: '15s' },
+  { value: '30', label: '30s' },
+  { value: '45', label: '45s' },
+  { value: '60', label: '60s' },
+]
+
+/** Mẫu đã học trước đây → nhập yêu cầu luôn, không cần học lại */
+function LearnedPicker({ styles, onPick }: { styles: EditingStyle[]; onPick: (s: EditingStyle) => void }) {
+  const learned = styles.filter((s) => s.sample)
+  const [id, setId] = useState(learned[0]?.id ?? '')
+  if (!learned.length) return null
+  const cur = learned.find((s) => s.id === id) ?? learned[0]
+  return (
+    <div className="sample-learned">
+      <span className="hint" style={{ margin: 0 }}>
+        Dùng mẫu đã học
+      </span>
+      <Select value={cur.id} onChange={setId} options={learned.map((s) => ({ value: s.id, label: s.name.replace(/^Mẫu: /, '') }))} />
+      <button className="btn sm" onClick={() => onPick(cur)}>
+        Nhập yêu cầu →
+      </button>
+    </div>
+  )
+}
+
+function TopicStep(p: { style: EditingStyle; req: TopicDraft; setReq: (f: (r: TopicDraft) => TopicDraft) => void; settings: PublicSettings | null; hasClaude: boolean | null; error: string | null }) {
+  const s = p.style.sample
+  const set = <K extends keyof TopicDraft>(k: K, v: TopicDraft[K]): void => p.setReq((r) => ({ ...r, [k]: v }))
+  const ai = aiFootageSources(p.settings)
+  const slots = s?.texts ?? []
+  const pickFolder = async (): Promise<void> => {
+    const f = await api.dialog.openFolder({ title: 'Chọn thư mục footage cho chủ đề này' })
+    if (f) set('folder', f)
+  }
+  return (
+    <div className="sample-topic">
+      <div className="sample-topic-head">
+        <Wand2 size={15} color="var(--accent)" />
+        <div style={{ minWidth: 0 }}>
+          <b>Dựng y chang «{p.style.name.replace(/^Mẫu: /, '')}» — chỉ đổi chủ đề</b>
+          <div className="hint" style={{ margin: 0 }}>
+            Giữ nguyên: {[slots.length ? `${slots.length} ô chữ (box, vị trí, hiệu ứng)` : null, s?.music?.present ? 'nhạc nền' : null, s?.sfx?.rules.length ? `${s.sfx.rules.length} luật SFX` : null, 'nhịp cắt', s?.transitions.length ? 'chuyển cảnh' : null, s?.color.stats ? 'tông màu' : null]
+              .filter(Boolean)
+              .join(' · ')}
+          </div>
+        </div>
+      </div>
+      {slots.length > 0 && !slots.some((t) => t.layout) && (
+        <div className="callout warn" style={{ margin: 0 }}>
+          Mẫu này học bằng bản cũ (0.8) nên chưa có vị trí, viền, bóng và nhãn của box chữ — video vẫn dựng được nhưng chữ đặt theo kiểu mặc định. Muốn chép y chang box: «Chọn mẫu khác» → học lại clip mẫu (tốn một lượt Claude).
+        </div>
+      )}
+
+      <label className="field">
+        <span>Chủ đề *</span>
+        <input className="input" autoFocus value={p.req.topic} maxLength={200} placeholder="vd: Giá vàng hôm nay tăng mạnh" onChange={(e) => set('topic', e.target.value)} />
+      </label>
+      <div className="chip-set">
+        {TOPIC_EXAMPLES.map((t) => (
+          <button key={t} className="chip-toggle" onClick={() => set('topic', t)}>
+            {t}
+          </button>
+        ))}
+      </div>
+      <div className="hint">Chủ đề là «chìa khoá»: Claude viết chữ / lời đúng khuôn mẫu theo chủ đề và chỉ chọn cảnh đúng chủ đề.</div>
+
+      <label className="field">
+        <span>Chi tiết thêm</span>
+        <textarea
+          className="input"
+          rows={3}
+          maxLength={1500}
+          value={p.req.details}
+          placeholder="Không bắt buộc — số liệu, tên riêng, ý chính, câu kêu gọi… (vd: vàng SJC 152,5 triệu/lượng, tăng 1,2 triệu so với hôm qua)"
+          onChange={(e) => set('details', e.target.value)}
+        />
+      </label>
+      <div className="hint">Không có số liệu thật thì app không bịa: để chỗ «[…]» trên timeline và nhắc bạn điền.</div>
+
+      <div className="sample-topic-grid">
+        <div className="field">
+          <span>Thư mục footage</span>
+          <div className="sample-topic-folder">
+            <button className="btn sm" onClick={() => void pickFolder()}>
+              <FolderOpen size={13} /> {p.req.folder ? 'Đổi' : 'Chọn thư mục'}
+            </button>
+            {p.req.folder ? (
+              <>
+                <span className="sample-topic-path" title={p.req.folder}>
+                  {base(p.req.folder)}
+                </span>
+                <button className="btn sm ghost" title="Bỏ thư mục" onClick={() => set('folder', null)}>
+                  <X size={12} />
+                </button>
+              </>
+            ) : (
+              <span className="hint" style={{ margin: 0 }}>
+                không chọn = tạo toàn bộ bằng AI
+              </span>
+            )}
+          </div>
+        </div>
+        <div className="field">
+          <span>Độ dài</span>
+          <Segmented<string> value={String(p.req.durationSec)} onChange={(v) => set('durationSec', Number(v))} options={DURATIONS} />
+        </div>
+        <div className="field">
+          <span>Tỉ lệ</span>
+          <Segmented<AspectRatio>
+            value={p.req.ar}
+            onChange={(v) => set('ar', v)}
+            options={[
+              { value: '9:16', label: 'Dọc 9:16' },
+              { value: '16:9', label: 'Ngang 16:9' },
+            ]}
+          />
+        </div>
+        <div className="field">
+          <span>Giọng đọc</span>
+          <Toggle checked={p.req.voice} onChange={(v) => set('voice', v)} label={p.req.voice ? 'AI đọc lời (giọng trong Cài đặt AI)' : 'Không lời — chỉ nhạc + chữ'} />
+        </div>
+      </div>
+
+      <div className="hint">
+        {ai.length ? `Cảnh thiếu (thư mục không có cảnh đúng chủ đề) tạo bằng: ${ai.join(', ')} — tốn phí theo tài khoản của bạn; chạm giới hạn thì dùng lại cảnh AI đã tạo.` : 'Chưa bật nguồn tạo cảnh AI — cảnh thiếu sẽ dùng lại hình có sẵn.'}
+        {!ai.length && (
+          <button className="btn sm ghost" style={{ marginLeft: 6 }} onClick={() => editor().openSettings('media')}>
+            Bật Seedance / ảnh AI
+          </button>
+        )}
+      </div>
+      {p.hasClaude === false && (
+        <div className="sample-warn">
+          <AlertTriangle size={13} /> Cần kết nối Claude để viết nội dung theo chủ đề (Cài đặt → Kết nối Claude).
+        </div>
+      )}
+      {p.error && <div className="callout warn">{p.error}</div>}
+    </div>
+  )
+}
+
+function BuildStep({ style, topic, log }: { style: EditingStyle; topic: string; log: ProgressEvent[] }) {
+  const ref = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    ref.current?.scrollTo(0, ref.current.scrollHeight)
+  }, [log])
+  return (
+    <div className="sample-topic">
+      <div className="sample-topic-head">
+        <Loader2 size={15} className="spin" color="var(--accent)" />
+        <div>
+          <b>Đang dựng «{topic.trim()}» theo mẫu «{style.name.replace(/^Mẫu: /, '')}»…</b>
+          <div className="hint" style={{ margin: 0 }}>
+            Claude viết nội dung → chọn cảnh đúng chủ đề → tạo cảnh thiếu bằng AI → chép y chang chữ, nhạc, SFX, màu.
+          </div>
+        </div>
+      </div>
+      <div className="sample-build-log" ref={ref}>
+        {log.map((e, i) => (
+          <div key={i} className={e.level === 'warn' ? 'warn' : e.level === 'error' ? 'err' : undefined}>
+            {e.message}
+          </div>
+        ))}
+      </div>
+    </div>
   )
 }
 
@@ -449,6 +745,8 @@ function ReviewStep({ result, draft, setDraft, name, setName }: { result: Sample
   const [showChanges, setShowChanges] = useState(false)
   if (!s) return <div className="callout warn">Không đọc được mẫu.</div>
   const own = s.sources.some((x) => x.own && x.kind !== 'prompt')
+  // nhạc gốc: clip của bạn, hoặc clip người khác còn trên máy (file) — kèm cảnh báo bản quyền
+  const hasFile = s.sources.some((x) => x.kind === 'file' || (x.kind === 'link' && x.own))
   return (
     <div className="sample-review">
       <div className="sample-head">
@@ -502,7 +800,7 @@ function ReviewStep({ result, draft, setDraft, name, setName }: { result: Sample
                   onChange={(v) => patch((p) => void (p.music!.choice = v))}
                   options={[
                     { value: 'match-free', label: 'Nhạc miễn phí bản quyền giống nhất' },
-                    ...(own ? [{ value: 'sample-original' as const, label: 'Dùng âm thanh gốc của clip mẫu' }] : []),
+                    ...(hasFile ? [{ value: 'sample-original' as const, label: 'Nhạc gốc của clip mẫu (y chang)' }] : []),
                     { value: 'library', label: 'Chọn từ kho nhạc của tôi khi dựng' },
                     { value: 'none', label: 'Không dùng nhạc' },
                   ]}
@@ -520,7 +818,17 @@ function ReviewStep({ result, draft, setDraft, name, setName }: { result: Sample
                 ) : (
                   <div className="hint">Chưa tải bài — khi dựng app dùng bài gần nhất trong kho nhạc của bạn.</div>
                 ))}
-              {!own && <div className="hint">Âm thanh gốc chỉ dùng được khi clip mẫu là của bạn (tick «Đây là clip của tôi»).</div>}
+              {s.music.choice === 'sample-original' && !own && (
+                <div className="sample-warn">
+                  <AlertTriangle size={13} /> Nhạc trong clip của người khác thường có bản quyền: TikTok / YouTube có thể tắt tiếng hoặc gắn bản quyền video. Âm thanh gốc gồm cả giọng nói trong mẫu (nếu có).
+                </div>
+              )}
+              {s.music.identified && (
+                <div className="hint">
+                  Bài nhận ra trong mẫu: «{s.music.identified.title}» — {s.music.identified.artist}. Có bản quyền thì tự thêm vào kho nhạc rồi chọn «kho nhạc của tôi».
+                </div>
+              )}
+              {!hasFile && <div className="hint">Nhạc gốc chỉ dùng được khi clip mẫu còn trên máy (file, hoặc link clip của bạn).</div>}
             </>
           ) : (
             <div className="hint">Mẫu không có nhạc nền.</div>
@@ -757,7 +1065,7 @@ function textPreviewCss(st: TextStyle): CSSProperties {
   if (st.shadow) shadows.push(`${st.shadow.offsetX * k}px ${st.shadow.offsetY * k}px ${st.shadow.blur * k}px ${st.shadow.color}`)
   return {
     fontFamily: st.fontFamily,
-    fontSize: Math.min(34, Math.max(13, st.fontSize * k)),
+    fontSize: Math.min(st.background ? 22 : 34, Math.max(13, st.fontSize * k)),
     fontWeight: st.fontWeight,
     fontStyle: st.italic ? 'italic' : 'normal',
     color: st.color,
@@ -769,16 +1077,27 @@ function textPreviewCss(st: TextStyle): CSSProperties {
     background: st.background?.color,
     padding: st.background ? `${Math.max(2, st.background.padding * k)}px ${Math.max(4, st.background.padding * k * 1.4)}px` : undefined,
     borderRadius: st.background ? st.background.radius * k : undefined,
+    border: st.background?.border ? `${Math.max(1, st.background.border.width * k)}px solid ${st.background.border.color}` : undefined,
+    boxShadow: st.background?.shadow ? `${st.background.shadow.offsetX * k}px ${st.background.shadow.offsetY * k}px ${st.background.shadow.blur * k}px ${st.background.shadow.color}` : undefined,
+    display: st.background ? 'inline-block' : undefined,
     lineHeight: 1.15,
   }
 }
 
+const TIMING: Record<NonNullable<SampleText['timing']>, string> = { hook: 'chỉ đầu video', video: 'giữ suốt video', scene: 'mỗi đoạn', end: 'cuối video', speech: 'theo lời' }
+
 function TextRow({ t, downloaded }: { t: SampleText; downloaded?: boolean }) {
   const src = downloaded && t.font.source === 'google' ? { text: 'Đã tải', cls: 'ok' } : FONT_SRC[t.font.source]
-  const words = t.role === 'subtitle' ? 'Mẫu chữ đẹp' : t.role === 'title' ? 'Giảm sốc 50%' : 'Chỉ 299K'
+  const fallback = t.role === 'subtitle' ? 'Mẫu chữ đẹp' : t.role === 'title' ? 'Giảm sốc 50%' : 'Chỉ 299K'
+  const words = t.example && t.example.length <= 18 ? t.example : fallback
   return (
     <div className="sample-text">
       <div className="sample-text-preview">
+        {t.kicker && (
+          <span className="sample-kicker" style={textPreviewCss(t.kicker.style)}>
+            {t.kicker.text}
+          </span>
+        )}
         <span style={textPreviewCss(t.style)}>
           {t.highlight === 'karaoke' && t.style.highlight ? (
             <>
@@ -791,7 +1110,8 @@ function TextRow({ t, downloaded }: { t: SampleText; downloaded?: boolean }) {
       </div>
       <div className="sample-text-info">
         <div>
-          <b>{ROLE[t.role]}</b> · {t.position === 'top' ? 'trên' : t.position === 'middle' ? 'giữa' : 'dưới'} · hiện «{ANIM[t.animIn] ?? t.animIn}» {num(t.animInSec, 2)}s
+          <b>{ROLE[t.role]}</b> · {t.layout ? `cao ${Math.round(t.layout.y * 100)}% khung` : t.position === 'top' ? 'trên' : t.position === 'middle' ? 'giữa' : 'dưới'}
+          {t.timing ? ` · ${TIMING[t.timing]}` : ''} · hiện «{ANIM[t.animIn] ?? t.animIn}» {num(t.animInSec, 2)}s
           {t.animOut !== 'none' ? ` · ẩn «${ANIM[t.animOut] ?? t.animOut}»` : ''}
         </div>
         <div className="hint">
@@ -799,7 +1119,12 @@ function TextRow({ t, downloaded }: { t: SampleText; downloaded?: boolean }) {
           {t.font.googleFamily && t.font.source !== 'bundled' ? ` → ${t.font.googleFamily}` : ''}
         </div>
         <div className="hint">
-          {[t.wordsPerChunk && `${t.wordsPerChunk.min}–${t.wordsPerChunk.max} chữ mỗi lần`, t.highlight === 'karaoke' ? 'tô từng từ theo lời' : t.highlight === 'keywords' ? 'tô từ khoá' : null, t.holdSec ? `hiện ${num(t.holdSec)}s` : null, t.note]
+          {[
+            t.lines && t.role !== 'subtitle' ? `${t.lines} dòng${t.wordsPerLine ? ` × ~${t.wordsPerLine} chữ` : ''}` : null,
+            t.style.background?.border ? `box viền ${t.style.background.border.width}px` : null,
+            t.style.background?.shadow ? `bóng box lệch ${t.style.background.shadow.offsetY}px` : null,
+            t.wordsPerChunk && `${t.wordsPerChunk.min}–${t.wordsPerChunk.max} chữ mỗi lần`,
+            t.highlight === 'karaoke' ? 'tô từng từ theo lời' : t.highlight === 'keywords' ? 'tô từ khoá' : null, t.holdSec ? `hiện ${num(t.holdSec)}s` : null, t.note]
             .filter(Boolean)
             .join(' · ')}
         </div>

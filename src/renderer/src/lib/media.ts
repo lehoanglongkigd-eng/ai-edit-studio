@@ -65,3 +65,31 @@ function fakePeaks(seed: string, n: number): number[] {
   }
   return out
 }
+
+const pathThumbCache = new Map<string, Promise<string | null>>()
+
+/** ảnh nhỏ cho một file theo đường dẫn (ảnh → chính file; video → khung đầu do app trích, có cache). Bản web → null */
+export function usePathThumb(path: string | null, kind: 'video' | 'image' | 'audio'): string | null {
+  const [url, setUrl] = useState<string | null>(null)
+  useEffect(() => {
+    let alive = true
+    if (!path || kind === 'audio' || !isDesktop) {
+      setUrl(null)
+      return
+    }
+    if (kind === 'image') {
+      setUrl(mediaUrl(path))
+      return
+    }
+    let pr = pathThumbCache.get(path)
+    if (!pr) {
+      pr = api.media.thumbnail(path).then((x) => (x ? mediaUrl(x) : null), () => null)
+      pathThumbCache.set(path, pr)
+    }
+    void pr.then((u) => alive && setUrl(u))
+    return () => {
+      alive = false
+    }
+  }, [path, kind])
+  return url
+}

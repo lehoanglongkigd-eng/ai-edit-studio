@@ -65,10 +65,10 @@ function splitOnBeats(len: number, n: number, beats: number[], rng: () => number
   return out
 }
 
-/** Lưới shot cho cả video. `beats` = nhịp trên timeline (giây). */
-export function cutGrid(t: Pick<SectionTiming, 'hook' | 'body' | 'cta'>, beats: number[], mood: MusicMood, seed: number): GridSlot[] {
+/** Lưới shot cho cả video. `beats` = nhịp trên timeline (giây). `shotScale` < 1 = nhịp nhanh hơn (ghi chú «nhịp nhanh») */
+export function cutGrid(t: Pick<SectionTiming, 'hook' | 'body' | 'cta'>, beats: number[], mood: MusicMood, seed: number, shotScale = 1): GridSlot[] {
   const rng = seededRandom(seed ^ 0x9e3779b9)
-  const avg = SHOT_SEC[mood]
+  const avg = SHOT_SEC[mood] * Math.max(0.4, Math.min(2, shotScale))
   const rel = (a: number, b: number): number[] => beats.filter((x) => x > a + 0.05 && x < b - 0.05).map((x) => x - a)
   const out: GridSlot[] = []
   const add = (section: Section, a: number, b: number, n: number, minShot: number): void => {
@@ -92,6 +92,8 @@ interface Moment {
   importance: number
   kind: string
   what: string
+  /** giây bắt đầu do người dùng / Claude chỉ định → lấy đúng từ `from`, không dời theo chuyển động */
+  fixed?: boolean
 }
 
 const HOOK_KINDS = new Set(['action', 'reveal', 'people'])
@@ -127,6 +129,8 @@ export interface AssignOptions {
   hookUsed?: Set<string>
   /** khoảng nguồn đã dùng chỗ khác trong bản này (VD đoạn lời của mẫu làm A-roll) — tránh lặp cảnh */
   avoid?: Map<string, { from: number; to: number }[]>
+  /** cảnh mở đầu chỉ định (người dùng chọn file / Claude chọn khớp lời hook): shot hook đầu tiên lấy clip này từ giây `from` */
+  forceHook?: { clipId: string; from?: number; what?: string }
 }
 
 export interface AssignResult {
@@ -174,8 +178,20 @@ export function assignClips(slots: GridSlot[], clips: ClipInfo[], o: AssignOptio
   }
 
   const pick = new Map<GridSlot, Moment>()
+  // cảnh mở đầu chỉ định → shot hook đầu tiên
+  const hookSlots = slots.filter((x) => x.section === 'hook')
+  const fc = o.forceHook ? clips.find((c) => c.id === o.forceHook!.clipId && !c.unusable) : undefined
+  if (fc && hookSlots[0]) {
+    const dur = hookSlots[0].dur
+    const from = fc.kind === 'image' ? 0 : Math.max(0, Math.min(o.forceHook!.from ?? momentsOf(fc).sort((a, b) => b.importance - a.importance)[0]?.from ?? 0, Math.max(0, fc.durationSec - Math.min(dur, fc.durationSec))))
+    const to = fc.kind === 'image' ? 0 : Math.min(fc.durationSec, from + dur)
+    pick.set(hookSlots[0], take({ key: `${fc.id}@${from.toFixed(1)}h`, clip: fc, from, to, importance: 5, kind: 'action', what: o.forceHook!.what || fc.subject || fc.name, fixed: o.forceHook!.from !== undefined }))
+    // khoảnh khắc trùng đoạn mở đầu → không dùng lại ở thân
+    for (const m of all) if (m.clip.id === fc.id && (fc.kind === 'image' || Math.min(m.to, to) - Math.max(m.from, from) > 0.3)) taken.add(m.key)
+  } else if (o.forceHook) warnings.push('Không tìm thấy clip mở đầu đã chọn (hoặc clip hỏng) → AI tự chọn cảnh mở đầu.')
   // hook: khoảnh khắc mạnh nhất, mở đầu khác các bản trước
-  for (const s of slots.filter((x) => x.section === 'hook')) {
+  for (const s of hookSlots) {
+    if (pick.has(s)) continue
     const m = best((m) => base(m) + (m.importance >= 4 ? 1.2 : 0) + (HOOK_KINDS.has(m.kind) ? 0.5 : 0) - (hookUsed.has(m.clip.id) ? 3 : 0) - (m.clip.kind === 'image' ? 1 : 0))
     if (m) pick.set(s, take(m))
   }
@@ -242,7 +258,7 @@ export function assignClips(slots: GridSlot[], clips: ClipInfo[], o: AssignOptio
       if (slow && natural < s.dur * 0.85) speed = Math.max(0.5, Math.round((natural / s.dur) * 20) / 20)
       if (c.durationSec < s.dur * speed) speed = Math.max(0.5, Math.round((c.durationSec / s.dur) * 20) / 20)
       const need = Math.min(c.durationSec, s.dur * speed)
-      a = windowIn(c.motion ?? null, m.from, m.to, need, c.durationSec)
+      a = m.fixed ? Math.max(0, Math.min(m.from, c.durationSec - need)) : windowIn(c.motion ?? null, m.from, m.to, need, c.durationSec)
       b = Math.min(c.durationSec, a + need)
     }
     const motion: Assigned['motion'] = c.kind === 'image' ? 'kenburns' : s.section === 'hook' || s.section === 'cta' ? 'push-in' : k++ % 3 === 2 ? 'push-in' : 'none'

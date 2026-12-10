@@ -4,6 +4,7 @@
  * Các dịch vụ dùng chung của ipc.ts (ffmpeg, cache, Mắt Thần, quyền đọc file) được tiêm vào qua BrainIpcHelpers.
  */
 import type { SampleMusicPick } from '../sample/apply'
+import { uprightNote, uprightProject, type UprightLook } from '../media/upright'
 import { existsSync } from 'node:fs'
 import { copyFile, mkdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { basename, dirname, join, resolve } from 'node:path'
@@ -62,6 +63,8 @@ export interface BrainIpcHelpers {
   eyeLooker(b: FfmpegBins): (path: string, kind: 'video' | 'image', durationSec?: number) => Promise<AssetEye>
   allowProjectAssets(p: Project, file: string | null): void
   runs: Map<string, AbortController>
+  /** (0.9) kiểm tra clip quay nghiêng (null = máy không có Mắt Thần) */
+  upright?: UprightLook
 }
 
 type Settings = Awaited<ReturnType<typeof loadSettings>>
@@ -126,13 +129,16 @@ async function brainDeps(h: BrainIpcHelpers, b: FfmpegBins, settings: Settings, 
   }
 }
 
-async function saveBuild(h: BrainIpcHelpers, project: Project, file: string, original: boolean): Promise<void> {
+async function saveBuild(h: BrainIpcHelpers, project: Project, file: string, original: boolean): Promise<string[]> {
+  // clip quay nghiêng (máy ghi sai hướng) → xoay thẳng trên timeline trước khi ghi
+  const straight = h.upright ? await uprightProject(project, h.upright, dirname(file)).catch(() => [] as string[]) : []
   await mkdir(dirname(file), { recursive: true })
   await writeFile(file, JSON.stringify(project, null, 2))
   // bản AI gốc — để so với bản người dùng sửa và học kiểu edit
   if (original) await writeFile(join(dirname(file), 'project.ai-original.json'), JSON.stringify(project))
   await addRecent({ name: project.name, file, updatedAt: project.updatedAt })
   h.allowProjectAssets(project, file)
+  return straight
 }
 
 /** autoEdit → bộ não mới (gọi từ handler autoEdit của ipc.ts) */
@@ -159,7 +165,8 @@ export async function brainAutoEdit(
   if (ctx.sampleMusic !== undefined) deps.sampleMusic = ctx.sampleMusic
   const r = await runBrainEdit({ req: { ...req, offlineBrain }, style: ctx.style, brand: ctx.brand, projectDir, runId: ctx.runId }, deps)
   const file = join(projectDir, 'project.json')
-  await saveBuild(h, r.project, file, true)
+  const straight = await saveBuild(h, r.project, file, true)
+  if (straight.length) r.warnings.push(uprightNote(straight))
   return { runId: ctx.runId, project: r.project, file, warnings: r.warnings, report: r.report }
 }
 

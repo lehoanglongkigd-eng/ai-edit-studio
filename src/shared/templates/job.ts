@@ -24,6 +24,24 @@ export type MoodChoice = z.infer<typeof MoodChoiceSchema>
 export const NewsLookSchema = z.enum(['gossip', 'news'])
 export type NewsLook = z.infer<typeof NewsLookSchema>
 
+/** cảnh mở đầu (hook): AI chọn khoảnh khắc khớp lời hook, hoặc người dùng chỉ định file (+ giây bắt đầu) */
+export const HookClipSchema = z.discriminatedUnion('mode', [
+  z.object({ mode: z.literal('auto') }),
+  z.object({ mode: z.literal('file'), path: z.string().min(1), from: z.number().min(0).optional() }),
+])
+export type HookClip = z.infer<typeof HookClipSchema>
+
+/**
+ * box tin tức cố định (0.9): nhãn đỏ nền trắng + hộp trắng viền đen dày, bóng đỏ lệch, chữ đỏ in hoa 3–4 dòng —
+ * thay khung tít ở hook (nhãn + tít lấy từ hook.card). span 'video' = hiện suốt video, 'hook' = chỉ đoạn mở đầu.
+ */
+export const NewsboxSchema = z.object({
+  on: z.boolean().default(false),
+  position: z.enum(['middle', 'top', 'lower']).default('middle'),
+  span: z.enum(['video', 'hook']).default('video'),
+})
+export type Newsbox = z.infer<typeof NewsboxSchema>
+
 /** nhãn gợi ý cho khung tít */
 export const KICKER_SUGGESTIONS = ['CHẤN ĐỘNG', 'NÓNG', 'TOANG THẬT RỒI', 'BIẾN CĂNG', 'TIN MỚI', 'SỐC'] as const
 
@@ -46,7 +64,11 @@ export const NewsParamsSchema = z
           slot: z.enum(['lower', 'top']).default('lower'),
         })
         .default({ kicker: 'auto', slot: 'lower' }),
+      /** cảnh mở đầu: AI chọn (mặc định) hoặc file người dùng chọn */
+      clip: HookClipSchema.default({ mode: 'auto' }),
     }),
+    /** box tin tức cố định (bật = thay khung tít) */
+    newsbox: NewsboxSchema.default({ on: false, position: 'middle', span: 'video' }),
     /** kiểu chữ toàn video */
     look: NewsLookSchema.default('gossip'),
     /**
@@ -64,20 +86,27 @@ export const NewsParamsSchema = z
     mood: MoodChoiceSchema.default('auto'),
     /** chỉ định bài nhạc (bỏ trống = app tự chọn theo mood) */
     musicPath: z.string().optional(),
-    /** chữ rải đều trong thân, mỗi dòng xuất hiện đúng một lần */
+    /** chữ rải đều trong thân, mỗi dòng xuất hiện đúng một lần. `ai` = Claude tự viết các dòng theo nội dung (bỏ qua `lines`) */
     texts: z
-      .object({ on: z.boolean().default(false), lines: z.array(z.string().trim().min(1).max(140)).max(30).default([]) })
-      .default({ on: false, lines: [] }),
+      .object({ on: z.boolean().default(false), ai: z.boolean().default(false), lines: z.array(z.string().trim().min(1).max(140)).max(30).default([]) })
+      .default({ on: false, ai: false, lines: [] }),
     /** câu chốt cuối: chữ mạnh + SFX */
     cta: z
       .object({ on: z.boolean().default(false), text: z.string().trim().max(80).optional(), sfx: CtaSfxSchema.default('cine-hit') })
       .default({ on: false, sfx: 'cine-hit' }),
     /** phụ đề cho lời thân — voice AI đọc tiếp hoặc giọng của mẫu (hook luôn có tít) */
     subtitles: z.enum(['off', 'narration']).default('narration'),
+    /** cỡ phụ đề: 'small' (0.9, mặc định) = nhỏ gọn 2 dòng, đáy sát mép an toàn · 'big' = kiểu hóng biến to từng cụm chữ */
+    subtitleSize: z.enum(['small', 'big']).default('small'),
+    /**
+     * ghi chú khi dựng — AI đọc và làm theo: nhịp (nhanh / chậm), hiệu ứng (bắt mắt / tối giản), cảnh mở đầu, chỗ thiếu
+     * cảnh cần chèn (tạo bằng Seedance / ảnh AI), chữ cần nhấn…
+     */
+    notes: z.string().trim().max(1000).optional(),
   })
   .superRefine((p, ctx) => {
     if (p.body.form === 'music' && !p.durationSec) ctx.addIssue({ code: 'custom', path: ['durationSec'], message: 'Thân "chỉ nhạc" cần tổng thời lượng clip (giây).' })
-    if (p.texts.on && !p.texts.lines.length) ctx.addIssue({ code: 'custom', path: ['texts', 'lines'], message: 'Đã bật chữ nhưng chưa có dòng nào.' })
+    if (p.texts.on && !p.texts.ai && !p.texts.lines.length) ctx.addIssue({ code: 'custom', path: ['texts', 'lines'], message: 'Đã bật chữ «Tự ghi» nhưng chưa có dòng nào (hoặc chọn «AI viết»).' })
     if (p.cta.on && !p.cta.text?.trim()) ctx.addIssue({ code: 'custom', path: ['cta', 'text'], message: 'Đã bật CTA nhưng chưa có câu chốt.' })
   })
 export type NewsParams = z.output<typeof NewsParamsSchema>
@@ -90,6 +119,14 @@ export const TemplateExportSchema = z.object({
   dir: z.string().optional(),
   quality: z.enum(['draft', 'standard', 'high']).default('standard'),
   hardware: z.boolean().default(true),
+  /** (0.9) thumbnail cho nền tảng: AI vẽ lại từ khung hình theo ghi chú + tít app vẽ → `_vN_thumb.jpg` cạnh MP4 */
+  thumbnail: z
+    .object({
+      on: z.boolean().default(false),
+      /** ghi chú kiểu ảnh (vd «mặt người ngạc nhiên, nền đỏ») */
+      note: z.string().max(500).default(''),
+    })
+    .optional(),
 })
 
 export const TemplateSpecSchema = z.discriminatedUnion('id', [z.object({ id: z.literal('news'), params: NewsParamsSchema })])
@@ -145,6 +182,8 @@ export interface JobVariant {
   videoFile?: string
   /** ảnh xem trước (vài khung ghép) */
   previewFile?: string
+  /** (0.9) thumbnail cho nền tảng `_vN_thumb.jpg` */
+  thumbnailFile?: string
   durationSec?: number
   /** nhạc đã dùng (+ lý do Claude chọn theo hook) */
   music?: { title: string; path: string; license?: string; attribution?: string; why?: string }
@@ -152,6 +191,26 @@ export interface JobVariant {
   speech?: { clip: string; in: number; out: number; text: string }[]
   warnings: string[]
   error?: string
+}
+
+export interface JobCosts {
+  claudeUsd: number
+  aiScenes: number
+  aiCredits: number
+  aiUsd: number
+  aiTokens: number
+  thumbImages: number
+  thumbUsd: number
+  thumbTokens: number
+}
+
+/** chuỗi chi phí ngắn cho thông báo job (hàm thuần): «Claude ~$0.11 · ảnh thumbnail ~$0.05 · 1 cảnh AI (75 credit)» */
+export function costLine(c: JobCosts): string {
+  const parts: string[] = []
+  if (c.claudeUsd) parts.push(`Claude ~$${c.claudeUsd.toFixed(2)}`)
+  if (c.thumbImages) parts.push(`ảnh thumbnail ${c.thumbUsd ? `~$${c.thumbUsd.toFixed(2)}` : c.thumbTokens ? `${Math.round(c.thumbTokens / 1000)}k token` : '(chưa rõ giá)'}`)
+  if (c.aiScenes) parts.push(`${c.aiScenes} cảnh AI${c.aiUsd ? ` ~$${c.aiUsd.toFixed(2)}` : c.aiCredits ? ` (${c.aiCredits} credit)` : c.aiTokens ? ` (${Math.round(c.aiTokens / 1000)}k token)` : ''}`)
+  return parts.join(' · ')
 }
 
 export interface JobState {
@@ -167,7 +226,10 @@ export interface JobState {
   createdAt: number
   startedAt?: number
   finishedAt?: number
+  /** tiền Claude (USD) — cả phần chọn khung thumbnail */
   costUsd?: number
+  /** (0.9) chi phí ngoài Claude: cảnh AI (Seedance / ảnh) theo ghi chú, ảnh thumbnail OpenAI. Dùng lại file cũ → không tính */
+  costs?: JobCosts
   error?: string
   /** thời gian từng bước (giây) — đo hiệu năng */
   timings?: Record<string, number>

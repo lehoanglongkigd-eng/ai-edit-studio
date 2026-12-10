@@ -1,4 +1,4 @@
-import { Clapperboard, Copy, Cpu, Download, FolderOpen, Home, Save, ScrollText, Sparkles, SpellCheck, Zap } from 'lucide-react'
+import { Clapperboard, Cpu, Download, FilePlus2, FolderOpen, Home, Save, ScrollText, Sparkles, SpellCheck } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { APP_NAME } from '@shared/app'
 import { ASPECT_PRESETS } from '@shared/aspect'
@@ -8,12 +8,14 @@ import type { AspectRatio } from '@shared/schema/project'
 import { frameUs } from '@shared/time'
 import { autosaveMs } from '@shared/settings-index'
 import { createProject } from '@shared/timeline/factory'
+import { shortProjectPath } from '@shared/paths'
 import { docLines } from '@shared/brain/script-doc'
 import { newId } from '@shared/ids'
 import { deleteClips, splitAtPlayhead } from '@shared/timeline/ops'
 import { beatSyncAction, describeAllMedia, duplicateSelected, learnFromProject, redoSceneAction } from './lib/actions'
 import { api, cleanError, isDesktop } from './api'
-import { AutoEditDialog, openQuickTemplate } from './components/AutoEditDialog'
+import { AiHub } from './components/ai/AiHub'
+import { AI_TABS } from './components/ai/AiTabs'
 import { JobsButton } from './components/templates/JobsPanel'
 import { TextFixDialog } from './components/TextFixDialog'
 import { watchJobs } from './store/jobs'
@@ -24,7 +26,6 @@ import { Player } from './components/Player'
 import { ResourcePanel } from './components/ResourcePanel'
 import { ScriptPage } from './components/ScriptPage'
 import { SettingsDialog } from './components/settings/SettingsDialog'
-import { SampleStudio } from './components/sample/SampleStudio'
 import { UpdateButton } from './components/Updates'
 import { watchUpdates } from './lib/update'
 import { StyleManager } from './components/StyleManager'
@@ -162,14 +163,26 @@ function TopBar({ platform }: { platform: string }) {
       >
         {view === 'script' ? <Clapperboard size={13} /> : <ScrollText size={13} />} {view === 'script' ? (project ? 'Về timeline' : 'Về trang chủ') : 'Kịch bản & Voice'}
       </button>
-      <button className="btn sm outline" onClick={() => editor().set('dialog', 'autoEdit')}>
-        <Sparkles size={13} /> Dựng bằng AI
+      <button className="btn sm outline" onClick={() => editor().openAi()}>
+        <Sparkles size={13} /> Dựng video AI
       </button>
       <button className="btn sm primary" disabled={!project} onClick={() => editor().set('dialog', 'export')}>
         <Download size={13} /> Xuất
       </button>
     </div>
   )
+}
+
+/** thời gian sửa gần nhất: «14:05» hôm nay, «hôm qua», hoặc ngày */
+function whenText(iso: string): string {
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return ''
+  const now = new Date()
+  const day = (x: Date): number => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime()
+  const diff = Math.round((day(now) - day(d)) / 86_400_000)
+  if (diff === 0) return d.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })
+  if (diff === 1) return 'hôm qua'
+  return d.toLocaleDateString('vi-VN', { day: '2-digit', month: '2-digit', year: d.getFullYear() === now.getFullYear() ? undefined : 'numeric' })
 }
 
 function Welcome({ info }: { info: AppInfo | null }) {
@@ -184,36 +197,40 @@ function Welcome({ info }: { info: AppInfo | null }) {
       <div className="welcome-inner">
         <h1>Chào mừng đến {APP_NAME}</h1>
         <div className="sub">AI dựng toàn bộ video từ kịch bản + media + voice, rồi bạn chỉnh sửa hậu kỳ trên timeline quen thuộc như CapCut.</div>
-        <div className="big-cards">
-          <div className="big-card hero" onClick={() => editor().set('dialog', 'autoEdit')}>
+        <div className="big-cards two">
+          <div className="big-card new-card">
+            <FilePlus2 size={22} color="var(--accent)" />
+            <h3>Tạo dự án mới</h3>
+            <p>Dự án trống — tự thả media, cắt ghép trên timeline quen thuộc như CapCut.</p>
+            <div className="aspect-picks">
+              {(Object.keys(ASPECT_PRESETS) as AspectRatio[]).map((ar) => (
+                <button key={ar} className="aspect-pick" onClick={() => newProject(ar)}>
+                  <span className={`ar-icon ${ar === '9:16' ? 'v' : 'h'}`} />
+                  <b>{ASPECT_PRESETS[ar].label}</b>
+                  <span>{ASPECT_PRESETS[ar].platform}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="big-card hero" onClick={() => editor().openAi()}>
             <Sparkles size={22} color="var(--accent)" />
-            <h3>Dựng video bằng AI</h3>
-            <p>Chọn một thư mục dự án — AI đọc kịch bản, nghe từng lần quay, nhìn hình và tự dựng: chọn lần quay, B-roll, chữ, nhạc, màu.</p>
-          </div>
-          <div className="big-card hero" onClick={() => openQuickTemplate()}>
-            <Zap size={22} color="var(--accent)" />
-            <h3>Mẫu nhanh ⚡</h3>
-            <p>Thời sự: gõ câu hook, chọn mood nhạc — app tự dựng và xuất hàng loạt MP4 từ thư mục source. Claude cũng ra lệnh được (MCP).</p>
-          </div>
-          <div className="big-card hero" onClick={() => editor().openSample()}>
-            <Copy size={22} color="var(--accent)" />
-            <h3>Edit theo mẫu</h3>
-            <p>Thả clip mẫu (hoặc gõ câu lệnh) — app học y chang phông chữ, hiệu ứng, nhạc, SFX, chuyển cảnh, màu rồi dựng video của bạn theo đúng kiểu đó.</p>
-          </div>
-          <div className="big-card hero-2" onClick={() => editor().set('view', 'script')}>
-            <ScrollText size={22} color="var(--accent)" />
-            <h3>Viết kịch bản & tạo voice</h3>
-            <p>Claude viết kịch bản đúng mẫu NSV (Host / Voice tách riêng), sửa trên bảng, tạo giọng AI từng câu — rồi dựng luôn.</p>
-          </div>
-          <div className="big-card" onClick={() => newProject('16:9')}>
-            <div style={{ width: 34, height: 20, border: '2px solid var(--muted)', borderRadius: 4 }} />
-            <h3>Dự án trống 16:9</h3>
-            <p>Video ngang cho YouTube.</p>
-          </div>
-          <div className="big-card" onClick={() => newProject('9:16')}>
-            <div style={{ width: 16, height: 28, border: '2px solid var(--muted)', borderRadius: 4 }} />
-            <h3>Dự án trống 9:16</h3>
-            <p>Video dọc cho TikTok, Reels, Shorts.</p>
+            <h3>Dựng video AI</h3>
+            <p>AI tự xem hình, nghe lời, viết chữ, chọn nhạc & SFX và dựng hoàn chỉnh — chọn cách bắt đầu:</p>
+            <div className="ai-chips">
+              {AI_TABS.map((t) => (
+                <button
+                  key={t.id}
+                  className="ai-chip"
+                  title={t.hint}
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    editor().openAi(t.id)
+                  }}
+                >
+                  <t.icon size={13} /> {t.label}
+                </button>
+              ))}
+            </div>
           </div>
         </div>
         <div style={{ display: 'flex', gap: 8, marginTop: 16 }}>
@@ -259,12 +276,13 @@ function Welcome({ info }: { info: AppInfo | null }) {
           <div className="recent">
             <h4>Gần đây</h4>
             {recent.slice(0, 6).map((r) => (
-              <div key={r.file} className="list-item" onClick={() => void openProject(r.file)}>
+              <div key={r.file} className="list-item" title={r.file} onClick={() => void openProject(r.file)}>
                 <FolderOpen size={14} color="var(--dim)" />
-                <div style={{ minWidth: 0 }}>
+                <div style={{ minWidth: 0, flex: 1 }}>
                   <div style={{ fontWeight: 600 }}>{r.name}</div>
-                  <div className="hint" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{r.file}</div>
+                  <div className="hint" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{shortProjectPath(r.file)}</div>
                 </div>
+                {r.updatedAt && <span className="hint recent-time">{whenText(r.updatedAt)}</span>}
               </div>
             ))}
           </div>
@@ -519,12 +537,11 @@ export function App() {
       ) : (
         <Welcome info={info} />
       )}
-      {dialog === 'autoEdit' && <AutoEditDialog />}
+      {dialog === 'ai' && <AiHub />}
       {dialog === 'styles' && <StyleManager />}
       {dialog === 'export' && project && <ExportDialog />}
       {dialog === 'settings' && <SettingsDialog />}
       {dialog === 'textFix' && project && <TextFixDialog />}
-      {dialog === 'sample' && <SampleStudio />}
       <Toast />
     </div>
   )

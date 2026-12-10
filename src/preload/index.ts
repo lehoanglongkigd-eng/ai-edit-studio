@@ -175,6 +175,7 @@ const api: StudioApi = {
   },
   render: {
     exportVideo: inv(IPC.exportVideo),
+    thumbnail: inv(IPC.renderThumbnail),
     hwInfo: inv(IPC.hwInfo),
     cancel: inv(IPC.renderCancel),
     onProgress: sub<ProgressEvent>(IPC.renderProgress),

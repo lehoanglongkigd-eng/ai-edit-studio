@@ -1,14 +1,16 @@
 /**
  * NGUỒN FOOTAGE TỰ ĐỘNG (theo thứ tự ưu tiên của kiểu edit):
  *  - stock:   Pexels (video/ảnh có giấy phép miễn phí)
- *  - ai-image: API tạo ảnh tương thích OpenAI /images/generations (OpenAI, LocalAI…)
+ *  - ai-image: API tạo ảnh tương thích OpenAI /images/generations (OpenAI gpt-image-2, LocalAI…)
+ *  - ai-video: Seedance (BytePlus ModelArk — seedance.ts), Replicate, ComfyUI
  *  - command: gọi BẤT KỲ công cụ AI local nào qua dòng lệnh (ComfyUI script, SDXL, Wan2.x, …)
  *  - placeholder: khung nền gradient tạo bằng FFmpeg — luôn có, đánh dấu "cần thay"
  */
 import { spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { mkdir, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
+import { gptImageSize, imageUsd, isGptImage, validGptSize, type ImageUsage } from '@shared/ai-image'
 import { hashString, seededRandom } from '@shared/ids'
 import { normalizeVi } from '@shared/text-vi'
 import { runFfmpegCapture, type FfmpegBins } from '../../media/ffmpeg'
@@ -114,31 +116,84 @@ export function pexelsFootage(apiKey: string): FootageClient {
   }
 }
 
+/** ảnh base64 → data URL (gửi ảnh tham chiếu cho /images/edits) */
+async function dataUrl(path: string): Promise<string> {
+  const { readFile } = await import('node:fs/promises')
+  const ext = path.slice(path.lastIndexOf('.')).toLowerCase()
+  const mime = ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : 'image/jpeg'
+  return `data:${mime};base64,${(await readFile(path)).toString('base64')}`
+}
+
+interface OpenAiImageResponse {
+  data?: { b64_json?: string; url?: string }[]
+  usage?: ImageUsage
+}
+
+/** token + tiền (khi biết giá model) của một lần gọi ảnh */
+function imageCost(model: string, u: ImageUsage | undefined): { tokens?: number; usd?: number } {
+  const tokens = u?.total_tokens ?? ((u?.input_tokens ?? 0) + (u?.output_tokens ?? 0) || undefined)
+  const usd = imageUsd(model, u)
+  return { ...(tokens ? { tokens } : {}), ...(usd != null ? { usd: Math.round(usd * 10000) / 10000 } : {}) }
+}
+
+async function saveImage(r: OpenAiImageResponse, out: string, signal?: AbortSignal): Promise<boolean> {
+  const d = r.data?.[0]
+  if (!d) return false
+  if (d.b64_json) await writeFile(out, Buffer.from(d.b64_json, 'base64'))
+  else if (d.url) await writeFile(out, await fetchBytes(d.url, { signal }))
+  else return false
+  return true
+}
+
+/** Ảnh AI (OpenAI gpt-image-2 hoặc API tương thích /images/generations) cho cảnh thiếu hình */
 export function openAiImageFootage(cfg: { baseUrl: string; model: string; size: string }, apiKey: string | null): FootageClient {
+  const gpt = isGptImage(cfg.model)
   return {
     id: `ai-image:${cfg.model}`,
     source: 'ai-image',
     supports: (k) => k !== 'video',
     async generate(req, signal) {
       await mkdir(req.outDir, { recursive: true })
-      const prompt = `${req.promptEn || req.prompt}. ${req.stylePrompt}. ${req.aspect === '9:16' ? 'vertical 9:16 composition' : 'wide 16:9 composition'}`
-      const size = cfg.size || (req.aspect === '9:16' ? '1024x1536' : '1536x1024')
-      const r = await fetchJson<{ data?: { b64_json?: string; url?: string }[] }>(`${trimSlash(cfg.baseUrl)}/images/generations`, {
+      const prompt = `${req.promptEn || req.prompt}. ${req.stylePrompt}. ${req.aspect === '9:16' ? 'vertical 9:16 composition' : 'wide 16:9 composition'}. No text, no letters, no logos.`
+      // gpt-image-2: mỗi cạnh chia hết cho 16 → 1152x2048 / 2048x1152 (app tự cắt vừa khung 1080x1920)
+      const size = cfg.size || (gpt ? gptImageSize(req.aspect).size : req.aspect === '9:16' ? '1024x1536' : '1536x1024')
+      const r = await fetchJson<OpenAiImageResponse>(`${trimSlash(cfg.baseUrl)}/images/generations`, {
         method: 'POST',
         signal,
         timeoutMs: 600_000,
         headers: { 'Content-Type': 'application/json', ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}) },
-        body: JSON.stringify({ model: cfg.model, prompt, size, n: 1 }),
+        body: JSON.stringify({ model: cfg.model, prompt, size, n: 1, ...(gpt ? { quality: 'medium' } : {}) }),
       })
-      const d = r.data?.[0]
-      if (!d) return null
       const out = join(req.outDir, `ai_${slug(req.prompt)}_${Date.now()}.png`)
-      if (d.b64_json) await writeFile(out, Buffer.from(d.b64_json, 'base64'))
-      else if (d.url) await writeFile(out, await fetchBytes(d.url, { signal }))
-      else return null
-      return { path: out, kind: 'image', provider: `ai-image:${cfg.model}`, prompt }
+      if (!(await saveImage(r, out, signal))) return null
+      const cost = imageCost(cfg.model, r.usage)
+      return { path: out, kind: 'image', provider: `ai-image:${cfg.model}`, prompt, ...(cost.tokens || cost.usd != null ? { usage: cost } : {}) }
     },
   }
+}
+
+/**
+ * Vẽ lại / chỉnh ảnh từ ảnh tham chiếu (OpenAI /images/edits — thumbnail «AI vẽ từ khung hình», ảnh-từ-ảnh).
+ * gpt-image-2 nhận ảnh dạng data URL trong JSON `images: [{ image_url }]`. Trả đường dẫn ảnh + token đã dùng.
+ */
+export async function openAiImageEdit(
+  cfg: { baseUrl: string; model: string },
+  apiKey: string | null,
+  o: { images: string[]; prompt: string; size: string; quality?: 'low' | 'medium' | 'high'; out: string; signal?: AbortSignal },
+): Promise<{ path: string; tokens?: number; usd?: number }> {
+  if (!o.images.length) throw new Error('Cần ít nhất 1 ảnh tham chiếu')
+  if (isGptImage(cfg.model) && !validGptSize(o.size)) throw new Error(`Kích thước ${o.size} không hợp lệ với ${cfg.model} (mỗi cạnh phải chia hết cho 16)`)
+  const images = await Promise.all(o.images.slice(0, 4).map(async (p) => ({ image_url: await dataUrl(p) })))
+  const r = await fetchJson<OpenAiImageResponse>(`${trimSlash(cfg.baseUrl)}/images/edits`, {
+    method: 'POST',
+    signal: o.signal,
+    timeoutMs: 600_000,
+    headers: { 'Content-Type': 'application/json', ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}) },
+    body: JSON.stringify({ model: cfg.model, prompt: o.prompt, images, size: o.size, n: 1, ...(isGptImage(cfg.model) ? { quality: o.quality ?? 'medium' } : {}) }),
+  })
+  await mkdir(dirname(o.out), { recursive: true })
+  if (!(await saveImage(r, o.out, o.signal))) throw new Error('API ảnh không trả về ảnh')
+  return { path: o.out, ...imageCost(cfg.model, r.usage) }
 }
 
 export function commandFootage(cfg: { kind: 'image' | 'video'; command: string; args: string[]; timeoutSec: number }): FootageClient {

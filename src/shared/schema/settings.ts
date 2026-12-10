@@ -4,6 +4,7 @@
  * API key KHÔNG lưu ở đây mà lưu mã hoá bằng safeStorage của hệ điều hành (xem main/store/settings.ts).
  */
 import { z } from 'zod'
+import { SEEDANCE_DEFAULT } from '../seedance'
 
 export const LlmProviderSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('none') }),
@@ -77,6 +78,24 @@ export const FootageSettingsSchema = z.object({
     .optional(),
   /** Replicate: tạo VIDEO AI (Wan 2.2, Seedance, Kling, Veo…) — tính phí theo lượt; maxPerRun giới hạn số clip mỗi lần dựng */
   replicate: z.object({ enabled: z.boolean(), model: z.string(), maxPerRun: z.number().int().min(1).max(50) }).optional(),
+  /**
+   * Seedance (BytePlus ModelArk, 0.9): tạo VIDEO AI cho cảnh thiếu hình — tính phí theo token; maxPerRun = số clip tối đa mỗi lần dựng.
+   * pricePerMTokens: đơn giá USD / 1 triệu token (tuỳ chọn) để báo cáo quy ra tiền. baseUrl: đổi vùng (mặc định ap-southeast).
+   */
+  seedance: z
+    .object({
+      enabled: z.boolean(),
+      model: z.string(),
+      resolution: z.enum(['480p', '720p', '1080p']),
+      maxPerRun: z.number().int().min(1).max(30),
+      pricePerMTokens: z.number().min(0).max(1000).optional(),
+      baseUrl: z.string().optional(),
+      /** (0.9) đường gọi: BytePlus ModelArk / Seevio — bỏ trống = tự nhận theo dạng khoá (`sk_live_…` = Seevio) */
+      via: z.enum(['byteplus', 'seevio']).optional(),
+      /** (0.9) Seevio: đơn giá USD / credit (tuỳ gói) để báo cáo quy ra tiền */
+      usdPerCredit: z.number().min(0).max(10).optional(),
+    })
+    .optional(),
 })
 
 export const ProviderSettingsSchema = z.object({
@@ -131,8 +150,19 @@ export const AppSettingsSchema = z.object({
   general: z.object({ autosaveSec: z.number().int().min(5).max(300) }).optional(),
 })
 
-export const SECRET_NAMES = ['anthropic', 'llm', 'asr', 'tts', 'pexels', 'image', 'vision', 'fpt', 'elevenlabs', 'pixabay', 'replicate', 'audd', 'vbee', 'vbeeApp', 'viettel'] as const
+export const SECRET_NAMES = ['anthropic', 'llm', 'asr', 'tts', 'pexels', 'image', 'vision', 'fpt', 'elevenlabs', 'pixabay', 'replicate', 'audd', 'vbee', 'vbeeApp', 'viettel', 'seedance'] as const
 export type SecretName = (typeof SECRET_NAMES)[number]
+
+/**
+ * Làm sạch khoá API dán vào (hàm thuần): bỏ khoảng trắng / xuống dòng / ký tự ẩn, dấu nháy bao ngoài,
+ * tiền tố «Bearer » và «Authorization:» — khoá API không bao giờ chứa khoảng trắng.
+ */
+export function cleanSecret(v: string): string {
+  let s = v.replace(/[\s\u200B-\u200D\uFEFF]+/g, ' ').trim()
+  s = s.replace(/^authorization\s*:\s*/i, '').replace(/^bearer\s+/i, '')
+  s = s.replace(/^["'`«“]+|["'`»”]+$/g, '')
+  return s.replace(/\s+/g, '')
+}
 
 export type LlmProvider = z.infer<typeof LlmProviderSchema>
 export type AsrProvider = z.infer<typeof AsrProviderSchema>
@@ -162,6 +192,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
       pixabay: { enabled: false },
       comfyui: { enabled: false, baseUrl: 'http://127.0.0.1:8188', workflowPath: '', kind: 'image', timeoutSec: 900 },
       replicate: { enabled: false, model: 'wan-video/wan-2.2-t2v-fast', maxPerRun: 6 },
+      seedance: { ...SEEDANCE_DEFAULT },
     },
     vision: { type: 'none' },
   },

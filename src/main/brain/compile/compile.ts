@@ -11,6 +11,7 @@
  *    đoạn đó trên track chính (thiếu thì kéo dài / dùng lại B-roll khác, không để đen).
  */
 import { subtitleAnchorY } from '@shared/aspect'
+import { subtitleSafeBottom, subtitleSafeY } from '@shared/safe-zones'
 import { applyLook, COLOR_LOOKS, NEUTRAL_COLOR } from '@shared/color'
 import { faceOnCanvas, pickTextY, textBlockHeight } from '@shared/eye'
 import { buildGraphic, type GraphicContext } from '@shared/brain/graphics'
@@ -601,10 +602,13 @@ export function compileEdl(input: CompileInput): CompileResult {
       for (const ch of timed) {
         const body = balanceLines(subs.style.uppercase ? ch.text.toUpperCase() : ch.text, subs.maxCharsPerLine, subs.maxLines)
         const clip: TextClip = createTextClip(body, ch.start, { kind: 'subtitle', duration: Math.max(1, ch.end - ch.start), sceneId: ls.sceneId, style: cloneDeep(subStyle), ai: { generated: true, runId } })
-        const sy = subtitleAnchorY(ar, subs.position)
         const sh = textBlockHeight(body, subs.style.fontSize, subs.style.lineHeight, subs.style.maxWidth, ar)
+        // «gần đáy trong vùng an toàn» (Mẫu nhanh 0.9): đáy phụ đề sát mép an toàn chung của các nền tảng
+        const sy = subs.position === 'bottom' && subs.safeBottom ? subtitleSafeY(ar, sh) : subtitleAnchorY(ar, subs.position)
         const faces = facesDuring(ch.start, ch.end)
-        clip.transform.y = faces.length ? pickTextY(sy, sh, faces, 0.015, { lo: sy - 0.04, hi: 0.9 }) : sy
+        // né mặt người nhưng không bao giờ đẩy xuống vùng tên kênh / mô tả của TikTok, Reels…
+        const hi = Math.max(sy, Math.min(0.9, subtitleSafeBottom(ar) - 0.008 - sh / 2))
+        clip.transform.y = faces.length ? pickTextY(sy, sh, faces, 0.015, { lo: sy - 0.04, hi }) : sy
         subPlaced.push({ start: ch.start, end: ch.end, y0: clip.transform.y - sh / 2, y1: clip.transform.y + sh / 2 })
         if (edl.subtitles.mode === 'karaoke') {
           const ws = ls.words.filter((w) => w.start >= ch.start - 50_000 && w.start < ch.end)
@@ -629,9 +633,11 @@ export function compileEdl(input: CompileInput): CompileResult {
     const span = spanOf(sc.sceneId)
     const items: { g: EdlGraphic; at: number; end: number }[] = sc.graphics.map((g) => {
       const { at, line } = resolve(g.anchor, span)
-      const def = line ? Math.max(sec(1.5), line.end - at + sec(0.4)) : Math.max(sec(1.5), span.end - at)
-      const end = Math.min(span.end, at + (g.dur ? us(g.dur) : def))
-      return { g, at, end: Math.max(end, Math.min(span.end, at + sec(1))) }
+      // box tin tức cố định: hiện tới hết video, không cắt theo cảnh
+      const limit = g.span === 'video' ? (sceneSpans[sceneSpans.length - 1]?.end ?? span.end) : span.end
+      const def = g.span === 'video' ? limit - at : line ? Math.max(sec(1.5), line.end - at + sec(0.4)) : Math.max(sec(1.5), span.end - at)
+      const end = Math.min(limit, at + (g.dur && g.span !== 'video' ? us(g.dur) : def))
+      return { g, at, end: Math.max(end, Math.min(limit, at + sec(1))) }
     })
     items.sort((a, b) => a.at - b.at)
     for (const it of items) {

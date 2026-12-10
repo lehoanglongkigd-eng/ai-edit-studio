@@ -162,14 +162,19 @@ function demoSampleStyle(base: EditingStyle, name: string, files: { path: string
     stroke: { color: '#000000', width: 8 },
     highlight: { color: '#FF3B30' },
   }
+  // 0.9: box tin tức (nền trắng, viền đen dày, bóng đỏ lệch, chữ đỏ viền trắng) + nhãn «CHẤN ĐỘNG»
   const title = {
     ...s.text.titles.style,
     fontFamily: 'Be Vietnam Pro',
     fontSize: 84,
-    fontWeight: 800,
-    color: '#FFFFFF',
-    background: { color: '#E11D2E', padding: 18, radius: 14 },
+    fontWeight: 900,
+    color: '#E3121B',
+    uppercase: true,
+    maxWidth: 0.74,
+    stroke: { color: '#FFFFFF', width: 3 },
+    background: { color: '#FFFFFF', padding: 30, radius: 26, border: { color: '#111111', width: 8 }, shadow: { color: '#E3121B', blur: 0, offsetX: 14, offsetY: 14 } },
   }
+  const kicker = { ...title, fontSize: 46, stroke: undefined, background: { color: '#FFFFFF', padding: 12, radius: 14, border: { color: '#111111', width: 5 }, shadow: { color: '#E3121B', blur: 0, offsetX: 7, offsetY: 7 } } }
   const sample: SampleProfile = {
     v: 1,
     createdAt: now,
@@ -208,7 +213,13 @@ function demoSampleStyle(base: EditingStyle, name: string, files: { path: string
         animOutSec: 0.2,
         highlight: 'none',
         holdSec: 2.5,
-        note: 'Phông trả phí (SVN-Gilroy) → dùng Be Vietnam Pro gần nhất',
+        note: 'Box tin tức trắng viền đen, bóng đỏ lệch; phông trả phí (SVN-Gilroy) → dùng Be Vietnam Pro gần nhất',
+        layout: { x: 0.5, y: 0.45, maxWidth: 0.74, align: 'center' },
+        timing: 'video',
+        lines: 3,
+        wordsPerLine: 5,
+        example: 'Sự thật phía sau vụ việc',
+        kicker: { text: 'CHẤN ĐỘNG', style: kicker },
       },
     ],
     music: { present: true, bpm: 128, energy: 0.82, brightness: 0.66, mood: 'happy', query: 'upbeat electronic pop energetic', dropSec: 8.4, cutsOnBeat: 0.82, underVoiceDb: 12, choice: 'match-free' },
@@ -230,6 +241,7 @@ function demoSampleStyle(base: EditingStyle, name: string, files: { path: string
     zoom: { punchIn: true, slowZoom: false, shake: true },
     color: { stats: { r: 0.52, g: 0.47, b: 0.41, luma: 0.48, contrast: 0.24, chroma: 0.11, n: 8 }, look: 'warm' },
     loudnessLufs: -13.5,
+    speechRatio: 0.6,
     assets: [
       { kind: 'font', key: 'font:Bungee Inline', name: 'Bungee Inline', source: 'Google Fonts', sizeMB: 0.1, license: 'OFL', status: 'needed' },
       { kind: 'sfx', key: 'sfx:riser', name: 'SFX «riser»', source: 'Freesound (Openverse)', sizeMB: 0.3, license: 'CC0 / CC BY', status: 'needed' },

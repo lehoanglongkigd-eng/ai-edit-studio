@@ -19,6 +19,8 @@ import {
   type ProxyItem,
   type EyeRequestItem,
   type ExportRequest,
+  type ThumbnailRequest,
+  type ThumbnailResult,
   type FootageRequest,
   type OpenedProject,
   type ProgressEvent,
@@ -64,7 +66,11 @@ import { listElevenVoices } from './ai/providers/eleven-voices'
 import { APP_NAME } from '@shared/app'
 import { copyStyleFromVideo } from './ai/copystyle'
 import { analyzeSamples } from './sample'
-import { applySample, musicInPoint } from './sample/apply'
+import { applySample, applySampleLayout, musicInPoint } from './sample/apply'
+import { buildCostText, cappedAiFootage, topicScript, writeTopicPlan } from './sample/build-topic'
+import { UsageMeter, withMeter } from './brain/claude/client'
+import { lookUpright, uprightNote, uprightProject, type UprightCheck, type UprightLook } from './media/upright'
+import { DEFAULT_CLAUDE_MODEL } from './ai/providers/llm'
 import { fetchSampleAssets } from './sample/assets'
 import { downloadGoogleFont, listGoogleFonts } from './sample/fonts-google'
 import { googleFontsDir, prepareSampleMusic, sampleAssetDeps, samplesDir } from './sample/services'
@@ -76,11 +82,13 @@ import { analyzeMotion, analyzeVideo, detectBeats, visionFrames, type MotionAnal
 import { lookAt, type EyeServices } from './media/eye'
 import { computeWaveform, detectSceneCuts, kindFromExt, limiter, makeThumbnail, mapLimit, probeMedia, scanMediaFolder } from './media/probe'
 import { inspectVoiceSource, prepareARoll, prepareVoice } from './media/voice-prep'
-import { resourcePath } from './resources'
+import { resourcePath, visionBin } from './resources'
 import { allowPath } from './protocol'
 import { exportProject } from './render/exporter'
 import { detectHw } from './render/hw'
 import { renderSlots, renderTmpDir } from './render/service'
+import { makePlatformThumbnail, thumbImageCfg } from './render/thumbnail'
+import { thumbPath } from '@shared/thumbnail'
 import { ProxyQueue } from './media/proxy'
 import { bakeAudioFx } from './media/audiofx'
 import { listLibrary, registerLibraryIpc } from './library'
@@ -172,11 +180,12 @@ const rnnoiseModel = (): string | null => {
   return existsSync(p) ? p : null
 }
 
-/** Công cụ "Mắt Thần" native (Apple Vision) — chỉ có trên macOS */
-const visionBin = (): string | null => {
-  if (process.platform !== 'darwin') return null
-  const p = resourcePath('vision', 'aies-vision')
-  return existsSync(p) ? p : null
+
+/** (0.9) kiểm tra clip quay nghiêng (chỉ dò mặt, có cache theo file) — máy không có Mắt Thần → không kiểm */
+const uprightLook: UprightLook = (path, kind, durationSec) => {
+  const bin = visionBin()
+  if (!bin) return Promise.resolve(null)
+  return cached<UprightCheck>('upright', path, 'v1', () => lookUpright(bin, path, kind, durationSec))
 }
 
 /** Mắt Thần có cache: hình (Vision) + tiếng nói + điểm cắt (dùng chung cache phân tích đoạn đẹp) */
@@ -238,7 +247,7 @@ interface RecoveryData {
   project: Project
 }
 
-const brainHelpers: BrainIpcHelpers = { bins, cached, eyeLooker, allowProjectAssets, runs }
+const brainHelpers: BrainIpcHelpers = { bins, cached, eyeLooker, allowProjectAssets, runs, upright: uprightLook }
 
 /** thumbnail / sóng âm: giao diện gọi một lần mỗi ô media → mở thư mục hàng trăm clip đẻ hàng trăm ffmpeg cùng lúc (hết RAM trên máy 8 GB) — xếp hàng, tối đa 3 */
 const heavy = limiter(3)
@@ -630,6 +639,8 @@ export function registerIpc(): void {
       }
       const sampleAfterBuild = async (project: Project, warnings: string[]): Promise<void> => {
         if (!style.sample) return
+        if (!sampleMusic && style.sample.music?.present && style.sample.music.choice !== 'none')
+          warnings.push('Mẫu có nhạc nền nhưng chưa có bài để dùng: tải «Nhạc miễn phí giống mẫu» ở bước xem lại mẫu, hoặc thêm nhạc vào kho (Thư viện → Nhạc) rồi dựng lại.')
         const r = await applySample(project, style, { bins: b, signal: ctrl.signal, probe: (p) => probeMedia(b, p), sfx: (id) => ensureSfx(b, id), music: sampleMusic, runId })
         if (r.notes.length) send({ runId, stage: 'assemble', progress: 1, message: `Theo mẫu «${style.name}»: ${r.notes.join(', ')}`, level: 'info' })
         warnings.push(...r.warnings)
@@ -654,6 +665,100 @@ export function registerIpc(): void {
           },
         )
         await sampleAfterBuild(project, warnings)
+        const straight = await uprightProject(project, uprightLook, projectDir).catch(() => [] as string[])
+        if (straight.length) {
+          warnings.push(uprightNote(straight))
+          send({ runId, stage: 'assemble', progress: 1, message: uprightNote(straight), level: 'info' })
+        }
+        const file = join(projectDir, 'project.json')
+        await writeFile(file, JSON.stringify(project, null, 2))
+        await writeFile(join(projectDir, 'project.ai-original.json'), JSON.stringify(project))
+        await addRecent({ name: project.name, file, updatedAt: project.updatedAt })
+        allowProjectAssets(project, file)
+        return { runId, project, file, warnings }
+      }
+      // 0.9 — Edit theo mẫu + chủ đề: Claude viết nội dung đúng khuôn mẫu theo chủ đề → Director chọn cảnh đúng chủ đề,
+      // thiếu cảnh tạo bằng AI (có trần) → chép y chang ô chữ / nhạc / SFX / màu của mẫu (brand không đè)
+      if (req.sampleTopic) {
+        const topic = req.sampleTopic
+        const sample = style.sample
+        if (!sample) throw new Error('Kiểu edit này chưa có mẫu đã học — học clip mẫu trước rồi nhập chủ đề.')
+        if (!topic.topic.trim()) throw new Error('Chưa nhập chủ đề.')
+        const key = await getSecret('anthropic')
+        if (!key) throw new Error('Dựng theo mẫu + chủ đề cần kết nối Claude (để viết nội dung theo chủ đề) — dán API key ở Cài đặt → Kết nối Claude.')
+        const llm = settings.providers.llm
+        const model = llm.type === 'anthropic' && llm.model ? llm.model : DEFAULT_CLAUDE_MODEL
+        send({ runId, stage: 'script', progress: 0, message: `Claude đang viết nội dung theo chủ đề «${topic.topic.trim()}»…`, level: 'info' })
+        const names = (await Promise.all(req.mediaFolders.map((f) => scanMediaFolder(f).catch(() => [] as string[])))).flat().map((p) => basename(p))
+        const meter = new UsageMeter()
+        const plan = await writeTopicPlan(sample, topic, names, { apiKey: key, model, meter, signal: ctrl.signal })
+        send({ runId, stage: 'script', progress: 1, message: `Nội dung theo mẫu: ${plan.scenes.length} đoạn${plan.kicker ? ` · nhãn «${plan.kicker}»` : ''} (~${meter.totals.usd.toFixed(3)} USD)`, level: 'info' })
+        const topicWarn = plan.missingFacts.length ? [`Cần điền số liệu thật vào chỗ «[…]» trên timeline: ${plan.missingFacts.join('; ')}`] : []
+        for (const w of topicWarn) send({ runId, stage: 'script', progress: -1, message: w, level: 'warn' })
+        const providers = await buildProviders(settings, await secretSnapshot(), b, style.footage.sourcePriority)
+        const maxAi = settings.providers.footage.seedance?.maxPerRun ?? 6
+        const aiCost = { scenes: 0, credits: 0, usd: 0 }
+        const ai = cappedAiFootage(providers.footage, maxAi, (n, got) => {
+          aiCost.scenes = n
+          aiCost.credits += got.usage?.credits ?? 0
+          aiCost.usd += got.usage?.usd ?? 0
+          send({ runId, stage: 'plan', progress: -1, message: `Đã tạo ${n}/${maxAi} cảnh AI${got.usage?.credits ? ` (${got.usage.credits} credit)` : ''}`, level: 'info' })
+        })
+        if (!ai.length) send({ runId, stage: 'plan', progress: -1, message: 'Chưa bật nguồn AI (Seedance / ảnh OpenAI ở Cài đặt → Nguồn media) → cảnh thiếu dùng lại hình có sẵn.', level: 'warn' })
+        providers.footage = [...ai, ...providers.footage.filter((f) => f.source === 'placeholder')]
+        // chế độ y chang: chữ do kịch bản theo mẫu quyết định (không tự thêm tên cảnh), cảnh thiếu luôn được tạo
+        const exact: EditingStyle = { ...style, footage: { ...style.footage, autoGenerate: true }, text: { ...style.text, titles: { ...style.text.titles, showSceneTitles: false } } }
+        const dirMeter = new UsageMeter()
+        const { project, warnings } = await withMeter(dirMeter, () => runDirector(
+          {
+            req: {
+              ...req,
+              projectName: req.projectName.trim() || plan.title,
+              useLlm: true,
+              direct: false,
+              generateFootage: true,
+              voicePaths: [],
+              voiceMode: topic.voice ? 'tts' : 'estimate',
+              ...(sampleMusic ? { mediaFiles: [...req.mediaFiles, sampleMusic.path], preferMusicPath: sampleMusic.path } : {}),
+            },
+            scriptText: topicScript(plan),
+            style: exact,
+            projectDir,
+            runId,
+            brand: null,
+          },
+          {
+            bins: b,
+            providers,
+            signal: ctrl.signal,
+            onProgress: (stage, progress, message, level = 'info') => send({ runId, stage, progress, message, level }),
+            ...mediaServices(b, providers, settings),
+          },
+        ))
+        warnings.unshift(...topicWarn)
+        // chi phí lần dựng vào báo cáo: Claude viết nội dung + Claude đạo diễn / xem hình + cảnh AI (credit Seevio / USD)
+        const cost = { topicUsd: meter.totals.usd, directorUsd: dirMeter.totals.usd, ...aiCost }
+        if (project.generation) {
+          project.generation.stats = {
+            ...project.generation.stats,
+            topicUsd: Math.round(cost.topicUsd * 10000) / 10000,
+            directorUsd: Math.round(cost.directorUsd * 10000) / 10000,
+            claudeUsd: Math.round((cost.topicUsd + cost.directorUsd) * 10000) / 10000,
+            aiScenesMade: aiCost.scenes,
+            aiCredits: aiCost.credits,
+            aiUsd: Math.round(aiCost.usd * 100) / 100,
+          }
+        }
+        send({ runId, stage: 'assemble', progress: 1, message: buildCostText(cost), level: 'info' })
+        await sampleAfterBuild(project, warnings)
+        const lay = applySampleLayout(project, sample, req.aspectRatio, { kickerText: plan.kicker, runId, parts: plan.scenes.map((x) => x.part) })
+        if (lay.styled)
+          send({ runId, stage: 'assemble', progress: 1, message: `Chép y chang ô chữ của mẫu: ${lay.styled} chữ${lay.kickers ? `, ${lay.kickers} nhãn` : ''}${lay.pinned ? ', box giữ suốt video' : ''}`, level: 'info' })
+        const straight = await uprightProject(project, uprightLook, projectDir).catch(() => [] as string[])
+        if (straight.length) {
+          warnings.push(uprightNote(straight))
+          send({ runId, stage: 'assemble', progress: 1, message: uprightNote(straight), level: 'info' })
+        }
         const file = join(projectDir, 'project.json')
         await writeFile(file, JSON.stringify(project, null, 2))
         await writeFile(join(projectDir, 'project.ai-original.json'), JSON.stringify(project))
@@ -677,6 +782,11 @@ export function registerIpc(): void {
         },
       )
       await sampleAfterBuild(project, warnings)
+      const straight = await uprightProject(project, uprightLook, projectDir).catch(() => [] as string[])
+      if (straight.length) {
+        warnings.push(uprightNote(straight))
+        send({ runId, stage: 'assemble', progress: 1, message: uprightNote(straight), level: 'info' })
+      }
       const file = join(projectDir, 'project.json')
       await writeFile(file, JSON.stringify(project, null, 2))
       // bản AI gốc — để sau này so với bản người dùng sửa và học kiểu edit
@@ -951,6 +1061,21 @@ export function registerIpc(): void {
   })
   ipcMain.handle(IPC.renderCancel, () => {
     renderSlots.cancel('ui')
+  })
+  // 0.9 — thumbnail cho nền tảng: Claude chọn khung → AI vẽ lại (không chữ) → dán tít app vẽ → <video>_thumb.jpg
+  ipcMain.handle(IPC.renderThumbnail, async (_e, req: ThumbnailRequest): Promise<ThumbnailResult> => {
+    if (!existsSync(req.video)) throw new Error('Không thấy video vừa xuất — xuất lại rồi tạo thumbnail.')
+    const b = await bins()
+    const settings = await loadSettings()
+    const pr = await probeMedia(b, req.video)
+    const key = await getSecret('anthropic')
+    const out = thumbPath(req.video)
+    const r = await makePlatformThumbnail(
+      { video: req.video, out, width: req.width, height: req.height, durationSec: (pr.meta.duration ?? 0) / 1e6, note: req.note, overlays: req.titleOverlays, ...(req.hookSec ? { hookSec: req.hookSec } : {}) },
+      { bins: b, tmpDir: app.getPath('temp'), claude: key ? { apiKey: key } : null, image: thumbImageCfg(settings.providers.footage.image, await getSecret('image')) },
+    )
+    allowPath(dirname(out))
+    return r
   })
   ipcMain.handle(IPC.hwInfo, async () => detectHw(await bins()))
 

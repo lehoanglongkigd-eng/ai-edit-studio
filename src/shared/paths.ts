@@ -13,3 +13,10 @@ export function resolveAssetPath(projectFile: string | null, assetPath: string):
   const sep = dir.includes('\\') && !dir.includes('/') ? '\\' : '/'
   return `${dir}${sep}${assetPath.replace(/[\\/]/g, sep)}`
 }
+
+/** «…/AI Edit Studio/Thời sự-2026…» — 2 thư mục cuối của dự án, bỏ tên file project.json (hiện ở mục Gần đây) */
+export function shortProjectPath(file: string): string {
+  const parts = file.split(/[\\/]/).filter(Boolean)
+  if (/\.(json|nsv)$/i.test(parts[parts.length - 1] ?? '')) parts.pop()
+  return parts.length > 2 ? `…/${parts.slice(-2).join('/')}` : parts.join('/')
+}

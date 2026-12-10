@@ -35,6 +35,11 @@ export const GraphicSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('lowerthird'), title: z.string(), sub: z.string().optional() }),
   /** khung tít kiểu thời sự / hóng biến: nhãn đỏ (VD «CHẤN ĐỘNG») đè lên hộp trắng viền đậm chữ đỏ */
   z.object({ kind: z.literal('newscard'), kicker: z.string().optional(), headline: z.string() }),
+  /**
+   * box tin tức cố định (0.9, Mẫu nhanh): nhãn chữ đỏ nền trắng + hộp trắng bo góc viền đen dày, bóng đỏ lệch không mờ,
+   * chữ đỏ in hoa viền trắng 3–4 dòng (tự thu cỡ cho vừa)
+   */
+  z.object({ kind: z.literal('newsbox'), kicker: z.string().optional(), headline: z.string() }),
   /** chữ tóm ý 2 dòng: dòng 1 trắng viền đen, dòng 2 màu chính to hơn (dòng 1 có "|" thì tự tách) */
   z.object({ kind: z.literal('punch'), line1: z.string(), line2: z.string().optional() }),
 ])
@@ -91,6 +96,8 @@ export const EdlGraphicSchema = z.object({
   slot: GraphicSlotSchema,
   /** lấy từ cột chữ của kịch bản (true) hay bộ não tự thêm */
   fromScript: z.boolean(),
+  /** 'video' = hiện từ mốc neo tới HẾT VIDEO (box tin tức cố định), không cắt theo cảnh */
+  span: z.enum(['scene', 'video']).optional(),
 })
 export type EdlGraphic = z.infer<typeof EdlGraphicSchema>
 

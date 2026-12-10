@@ -151,16 +151,24 @@ export async function resolveSampleMusic(
 ): Promise<{ path: string; title: string; note: string } | null> {
   const m = style.sample?.music
   if (!m?.present) return null
-  if (m.choice === 'match-free') return m.track?.path && existsSync(m.track.path) ? { path: m.track.path, title: m.track.title, note: `nhạc miễn phí giống mẫu «${m.track.title}»` } : null
-  if (m.choice === 'library' && d.library) {
+  const fromLibrary = async (why: string): Promise<{ path: string; title: string; note: string } | null> => {
+    if (!d.library) return null
     const lib = (await d.library().catch(() => [] as LibTrack[])).filter((t) => t.durationSec >= 20 && existsSync(t.path))
     if (!lib.length) return null
     const best = lib.map((t) => ({ t, dist: musicDistance({ ...m, mood: m.mood }, { bpm: t.bpm, energy: t.energy, brightness: t.brightness, mood: t.mood }) })).sort((a, b) => a.dist - b.dist)[0]
-    return { path: best.t.path, title: best.t.title, note: `bài giống mẫu nhất trong kho: «${best.t.title}»` }
+    return { path: best.t.path, title: best.t.title, note: `${why}bài giống mẫu nhất trong kho: «${best.t.title}»` }
   }
+  if (m.choice === 'match-free') {
+    if (m.track?.path && existsSync(m.track.path)) return { path: m.track.path, title: m.track.title, note: `nhạc miễn phí giống mẫu «${m.track.title}»` }
+    // 0.9: chưa tải bài giống mẫu (người dùng bỏ qua bước tải) → bài gần nhất trong kho, như giao diện đã hứa — không để video câm nhạc
+    return fromLibrary('chưa tải bài giống mẫu → ')
+  }
+  if (m.choice === 'library') return fromLibrary('')
   if (m.choice === 'sample-original') {
     const fileOf = (x: { kind: string; ref: string; file?: string }): string => (x.kind === 'link' ? (x.file ?? '') : x.ref)
-    const src = style.sample?.sources.find((x) => x.kind !== 'prompt' && x.own && fileOf(x) && existsSync(fileOf(x)))
+    // ưu tiên clip của bạn; 0.9: clip người khác (file trên máy) cũng dùng được — giao diện đã cảnh báo bản quyền
+    const usable = (style.sample?.sources ?? []).filter((x) => x.kind !== 'prompt' && fileOf(x) && existsSync(fileOf(x)))
+    const src = usable.find((x) => x.own) ?? usable[0]
     if (!src) return null
     const dir = join(d.samplesDir, style.id)
     const out = join(dir, `goc-${src.hash ?? 'clip'}.m4a`)

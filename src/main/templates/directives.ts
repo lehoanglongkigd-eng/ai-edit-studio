@@ -1,0 +1,193 @@
+/**
+ * ĐẠO DIỄN THEO GHI CHÚ (Mẫu nhanh 0.9) — một lượt Claude (model chính, cache theo nội dung) đọc:
+ *  hook + tít + ghi chú khi dựng + dạng thân + danh sách clip (chủ thể, khoảnh khắc đẹp) → trả lệnh CÓ CẤU TRÚC:
+ *   - pace: nhịp cắt nhanh / vừa / chậm (đổi độ dài shot trung bình);
+ *   - fx: hiệu ứng nhiều / vừa / ít (whoosh mỗi điểm cắt, loé sáng, rung… hoặc bớt);
+ *   - hook: clip + giây khớp đúng lời hook (khi để «AI chọn» cảnh mở đầu);
+ *   - texts: chữ thân AI viết (khi bật «AI viết»);
+ *   - missing: chỗ thiếu cảnh cần chèn → tạo bằng Seedance / ảnh AI (mô tả tiếng Việt + tiếng Anh, vị trí, số giây);
+ *   - todo: phần ghi chú app chưa tự làm được → báo người dùng.
+ * Không có Claude → luật đơn giản theo từ khoá của ghi chú (nhanh / chậm / bắt mắt / thiếu cảnh…).
+ */
+import { createHash } from 'node:crypto'
+import { zodOutputFormat } from '@anthropic-ai/sdk/helpers/zod'
+import { z } from 'zod'
+import { foldText } from '@shared/music-mood'
+import { claudeClient } from '../brain/claude/client'
+import type { BrainCache, BrainClaude } from './editor'
+import type { ClipInfo } from './grid'
+
+export type Pace = 'fast' | 'normal' | 'slow'
+export type FxLevel = 'more' | 'normal' | 'less'
+
+export interface MissingShotPlan {
+  section: 'hook' | 'body' | 'cta'
+  /** vị trí trong phần (0 = đầu, 1 = cuối) */
+  at: number
+  sec: number
+  prompt: string
+  promptEn?: string
+}
+
+export interface Directives {
+  pace: Pace
+  fx: FxLevel
+  hook?: { clipId: string; from: number; why: string }
+  texts: string[]
+  missing: MissingShotPlan[]
+  todo: string[]
+  by: 'claude' | 'rules' | 'none'
+}
+
+export interface DirectInput {
+  hook: string
+  headline?: string
+  notes?: string
+  bodyForm: 'music' | 'voice' | 'speech'
+  bodyText?: string
+  totalSec: number
+  /** số dòng chữ thân cần viết (0 = không) */
+  wantTexts: number
+  /** cần chọn cảnh mở đầu */
+  wantHook: boolean
+  clips: ClipInfo[]
+  topic?: string
+  /** trần số cảnh AI được tạo */
+  maxMissing: number
+}
+
+/** hệ số độ dài shot theo nhịp */
+export const PACE_SCALE: Record<Pace, number> = { fast: 0.68, normal: 1, slow: 1.35 }
+
+const NONE: Directives = { pace: 'normal', fx: 'normal', texts: [], missing: [], todo: [], by: 'none' }
+
+/** luật theo từ khoá khi không có Claude (hàm thuần) */
+export function rulesDirectives(notes: string | undefined, maxMissing: number): Directives {
+  const n = foldText(notes ?? '')
+  if (!n.trim()) return { ...NONE }
+  const pace: Pace = /\b(nhanh|don dap|gap|cuon|fast|nhip manh)\b/.test(n) ? 'fast' : /\b(cham|tu tu|thong tha|nhe nhang|slow)\b/.test(n) ? 'slow' : 'normal'
+  const fx: FxLevel = /(bat mat|kich tinh|manh|nhieu hieu ung|giat|soc|hut mat)/.test(n) ? 'more' : /(it hieu ung|toi gian|don gian|nhe nhang|sach)/.test(n) ? 'less' : 'normal'
+  // câu nhắc thiếu cảnh / chèn cảnh → một cảnh AI mô tả bằng chính câu đó (tiếng Việt)
+  const sentences = (notes ?? '').split(/[.!?\n;]+/).map((s) => s.trim()).filter(Boolean)
+  const missing: MissingShotPlan[] = sentences
+    .filter((s) => /(thieu canh|thieu hinh|chen (them )?canh|them canh|tim va chen|tao canh)/.test(foldText(s)))
+    .slice(0, Math.max(0, maxMissing))
+    .map((s, i, arr) => ({ section: 'body' as const, at: (i + 1) / (arr.length + 1), sec: 4, prompt: s.slice(0, 300) }))
+  const todo = missing.length ? ['Chưa kết nối Claude → cảnh chèn được tạo theo nguyên câu ghi chú (kết nối Claude để AI hiểu đúng chỗ thiếu và mô tả cảnh rõ hơn).'] : []
+  return { pace, fx, texts: [], missing, todo, by: 'rules' }
+}
+
+const ReplySchema = z.object({
+  pace: z.enum(['fast', 'normal', 'slow']).describe('nhịp cắt theo ghi chú; không nhắc thì normal'),
+  fx: z.enum(['more', 'normal', 'less']).describe('mức hiệu ứng chuyển cảnh / SFX / loé sáng theo ghi chú; không nhắc thì normal'),
+  hook: z
+    .object({ clip: z.string().describe('mã clip, VD c3'), from: z.number().describe('giây bắt đầu khoảnh khắc trong clip'), why: z.string() })
+    .nullable()
+    .describe('cảnh mở đầu khớp nhất với lời hook (null nếu không được yêu cầu)'),
+  texts: z.array(z.string()).describe('chữ hiện trên màn hình ở thân video, mỗi dòng 4–9 chữ, in hoa không cần; rỗng nếu không được yêu cầu'),
+  missing: z
+    .array(
+      z.object({
+        section: z.enum(['hook', 'body', 'cta']),
+        at: z.number().describe('vị trí trong phần, 0 = đầu, 1 = cuối'),
+        sec: z.number().describe('số giây cảnh cần (3–8)'),
+        prompt: z.string().describe('mô tả cảnh tiếng Việt'),
+        promptEn: z.string().describe('mô tả cảnh tiếng Anh cho AI tạo video: chủ thể, hành động, bối cảnh, góc máy, ánh sáng; không chữ, không logo, không người nói vào máy'),
+      }),
+    )
+    .describe('chỗ ghi chú nói thiếu cảnh / cần chèn cảnh mà clip có sẵn không có — để AI tạo'),
+  todo: z.array(z.string()).describe('phần ghi chú không làm được bằng các lệnh trên (ngắn, tiếng Việt)'),
+})
+type Reply = z.infer<typeof ReplySchema>
+
+export function directPrompt(inp: DirectInput): string {
+  const clips = inp.clips
+    .filter((c) => !c.unusable)
+    .slice(0, 40)
+    .map((c) => {
+      const hs = [...c.highlights]
+        .sort((a, b) => b.importance - a.importance)
+        .slice(0, 3)
+        .map((h) => `${h.from.toFixed(1)}–${h.to.toFixed(1)}s ${h.kind}: ${h.what}`)
+        .join('; ')
+      return `${c.id} «${c.name}» ${c.kind === 'image' ? 'ảnh' : `${c.durationSec.toFixed(1)}s`}${c.people ? ', có người' : ''}${c.subject ? ` — ${c.subject}` : ''}${hs ? ` | ${hs}` : ''}`
+    })
+    .join('\n')
+  return [
+    'Bạn là đạo diễn dựng video ngắn tiếng Việt (TikTok / Reels / Shorts, kiểu kênh tin nóng / hóng biến).',
+    'App tự dựng theo mẫu «Thời sự»: HOOK (voice AI đọc lời mở đầu + box tít) → THÂN → CTA. Bạn trả lệnh có cấu trúc để app làm theo.',
+    inp.topic ? `Chủ đề source: ${inp.topic}` : '',
+    `Lời hook: ${inp.hook}`,
+    inp.headline ? `Tít: ${inp.headline}` : '',
+    `Thân: ${inp.bodyForm === 'music' ? 'chỉ nhạc + B-roll' : inp.bodyForm === 'voice' ? `voice AI đọc: ${inp.bodyText?.slice(0, 1500)}` : `lời nói thật trong clip: ${inp.bodyText?.slice(0, 1500)}`}`,
+    `Tổng ~${Math.round(inp.totalSec)} giây.`,
+    `GHI CHÚ CỦA NGƯỜI DỰNG: ${inp.notes?.trim() || '(không có)'}`,
+    '',
+    'Clip có sẵn (mã, tên, độ dài, chủ thể | khoảnh khắc đẹp):',
+    clips || '(không có)',
+    '',
+    'Yêu cầu:',
+    '- pace / fx: chỉ đổi khỏi normal khi ghi chú nói rõ (VD «nhịp nhanh, bắt mắt» → fast + more).',
+    inp.wantHook ? '- hook: chọn MỘT khoảnh khắc trong các clip trên khớp nhất với lời hook (đúng chủ thể / sự việc, mạnh, gây tò mò). Tránh cảnh người nói vào máy.' : '- hook: null.',
+    inp.wantTexts ? `- texts: viết ${inp.wantTexts} dòng chữ trên màn hình cho thân video, đi theo mạch nội dung, mỗi dòng 4–9 chữ, giật nhưng KHÔNG bịa chi tiết không có.` : '- texts: [].',
+    inp.maxMissing
+      ? `- missing: chỉ khi ghi chú nói thiếu cảnh / cần chèn cảnh, hoặc nội dung cần cảnh mà không clip nào có. Tối đa ${inp.maxMissing} cảnh. Mô tả cụ thể để AI tạo video.`
+      : '- missing: [] (không được tạo cảnh mới).',
+    '- todo: liệt kê phần ghi chú còn lại mà các lệnh trên không làm được.',
+  ]
+    .filter(Boolean)
+    .join('\n')
+}
+
+const keyOf = (inp: DirectInput, model: string): string =>
+  `direct:${createHash('sha1')
+    .update(JSON.stringify([model, inp.hook, inp.headline, inp.notes, inp.bodyForm, inp.bodyText?.slice(0, 1500), Math.round(inp.totalSec), inp.wantTexts, inp.wantHook, inp.maxMissing, inp.topic, inp.clips.map((c) => [c.id, c.name, c.durationSec, c.subject, c.highlights.length])]))
+    .digest('hex')
+    .slice(0, 24)}`
+
+/** làm sạch câu trả lời: clip lạ → bỏ, kẹp giây, cắt số cảnh / số dòng (hàm thuần) */
+export function cleanDirectives(r: Reply, inp: DirectInput): Directives {
+  const clip = r.hook ? inp.clips.find((c) => c.id === r.hook!.clip && !c.unusable) : undefined
+  const hook = clip && inp.wantHook ? { clipId: clip.id, from: Math.max(0, Math.min(clip.kind === 'image' ? 0 : Math.max(0, clip.durationSec - 1), r.hook!.from)), why: r.hook!.why.slice(0, 160) } : undefined
+  const texts = inp.wantTexts ? r.texts.map((t) => t.trim().replace(/\s+/g, ' ').slice(0, 140)).filter(Boolean).slice(0, Math.max(1, inp.wantTexts)) : []
+  const missing = r.missing
+    .filter((m) => m.prompt.trim() || m.promptEn.trim())
+    .slice(0, Math.max(0, inp.maxMissing))
+    .map((m) => ({ section: m.section, at: Math.max(0, Math.min(1, m.at)), sec: Math.max(3, Math.min(8, m.sec || 4)), prompt: (m.prompt || m.promptEn).trim().slice(0, 300), ...(m.promptEn.trim() ? { promptEn: m.promptEn.trim().slice(0, 600) } : {}) }))
+  return { pace: r.pace, fx: r.fx, ...(hook ? { hook } : {}), texts, missing, todo: r.todo.map((t) => t.trim()).filter(Boolean).slice(0, 6), by: 'claude' }
+}
+
+export async function directEdit(inp: DirectInput, o: { claude: BrainClaude | null; cache?: BrainCache; signal?: AbortSignal; warn?(m: string): void }): Promise<Directives> {
+  const needClaude = Boolean(inp.notes?.trim()) || inp.wantTexts > 0 || inp.wantHook
+  if (!needClaude) return { ...NONE }
+  if (!o.claude) {
+    if (inp.wantTexts) o.warn?.('Chưa kết nối Claude → không viết được chữ thân («AI viết») — tự ghi các dòng hoặc kết nối Claude.')
+    return rulesDirectives(inp.notes, inp.maxMissing)
+  }
+  const key = keyOf(inp, o.claude.model)
+  let reply = (await o.cache?.get<Reply>(key)) ?? null
+  if (!reply) {
+    try {
+      const msg = await claudeClient(o.claude.apiKey).messages.parse(
+        {
+          model: o.claude.model,
+          max_tokens: 4000,
+          thinking: { type: 'adaptive' },
+          output_config: { effort: 'low', format: zodOutputFormat(ReplySchema) },
+          messages: [{ role: 'user', content: directPrompt(inp) }],
+        },
+        { signal: o.signal },
+      )
+      o.claude.meter.add(msg.model, msg.usage)
+      if (msg.stop_reason === 'refusal') throw new Error('Claude từ chối')
+      if (!msg.parsed_output) throw new Error('Claude trả về không đúng định dạng')
+      reply = msg.parsed_output
+      await o.cache?.set(key, reply)
+    } catch (e) {
+      if (o.signal?.aborted) throw e
+      o.warn?.(`Claude đọc ghi chú lỗi (${(e as Error).message.split('\n')[0].slice(0, 120)}) → làm theo từ khoá của ghi chú.`)
+      return rulesDirectives(inp.notes, inp.maxMissing)
+    }
+  }
+  return cleanDirectives(reply, inp)
+}

@@ -76,6 +76,11 @@ export interface FootageRequest {
   /** Biến thể — để nhiều shot cùng chủ đề không bị trùng hình */
   variant: number
   stylePrompt: string
+  /**
+   * (tuỳ chọn) ảnh khung đầu cho video AI (Seedance image-to-video). `hasPeople`: ảnh có người → không gửi
+   * (Seedance 2.x từ chối ảnh tham chiếu có mặt người thật) — tạo chỉ từ mô tả.
+   */
+  refImage?: { path: string; hasPeople?: boolean }
 }
 
 export interface GeneratedFootage {
@@ -85,6 +90,8 @@ export interface GeneratedFootage {
   prompt: string
   sourceUrl?: string
   license?: string
+  /** chi phí lần tạo này (Seedance BytePlus: token; Seevio: credit; quy ra USD khi có đơn giá). Dùng lại file cũ → không có */
+  usage?: { tokens?: number; credits?: number; usd?: number }
 }
 
 export interface FootageClient {

@@ -242,7 +242,7 @@ export async function runDirector(input: DirectorInput, deps: DirectorDeps): Pro
   if (req.useLlm && providers.llm) {
     try {
       say(0.2, `AI (${providers.llm.id}) đang phân tích ${scenes.length} phân cảnh…`)
-      plan = await planWithLlm(providers.llm, parsed, project.assets, style, req.aspectRatio, deps.signal, { direct: req.direct, brand: input.brand })
+      plan = await planWithLlm(providers.llm, parsed, project.assets, style, req.aspectRatio, deps.signal, { direct: req.direct, brand: input.brand, topic: req.sampleTopic?.topic })
     } catch (e) {
       warn(`AI đọc kịch bản lỗi → dùng phân tích cơ bản: ${(e as Error).message.slice(0, 200)}`)
     }
@@ -1042,12 +1042,15 @@ export async function runDirector(input: DirectorInput, deps: DirectorDeps): Pro
   project.updatedAt = now
   project.style = { id: style.id, name: style.name, version: style.version }
   project.source = { scriptPath: req.scriptPath, mediaFolders: req.mediaFolders, voicePaths: req.voicePaths }
+  // chỉ tính media THỰC SỰ nằm trên timeline (job khung tạm đã được thay bằng media có sẵn thì không tính)
+  const usedIds = new Set(main.clips.map((c) => ('assetId' in c ? c.assetId : '')))
+  const usedAssets = project.assets.filter((a) => usedIds.has(a.id))
   const providersUsed: Record<string, string> = {
     llm: plan && providers.llm ? providers.llm.id : 'heuristic',
     vision: useVision && providers.vision ? providers.vision.id : 'none',
     asr: asrUsed && providers.asr ? providers.asr.id : continuousVoice ? 'silence-detect' : 'none',
     tts: mode === 'tts' && providers.tts ? `${providers.tts.id} (${providers.tts.voice})` : 'none',
-    footage: [...new Set([...planner.jobs.values()].map((r) => r.result?.origin.provider).filter(Boolean))].join(', ') || 'local',
+    footage: [...new Set(usedAssets.filter((a) => a.origin.type !== 'local').map((a) => a.origin.provider).filter(Boolean))].join(', ') || 'local',
   }
   project.generation = {
     runId,
@@ -1060,8 +1063,8 @@ export async function runDirector(input: DirectorInput, deps: DirectorDeps): Pro
     stats: {
       scenes: scenes.length,
       shots: main.clips.length,
-      generatedFootage: [...planner.jobs.values()].filter((r) => r.result && r.result.origin.type !== 'placeholder').length,
-      placeholders: [...planner.jobs.values()].filter((r) => r.result?.origin.type === 'placeholder').length,
+      generatedFootage: usedAssets.filter((a) => a.origin.type === 'generated' || a.origin.type === 'stock').length,
+      placeholders: usedAssets.filter((a) => a.origin.type === 'placeholder').length,
       durationSec: Math.round(total / 1e4) / 100,
       localAssets: localAssets.length,
       described: localAssets.filter((a) => a.description).length,

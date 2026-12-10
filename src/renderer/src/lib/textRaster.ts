@@ -122,17 +122,28 @@ export function layoutText(clip: TextClip, W: number, H: number, ar: AspectRatio
   const tr = resolveLayout(ar, 'contain', clip.transform, clip.formatOverrides).transform
   const st = clip.style
   const k = textScale(W, H) * tr.scale
-  const fontPx = Math.max(4, st.fontSize * k)
-  const font = `${st.italic ? 'italic ' : ''}${nearestWeight(findFont(st.fontFamily), st.fontWeight)} ${fontPx}px ${st.fontFamily}`
+  let fontPx = Math.max(4, st.fontSize * k)
+  const fontOf = (px: number): string => `${st.italic ? 'italic ' : ''}${nearestWeight(findFont(st.fontFamily), st.fontWeight)} ${px}px ${st.fontFamily}`
   measureCtx = measureCtx ?? document.createElement('canvas').getContext('2d')!
   const m = measureCtx
-  m.font = font
+  m.font = fontOf(fontPx)
   setSpacing(m, st.letterSpacing * k)
   // bộ đếm số: dàn khung theo chuỗi RỘNG NHẤT → khung cố định khi số chạy
   const raw = clip.counter ? counterLayoutText(clip) : clip.text
   const text = st.uppercase ? raw.toUpperCase() : raw
-  const maxW = Math.max(fontPx * 2, st.maxWidth * W)
-  const lines = linesOf(m, text, maxW)
+  let maxW = Math.max(fontPx * 2, st.maxWidth * W)
+  let lines = linesOf(m, text, maxW)
+  // giới hạn số dòng: thu cỡ chữ (đo thật) tới khi vừa — box tít / nhãn đè mép box giữ đúng hình dạng đã dàn
+  if (st.maxLines && lines.length > st.maxLines) {
+    const floor = Math.max(4, fontPx * 0.55)
+    while (lines.length > st.maxLines && fontPx > floor) {
+      fontPx = Math.max(floor, fontPx * 0.95)
+      m.font = fontOf(fontPx)
+      maxW = Math.max(fontPx * 2, st.maxWidth * W)
+      lines = linesOf(m, text, maxW)
+    }
+  }
+  const font = fontOf(fontPx)
   const items = text.split('\n').length
   const chars = lines.reduce((a, l) => a + l.text.length, 0)
   const lineH = fontPx * st.lineHeight

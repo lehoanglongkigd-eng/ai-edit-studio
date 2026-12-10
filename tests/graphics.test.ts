@@ -146,6 +146,8 @@ const ALL: Graphic[] = [
   { kind: 'endcard', logo: true },
   { kind: 'newscard', kicker: 'Chấn động', headline: 'Vừa nhận hộp quà cho sinh nhật tiền tỉ, Phạm Thoại đứng hình về thứ bốc khói bên trong' },
   { kind: 'newscard', headline: 'Toang thật rồi' },
+  { kind: 'newsbox', kicker: 'CHẤN ĐỘNG', headline: 'Vừa nhận hộp quà cho sinh nhật tiền tỉ, Phạm Thoại đứng hình về thứ bốc khói bên trong' },
+  { kind: 'newsbox', headline: 'Toang thật rồi' },
   { kind: 'punch', line1: 'Nồi chiên không dầu', line2: '199 rẻ điêng' },
   { kind: 'punch', line1: 'Săn ngay trên live | 10h - 26.11' },
 ]

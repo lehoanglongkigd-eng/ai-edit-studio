@@ -16,7 +16,31 @@ enablePatches()
 setAutoFreeze(true)
 
 export type Panel = 'media' | 'audio' | 'sfx' | 'text' | 'color' | 'stickers' | 'templates' | 'effects' | 'transitions' | 'brand' | 'styles' | 'ai'
-export type DialogName = null | 'autoEdit' | 'styles' | 'export' | 'settings' | 'textFix' | 'sample'
+export type DialogName = null | 'ai' | 'styles' | 'export' | 'settings' | 'textFix'
+/**
+ * Tab của hộp «Dựng video AI» (0.9): Mẫu nhanh · Edit theo mẫu · Từ thư mục dự án · Viết kịch bản & voice.
+ * 'write' chỉ là lối sang trang Kịch bản & Voice (trang rộng, không nằm trong hộp) — không nhớ làm tab lần sau.
+ */
+export type AiTab = 'quick' | 'sample' | 'folder' | 'write'
+const AI_TAB_KEY = 'nsv.ai.tab'
+function savedAiTab(): AiTab {
+  try {
+    const t = localStorage.getItem(AI_TAB_KEY)
+    if (t === 'quick' || t === 'sample' || t === 'folder') return t
+    // bản ≤ 0.8 nhớ chế độ ở khoá cũ của hộp Dựng
+    const old = localStorage.getItem('nsv.autoedit.mode')
+    return old && old !== 'quick' ? 'folder' : 'quick'
+  } catch {
+    return 'quick'
+  }
+}
+function rememberAiTab(t: AiTab): void {
+  try {
+    if (t !== 'write') localStorage.setItem(AI_TAB_KEY, t)
+  } catch {
+    // không nhớ được thì thôi
+  }
+}
 /** 'editor' = trang dựng (hoặc trang chủ) · 'script' = trang Kịch bản & Voice */
 export type ViewName = 'editor' | 'script'
 /** Mở hộp Dựng với thư mục dự án + kịch bản chọn sẵn (từ trang Kịch bản & Voice) */
@@ -62,6 +86,8 @@ export interface EditorState {
   settingsTab: SettingsTab | null
   /** «Edit theo mẫu»: clip mẫu thả sẵn khi mở hộp */
   sampleFiles: string[]
+  /** tab đang mở / mở lần trước của hộp «Dựng video AI» */
+  aiTab: AiTab
   styles: EditingStyle[]
   activeStyleId: string
   toast: Toast | null
@@ -99,6 +125,8 @@ export interface EditorState {
   notify(text: string, kind?: Toast['kind']): void
   /** mở hộp Cài đặt, nhảy thẳng tới một mục */
   openSettings(tab?: SettingsTab): void
+  /** mở hộp «Dựng video AI» ở một tab (bỏ trống = tab lần trước) */
+  openAi(tab?: AiTab): void
   openSample(files?: string[]): void
 }
 
@@ -123,6 +151,7 @@ export const useEditor = create<EditorState>((set, get) => ({
   autoEditPreset: null,
   settingsTab: null,
   sampleFiles: [],
+  aiTab: savedAiTab(),
   styles: BUILTIN_STYLES,
   activeStyleId: BUILTIN_STYLES[0].id,
   toast: null,
@@ -211,8 +240,15 @@ export const useEditor = create<EditorState>((set, get) => ({
   openSettings(tab) {
     set({ dialog: 'settings', settingsTab: tab ?? null })
   },
+  openAi(tab) {
+    // mở không chỉ định tab: tab «Viết kịch bản» chỉ là lối sang trang Kịch bản → quay về tab dựng gần nhất
+    const t = tab ?? (get().aiTab === 'write' ? savedAiTab() : get().aiTab)
+    rememberAiTab(t)
+    set({ dialog: 'ai', aiTab: t })
+  },
   openSample(files) {
-    set({ dialog: 'sample', sampleFiles: files ?? [] })
+    rememberAiTab('sample')
+    set({ dialog: 'ai', aiTab: 'sample', sampleFiles: files ?? [] })
   },
   notify(text, kind = 'info') {
     const id = ++toastId

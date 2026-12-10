@@ -6,7 +6,7 @@
 //     "ocr": "fast" | "accurate" | "off", "maxSize": 640 }
 // Ra (stdout): mỗi item một dòng JSON —
 //   { "id": "a1", "ok": true, "w": 360, "h": 640,
-//     "frames": [{ "t": 0.5, "faces": [[x,y,w,h,conf]], "humans": [[x,y,w,h,conf]],
+//     "frames": [{ "t": 0.5, "faces": [[x,y,w,h,conf,roll]], "humans": [[x,y,w,h,conf]],
 //                  "text": [{ "s": "MAGIC", "box": [x,y,w,h], "conf": 0.9 }],
 //                  "labels": [["people", 0.72]], "salient": [[x,y,w,h]] }] }
 // Toạ độ chuẩn hoá 0..1, gốc trên-trái, theo hướng hiển thị (đã xoay theo metadata).
@@ -58,7 +58,12 @@ func analyze(_ cg: CGImage, t: Double?, ocr: String) -> [String: Any] {
   try? handler.perform(reqs)
   var out: [String: Any] = [:]
   if let t = t { out["t"] = r3(t) }
-  out["faces"] = (faces.results ?? []).map { box($0.boundingBox) + [r3(Double($0.confidence))] }
+  // [x, y, w, h, conf, roll°] — roll: mặt nghiêng trong mặt phẳng ảnh (≈ ±90° = clip quay nghiêng / cờ xoay sai)
+  out["faces"] = (faces.results ?? []).map { f -> [Double] in
+    var row = box(f.boundingBox) + [r3(Double(f.confidence))]
+    if let roll = f.roll { row.append(r3(roll.doubleValue * 180 / Double.pi)) }
+    return row
+  }
   out["humans"] = (humans.results ?? []).map { box($0.boundingBox) + [r3(Double($0.confidence))] }
   out["labels"] = (cls.results ?? []).filter { $0.confidence > 0.2 }.prefix(8).map { [$0.identifier, r3(Double($0.confidence))] as [Any] }
   out["salient"] = ((sal.results?.first)?.salientObjects ?? []).prefix(3).map { box($0.boundingBox) }
@@ -89,7 +94,7 @@ func emit(_ obj: [String: Any]) {
 }
 
 if CommandLine.arguments.contains("--version") {
-  print("aies-vision 1")
+  print("aies-vision 2")
   exit(0)
 }
 

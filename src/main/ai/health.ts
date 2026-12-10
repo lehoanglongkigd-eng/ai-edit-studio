@@ -2,7 +2,7 @@
  * KIỂM TRA KẾT NỐI AI (0.8) — gọi thật từng dịch vụ đã cấu hình bằng lệnh miễn phí / gần như miễn phí:
  *  - Claude: 1 câu trả lời 1 từ (~0,0001 USD) — key đúng, có quyền dùng model, còn hạn mức;
  *  - Vbee: lấy danh sách giọng (miễn phí) + giọng đang chọn có trong tài khoản; ElevenLabs: danh sách giọng;
- *  - Replicate: thông tin tài khoản + model (miễn phí, không tạo video);
+ *  - Replicate: thông tin tài khoản + model (miễn phí, không tạo video); Seedance: hỏi 1 task không có (401 = khoá sai);
  *  - Pexels / Pixabay: tìm 1 kết quả; ComfyUI / máy local: hỏi trạng thái;
  *  - whisper.cpp: file chạy + model có trên máy.
  * Kèm «liên kết»: AI nào đang nối với AI nào (Claude → AI thị giác, giọng Vbee → whisper lấy mốc từng chữ, bộ não →
@@ -13,6 +13,9 @@ import { existsSync } from 'node:fs'
 import { basename } from 'node:path'
 import type { AiHealth, HealthFix, HealthItem, HealthLink, HealthState } from '@shared/ai-health'
 import type { AppSettings, SecretName } from '@shared/schema/settings'
+import { checkSeedanceKey } from './providers/seedance'
+import { checkSeevioKey } from './providers/seevio'
+import { seedanceVia } from '@shared/seedance'
 
 export interface HealthDeps {
   settings: AppSettings
@@ -125,6 +128,16 @@ export async function checkAiHealth(d: HealthDeps): Promise<AiHealth> {
     }
   })()
 
+  const sd = P.footage.seedance
+  const sdP = (async (): Promise<{ state: HealthState; message: string } | null> => {
+    if (!sd?.enabled) return null
+    const key = d.secret('seedance')
+    if (!key) return { state: 'error', message: `Đã bật nhưng thiếu khoá Seedance (${sd.via === 'seevio' ? 'Seevio' : 'BytePlus ModelArk hoặc Seevio'})` }
+    const o = { model: sd.model, ...(sd.baseUrl ? { baseUrl: sd.baseUrl } : {}), ...(d.fetchImpl ? { fetchImpl: d.fetchImpl } : {}) }
+    const r = seedanceVia(sd, key) === 'seevio' ? await checkSeevioKey(key, o) : await checkSeedanceKey(key, o)
+    return r.state === 'ok' ? { ...r, message: `${r.message} · tối đa ${sd.maxPerRun} clip / lần dựng` } : r
+  })()
+
   const stockP = (async (): Promise<{ id: string; label: string; state: HealthState; message: string }[]> => {
     const out: { id: string; label: string; state: HealthState; message: string }[] = []
     if (P.footage.pexels.enabled) {
@@ -173,7 +186,7 @@ export async function checkAiHealth(d: HealthDeps): Promise<AiHealth> {
 
   const llmLocalP = P.llm.type === 'openai-compatible' ? openAiModels(d, P.llm.baseUrl, d.secret('llm')) : Promise.resolve(null)
   const visionLocalP = P.vision?.type === 'openai-compatible' ? openAiModels(d, P.vision.baseUrl, d.secret('vision')) : Promise.resolve(null)
-  const [claude, ttsR, repR, stock, llmLocal, visionLocal] = await Promise.all([claudeP, ttsP, repP, stockP, llmLocalP, visionLocalP])
+  const [claude, ttsR, repR, sdR, stock, llmLocal, visionLocal] = await Promise.all([claudeP, ttsP, repP, sdP, stockP, llmLocalP, visionLocalP])
 
   // ── Claude / LLM ──
   const claudeOk = Boolean(claude?.ok)
@@ -204,6 +217,7 @@ export async function checkAiHealth(d: HealthDeps): Promise<AiHealth> {
 
   // ── giọng đọc, footage ──
   add('tts', 'Giọng đọc AI', ttsR.state, ttsR.message)
+  if (sdR) add('seedance', 'Video AI (Seedance)', sdR.state, sdR.message)
   if (repR) add('replicate', 'Video AI (Replicate)', repR.state, repR.message)
   for (const s of stock) add(s.id, s.label, s.state, s.message)
 
@@ -224,12 +238,12 @@ export async function checkAiHealth(d: HealthDeps): Promise<AiHealth> {
       noTimings && !(asrOk && a.type === 'whisper-cpp') && found ? 'asr-whisper' : undefined,
     )
   link('asr', 'brain', 'whisper → nghe lời trong clip (chọn lần quay, phụ đề, Edit theo mẫu)', asrOk ? 'ok' : 'warn', asrOk ? 'Bộ não nghe lời host trong từng clip để chọn lần quay đúng câu' : 'Chưa nối → chọn lần quay theo khoảng lặng, không biết host nói gì', !asrOk && found ? 'asr-whisper' : undefined)
-  const footageOn = [repR?.state === 'ok' ? 'Replicate' : '', ...stock.filter((s) => s.state === 'ok').map((s) => s.label)].filter(Boolean)
+  const footageOn = [sdR?.state === 'ok' ? 'Seedance' : '', repR?.state === 'ok' ? 'Replicate' : '', ...stock.filter((s) => s.state === 'ok').map((s) => s.label)].filter(Boolean)
   link(
     'footage',
     'brain',
     `Bộ não → ${footageOn.length ? footageOn.join(', ') : 'nguồn footage'} (lấp cảnh thiếu B-roll)`,
-    footageOn.length ? 'ok' : rep?.enabled || P.footage.pexels.enabled ? 'error' : 'off',
+    footageOn.length ? 'ok' : sd?.enabled || rep?.enabled || P.footage.pexels.enabled ? 'error' : 'off',
     footageOn.length ? `Cảnh thiếu hình → ${brainOk ? 'Claude viết mô tả hình → ' : ''}${footageOn[0]} tạo / tìm footage lấp vào (bật «Tự tạo/tìm footage» trong hộp Dựng)` : 'Chưa có nguồn footage nào chạy được → cảnh thiếu B-roll để trống / dùng lại hình khác',
   )
   return { items, links, checkedAt: new Date().toISOString() }

@@ -109,7 +109,11 @@ function toCopyAnalysis(a: SampleAnalysis, beatDriven: boolean): CopyStyleAnalys
   }
 }
 
-/** Kiểu chữ chi tiết theo phân tích (đè lên kiểu chữ mà buildCopiedStyle đã chép) */
+/** số hữu hạn (phân tích cũ trong cache có thể thiếu trường mới) */
+const fin = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null)
+const hexOr = (v: unknown): string | null => (typeof v === 'string' && HEX_RE.test(v.trim()) ? v.trim().toUpperCase() : null)
+
+/** Kiểu chữ chi tiết theo phân tích (đè lên kiểu chữ mà buildCopiedStyle đã chép) — GIỮ đủ khối nền, viền, bóng lệch đo được */
 export function refineTextStyle(dst: TextStyle, t: SampleTextLook): TextStyle {
   const f = fontById(t.fontId)
   const out: TextStyle = { ...dst }
@@ -120,11 +124,29 @@ export function refineTextStyle(dst: TextStyle, t: SampleTextLook): TextStyle {
   out.letterSpacing = SPACING[t.letterSpacing]
   out.uppercase = t.uppercase
   out.color = hex(t.color, '#FFFFFF')
+  if (t.align === 'left' || t.align === 'center' || t.align === 'right') out.align = t.align
   if (t.strokeWidth > 0) out.stroke = { color: hex(t.strokeColor, '#000000'), width: clamp(Math.round(t.strokeWidth), 1, 16) }
   else delete out.stroke
-  if (t.boxColor) out.background = { color: hex(t.boxColor, '#000000'), padding: 14, radius: clamp(Math.round(t.boxRadius), 0, 60) }
-  else delete out.background
-  if (t.shadow) out.shadow = { color: '#000000AA', blur: 8, offsetX: 0, offsetY: 3 }
+  const pad = fin(t.boxPadding)
+  if (t.boxColor) {
+    const padding = pad != null && pad > 0 ? clamp(Math.round(pad), 4, 90) : 14
+    const bw = fin(t.boxBorderWidth) ?? 0
+    const bc = hexOr(t.boxBorderColor)
+    const off = fin(t.boxShadowOffset) ?? 0
+    const blur = fin(t.boxShadowBlur) ?? 0
+    const sc = hexOr(t.boxShadowColor)
+    out.background = {
+      color: hex(t.boxColor, '#000000'),
+      padding,
+      radius: clamp(Math.round(t.boxRadius), 0, 60),
+      ...(bw > 0 && bc ? { border: { color: bc, width: clamp(Math.round(bw), 1, 30) } } : {}),
+      ...(sc && (off > 0 || blur > 0) ? { shadow: { color: sc, blur: clamp(Math.round(blur), 0, 40), offsetX: clamp(Math.round(off), 0, 60), offsetY: clamp(Math.round(off), 0, 60) } } : {}),
+    }
+  } else delete out.background
+  const wf = fin(t.widthFrac)
+  if (wf != null && wf > 0) out.maxWidth = r2(clamp(wf - (out.background ? (2 * out.background.padding) / 1080 : 0), 0.2, 0.95))
+  const tsc = hexOr(t.textShadowColor)
+  if (t.shadow) out.shadow = tsc ? { color: tsc, blur: 6, offsetX: 0, offsetY: 3 } : { color: '#000000AA', blur: 8, offsetX: 0, offsetY: 3 }
   else delete out.shadow
   // karaoke = tô dần từng từ theo lời; từ khoá = vài từ (số, giá, ngày) đổi màu → chọn từ lúc áp lên chữ thật
   if (t.highlight === 'karaoke') out.highlight = { color: hex(t.highlightColor, '#FFE600') }
@@ -132,6 +154,55 @@ export function refineTextStyle(dst: TextStyle, t: SampleTextLook): TextStyle {
   if (t.highlight === 'keywords' && t.highlightColor) out.emphasis = { words: [], color: hex(t.highlightColor, '#FFE600') }
   else delete out.emphasis
   return out
+}
+
+/** Nhãn nhỏ dính trên khối chữ (vd «CHẤN ĐỘNG»): cùng phông, ~55% cỡ, khối nền riêng, viền mảnh hơn */
+export function kickerStyle(main: TextStyle, t: SampleTextLook): TextStyle | null {
+  const text = typeof t.kickerText === 'string' ? t.kickerText.trim() : ''
+  if (!text) return null
+  const bg = main.background
+  const box = hexOr(t.kickerBoxColor)
+  const st: TextStyle = {
+    ...main,
+    fontSize: Math.max(28, Math.round(main.fontSize * 0.55)),
+    fontWeight: Math.max(main.fontWeight, 800),
+    uppercase: true,
+    color: hexOr(t.kickerColor) ?? (box ? '#FFFFFF' : main.color),
+    maxWidth: 0.8,
+    align: 'center',
+  }
+  delete st.highlight
+  delete st.emphasis
+  delete st.stroke
+  if (box)
+    st.background = {
+      color: box,
+      padding: 12,
+      radius: Math.min(14, bg?.radius ?? 10),
+      ...(bg?.border ? { border: { color: bg.border.color, width: Math.max(2, Math.round(bg.border.width * 0.6)) } } : {}),
+      ...(bg?.shadow ? { shadow: { ...bg.shadow, offsetX: Math.round(bg.shadow.offsetX / 2), offsetY: Math.round(bg.shadow.offsetY / 2) } } : {}),
+    }
+  else delete st.background
+  return st
+}
+
+/** Bố cục + thời điểm + khuôn chữ của một ô chữ (chỉ khi phân tích có số đo — phân tích cũ trả {}) */
+export function slotExtras(t: SampleTextLook, style: TextStyle): Pick<SampleText, 'layout' | 'timing' | 'lines' | 'wordsPerLine' | 'example' | 'kicker'> {
+  const y = fin(t.y)
+  const x = fin(t.x)
+  const lines = fin(t.lines)
+  const wpl = fin(t.wordsPerLine)
+  const ex = typeof t.example === 'string' ? t.example.trim().slice(0, 200) : ''
+  const timing = ['hook', 'video', 'scene', 'end', 'speech'].includes(t.timing as string) ? t.timing : undefined
+  const k = kickerStyle(style, t)
+  return {
+    ...(y != null && y > 0 && y < 1 ? { layout: { x: r2(clamp(x ?? 0.5, 0.1, 0.9)), y: r2(clamp(y, 0.03, 0.97)), maxWidth: style.maxWidth, align: style.align } } : {}),
+    ...(timing ? { timing } : {}),
+    ...(lines != null && lines >= 1 ? { lines: clamp(Math.round(lines), 1, 8) } : {}),
+    ...(wpl != null && wpl >= 1 ? { wordsPerLine: clamp(Math.round(wpl), 1, 20) } : {}),
+    ...(ex ? { example: ex } : {}),
+    ...(k ? { kicker: { text: t.kickerText.trim().slice(0, 40), style: k } } : {}),
+  }
 }
 
 const bundledFamily = (name: string): string | undefined => FONT_CATALOG.find((f) => f.family.toLowerCase() === name.trim().toLowerCase())?.family
@@ -183,6 +254,13 @@ export function buildSampleStyle(base: EditingStyle, input: SampleBuildInput): {
     durationSec,
   })
   s.name = `Mẫu: ${input.name}`.slice(0, 60)
+  // tỉ lệ theo clip mẫu (không kế thừa kiểu edit nền): mẫu dọc → dựng dọc 9:16
+  const tall = input.clips.filter((c) => c.facts.height > c.facts.width && c.facts.width > 0).length
+  const wide = input.clips.filter((c) => c.facts.width > c.facts.height && c.facts.height > 0).length
+  if (tall !== wide) {
+    s.format = { ...s.format, preferredAspect: tall > wide ? '9:16' : '16:9' }
+    changes.push(`Tỉ lệ: ${tall > wide ? 'dọc 9:16' : 'ngang 16:9'} như mẫu`)
+  }
   if (a?.summary) s.description = a.summary
   else if (input.prompt) s.description = input.prompt.slice(0, 200)
 
@@ -218,6 +296,7 @@ export function buildSampleStyle(base: EditingStyle, input: SampleBuildInput): {
         highlight: t.highlight,
         ...(t.holdSec > 0 ? { holdSec: r2(clamp(t.holdSec, 0.3, 20)) } : {}),
         note: t.note,
+        ...slotExtras(t, style),
       })
       changes.push(`${t.role === 'subtitle' ? 'Phụ đề' : t.role === 'title' ? 'Tít' : 'Chú thích'}: ${t.fontSeen || fontById(t.fontId)?.label || t.fontId}${wpc ? `, ${wpc.min}–${wpc.max} chữ / lần` : ''}, hiện «${t.animIn}» ${animInSec}s`)
     }
@@ -337,6 +416,7 @@ export function buildSampleStyle(base: EditingStyle, input: SampleBuildInput): {
     zoom: a ? a.zoom : { punchIn: false, slowZoom: s.effects.kenBurnsOnVideo, shake: false },
     color: { stats: colorStats, look: s.effects.colorLook ?? 'none' },
     loudnessLufs: median(audios.map((x) => x.lufs).filter((x): x is number => x != null)),
+    ...(audios.length ? { speechRatio: r2(clamp(median(audios.map((x) => x.speechRatio)) ?? 0, 0, 1)) } : {}),
     assets,
     costUsd: r2(input.costUsd * 100) / 100,
   }

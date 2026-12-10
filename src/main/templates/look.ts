@@ -36,3 +36,43 @@ export function gossipStyle(style: EditingStyle, brand: BrandKit | null): Editin
     },
   }
 }
+
+/**
+ * PHỤ ĐỀ NHỎ GỌN (Mẫu nhanh 0.9, mặc định): chữ thường đậm vừa, trắng viền đen mảnh, tối đa 2 dòng, không nằm giữa
+ * khung — đáy phụ đề sát mép an toàn chung của TikTok / Shorts / Reels (compile dùng `subtitleSafeY`), bề rộng chừa cột
+ * nút bên phải. Từ đang nói tô vàng nhạt (karaoke) cho dễ theo.
+ */
+export function smallSubStyle(style: EditingStyle, brand: BrandKit | null): EditingStyle {
+  const subs = style.text.subtitles
+  return {
+    ...style,
+    text: {
+      ...style.text,
+      subtitles: {
+        ...subs,
+        enabled: true,
+        maxCharsPerLine: 30,
+        maxLines: 2,
+        position: 'bottom',
+        safeBottom: true,
+        animation: 'fade',
+        wordsPerChunk: undefined,
+        style: {
+          ...subs.style,
+          fontFamily: brand ? subs.style.fontFamily : fontCssById('be-vietnam-pro'),
+          fontWeight: 700,
+          fontSize: 46,
+          lineHeight: 1.2,
+          uppercase: false,
+          align: 'center',
+          maxWidth: 0.74,
+          color: '#FFFFFF',
+          stroke: { color: '#000000', width: 4 },
+          shadow: { color: 'rgba(0,0,0,0.5)', blur: 6, offsetX: 0, offsetY: 2 },
+          background: undefined,
+          highlight: { color: '#FFE14D' },
+        },
+      },
+    },
+  }
+}

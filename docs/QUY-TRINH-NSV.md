@@ -107,7 +107,7 @@ Phải chọn (hoặc **Tạo dự án chuẩn…**) thư mục dự án ở đ�
 
 ### Ghi nhanh trong hộp Dựng (không cần file kịch bản)
 
-Video ngắn, cần làm nhanh: mở **Dựng bằng AI** → chọn thư mục dự án → ở mục **Kịch bản** bấm **Ghi nhanh**, rồi gõ thẳng:
+Video ngắn, cần làm nhanh: mở **Dựng video AI** → tab **Từ thư mục dự án** → chọn thư mục dự án → ở mục **Kịch bản** bấm **Ghi nhanh**, rồi gõ thẳng:
 
 ```
 Chấn động! Vừa mở hộp quà, cả nhà đứng hình vì thứ bốc khói bên trong.
@@ -160,7 +160,7 @@ Chữ: GIÁ: 2.490K → 1.290K
 - **Không có Claude**: bộ não offline vẫn tự chọn lần quay, B-roll, chữ, nhạc, màu — chất lượng thấp hơn một chút.
 - **Học theo clip mẫu** (`07_Clip-mau`): học nhịp cắt (độ dài B-roll) và khớp màu theo mẫu.
 
-**Các bước trong app:** Dựng bằng AI → *Thư mục dự án* → chọn thư mục → xem thẻ **AI hiểu được** (số cảnh, câu thoại, file quay, file voice, **nguồn tiếng dự kiến**: bao nhiêu câu host / voice / tự động, bao nhiêu câu đã có voice AI; lỗi kịch bản, chi phí ước tính) → bật/tắt **Câu chưa có tiếng → AI đọc** và chọn giọng → **Dựng tự động**. Đi từ trang Kịch bản & Voice (nút *Dựng video*) thì thư mục và kịch bản đã chọn sẵn.
+**Các bước trong app:** Dựng video AI → tab *Từ thư mục dự án* → chọn thư mục → xem thẻ **AI hiểu được** (số cảnh, câu thoại, file quay, file voice, **nguồn tiếng dự kiến**: bao nhiêu câu host / voice / tự động, bao nhiêu câu đã có voice AI; lỗi kịch bản, chi phí ước tính) → bật/tắt **Câu chưa có tiếng → AI đọc** và chọn giọng → **Dựng tự động**. Đi từ trang Kịch bản & Voice (nút *Dựng video*) thì thư mục và kịch bản đã chọn sẵn.
 
 ---
 
@@ -202,7 +202,7 @@ Bảng Thuộc tính chỉ hiện tóm tắt màu và nút **Chỉnh màu → m�
 
 Dùng khi có một thư mục clip / ảnh (**không cần kịch bản**) và cần nhiều video ngắn kiểu tin nóng thật nhanh.
 
-**Mở:** thẻ **Mẫu nhanh ⚡** ở trang chủ, hoặc *Dựng bằng AI* → **Mẫu nhanh ⚡**. Chọn kiểu edit **Thời sự** (Beauty, Hàng loạt sắp có).
+**Mở:** trang chủ → thẻ **Dựng video AI** → tab **Mẫu nhanh ⚡** (hoặc nút *Dựng video AI* trên thanh trên). Chọn kiểu edit **Thời sự** (Beauty, Hàng loạt sắp có).
 
 | Mục | Điền gì |
 |---|---|

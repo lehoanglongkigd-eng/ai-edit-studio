@@ -137,3 +137,28 @@ export function fitIntoSafe(zone: SafeZone, box: FracRect, margin = 0.01): { wid
 export function coveredOn(zones: SafeZone[], box: FracRect): { zone: SafeZone; by: string[] }[] {
   return zones.map((zone) => ({ zone, by: coveredBy(zone, box) })).filter((x) => x.by.length)
 }
+
+/** khung an toàn CHUNG của mọi nền tảng cùng tỉ lệ (giao các khung an toàn) — chữ nằm trong đây thì không nền tảng nào che */
+export function commonSafe(aspect: AspectRatio): FracRect {
+  const zs = zonesFor(aspect)
+  const x0 = Math.max(...zs.map((z) => z.safe.x))
+  const y0 = Math.max(...zs.map((z) => z.safe.y))
+  const x1 = Math.min(...zs.map((z) => z.safe.x + z.safe.w))
+  const y1 = Math.min(...zs.map((z) => z.safe.y + z.safe.h))
+  return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 }
+}
+
+/** mép dưới an toàn cho phụ đề (tỉ lệ khung) — dưới mép này là tên kênh / mô tả / thanh điều khiển */
+export const subtitleSafeBottom = (aspect: AspectRatio): number => {
+  const s = commonSafe(aspect)
+  return s.y + s.h
+}
+
+/**
+ * Tâm dọc phụ đề «gần đáy nhưng trong vùng an toàn»: đáy khối chữ (cao `blockH`, tỉ lệ khung) nằm ngay trên mép an toàn
+ * thấp nhất của các nền tảng, chừa lề `margin`. Không bao giờ lên quá giữa khung.
+ */
+export function subtitleSafeY(aspect: AspectRatio, blockH: number, margin = 0.012): number {
+  const y = subtitleSafeBottom(aspect) - margin - blockH / 2
+  return Math.round(Math.max(0.55, y) * 10000) / 10000
+}

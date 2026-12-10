@@ -12,6 +12,7 @@ import { sec } from '../time'
 import { createTextClip, defaultTextStyle } from '../timeline/factory'
 import { formatVnd } from '../timeline/render-model'
 import type { Graphic } from './edl'
+import { commonSafe } from '../safe-zones'
 import { NO_STROKE } from './text-presets'
 
 export { formatVnd }
@@ -126,6 +127,55 @@ function style(ar: AspectRatio, kind: TextKind, patch: Partial<TextStyle>): Text
   return out
 }
 
+/** màu cố định của box tin tức (theo mẫu kênh tin nóng — không đổi theo Brand kit để giữ đúng kiểu) */
+export const NEWSBOX = { red: '#E3121B', ink: '#111111', paper: '#FFFFFF' } as const
+
+/**
+ * Cỡ chữ lớn nhất để tít box tin tức nằm gọn trong `maxLines` dòng (ước lượng ngắt dòng theo từ, in hoa đậm ≈ 0,6 cỡ chữ
+ * mỗi ký tự). Hàm thuần — test kiểm tra tít dài không vượt 4 dòng.
+ */
+export function fitNewsbox(text: string, ar: AspectRatio, maxLines = 4): { fontSize: number; lines: number } {
+  const v = ar === '9:16'
+  // biên an toàn 4%: ước lượng hụt → bộ vẽ xuống thêm dòng → hộp cao hơn dự tính → nhãn đè chữ dòng đầu
+  const innerW = ((v ? 0.8 : 0.56) * (v ? 1080 : 1920) - 2 * (v ? 34 : 30)) * 0.96
+  const words = text.trim().toUpperCase().split(/\s+/).filter(Boolean)
+  const SPACE = capEm(' ')
+  const wrap = (size: number): number => {
+    let lines = 1
+    let cur = 0
+    for (const w of words) {
+      const ww = wordEm(w) * size
+      const add = cur ? SPACE * size + ww : ww
+      if (cur && cur + add > innerW) {
+        lines++
+        cur = ww
+      } else cur += add
+    }
+    return lines
+  }
+  const big = v ? 92 : 80
+  const small = v ? 46 : 40
+  for (let size = big; size >= small; size -= 2) {
+    const lines = wrap(size)
+    if (lines <= maxLines) return { fontSize: size, lines }
+  }
+  return { fontSize: small, lines: wrap(small) }
+}
+
+/**
+ * Bề rộng ước lượng (em) của chữ IN HOA nét đậm (900): chữ rộng (M, W) / hẹp (I, 1, dấu câu) / còn lại.
+ * Đếm ký tự đều nhau (0,6 em) đoán hụt dòng có chữ rộng («SHOWROOM») → tít 4 dòng thành 5 khi vẽ thật.
+ */
+export function capEm(ch: string): number {
+  const b = ch.normalize('NFD')[0] ?? ch
+  if (b === ' ') return 0.28
+  if (b === 'M' || b === 'W') return 0.98
+  if ('IJ1!.,:;\'"|()[]'.includes(b)) return 0.34
+  if (/[0-9]/.test(b)) return 0.64
+  return 0.74
+}
+const wordEm = (w: string): number => [...w].reduce((s, c) => s + capEm(c), 0)
+
 /** Cỡ chữ theo độ dài (chữ dài → nhỏ lại để không quá 2–3 dòng) */
 const sizeFor = (text: string, big: number, mid: number, small: number): number => (text.length <= 16 ? big : text.length <= 32 ? mid : small)
 
@@ -215,6 +265,8 @@ export function graphicLabel(g: Graphic): string {
       return `Tít "${short(g.title)}"`
     case 'newscard':
       return `Khung tít${g.kicker ? ` ${g.kicker.trim()}` : ''} "${short(g.headline)}"`
+    case 'newsbox':
+      return `Box tin tức${g.kicker ? ` ${g.kicker.trim()}` : ''} "${short(g.headline)}"`
     case 'punch':
       return `Chữ "${short([g.line1, g.line2].filter(Boolean).join(' / '))}"`
   }
@@ -487,6 +539,57 @@ export function buildGraphic(g: Graphic, ctx: GraphicContext): TextClip[] {
       // hộp tít trước, nhãn sau → nhãn vẽ đè lên viền hộp
       const order = rows.map((r, i) => ({ r, y: ys[i] })).sort((a, b) => (a.r.key === 'head' ? -1 : b.r.key === 'head' ? 1 : 0))
       for (const { r, y } of order) parts.push({ text: r.text, kind: 'caption', style: st[r.key], y, delay: r.key === 'kicker' ? sec(0.12) : 0, animIn: POP() })
+      break
+    }
+    case 'newsbox': {
+      // box tin tức cố định (ảnh mẫu kênh tin nóng): nhãn chữ đỏ nền trắng đè mép trên; hộp trắng bo góc viền đen dày,
+      // bóng đỏ lệch không mờ; tít đỏ in hoa viền trắng 3–4 dòng, tự thu cỡ cho vừa. Cả cụm luôn nằm trong khung an toàn chung.
+      const headline = g.headline.trim()
+      const kicker = g.kicker?.trim()
+      const v = ar === '9:16'
+      const fit = fitNewsbox(headline, ar)
+      const pad = v ? 34 : 30
+      const head = style(ar, 'caption', {
+        fontFamily: L.head,
+        fontWeight: 900,
+        fontSize: fit.fontSize,
+        lineHeight: 1.1,
+        uppercase: true,
+        align: 'center',
+        color: NEWSBOX.red,
+        stroke: { color: NEWSBOX.paper, width: 3 },
+        shadow: undefined,
+        maxWidth: v ? 0.8 : 0.56,
+        // khoá đúng số dòng đã dàn: chữ vẽ thật dài hơn ước lượng thì thu cỡ, hộp không cao thêm → nhãn không đè chữ
+        maxLines: fit.lines,
+        background: { color: NEWSBOX.paper, padding: pad, radius: 28, border: { color: NEWSBOX.ink, width: 8 }, shadow: { color: NEWSBOX.red, blur: 0, offsetX: 14, offsetY: 14 } },
+      })
+      const kick = style(ar, 'caption', {
+        fontFamily: L.head,
+        fontWeight: 900,
+        fontSize: v ? 50 : 42,
+        lineHeight: 1.05,
+        uppercase: true,
+        letterSpacing: 1,
+        align: 'center',
+        color: NEWSBOX.red,
+        stroke: NO_STROKE,
+        shadow: undefined,
+        maxWidth: v ? 0.64 : 0.44,
+        background: { color: NEWSBOX.paper, padding: 14, radius: 14, border: { color: NEWSBOX.ink, width: 5 }, shadow: { color: NEWSBOX.red, blur: 0, offsetX: 7, offsetY: 7 } },
+      })
+      const hH = fit.fontSize * 1.1 * fit.lines + pad * 2 + 8
+      const kH = kicker ? blockH(kick) : 0
+      const overlap = kicker ? Math.round(Math.min(kH * 0.45, pad * 0.8)) : 0
+      // tâm cả cụm theo ô, rồi kéo vào khung an toàn chung (TikTok / Shorts / Reels / FB cùng không che)
+      const safe = commonSafe(ar)
+      const total = dy(ar, kH - overlap + hH + 14)
+      const top0 = Math.min(Math.max(y0 - total / 2, safe.y + 0.005), safe.y + safe.h - total - 0.005)
+      const kickY = top0 + dy(ar, kH / 2)
+      const headY = top0 + dy(ar, kH - overlap + hH / 2)
+      // hộp trước, nhãn sau → nhãn vẽ đè lên viền hộp
+      parts.push({ text: headline, kind: 'caption', style: head, y: headY, animIn: POP() })
+      if (kicker) parts.push({ text: kicker, kind: 'caption', style: kick, y: kickY, delay: sec(0.12), animIn: POP() })
       break
     }
     case 'punch': {

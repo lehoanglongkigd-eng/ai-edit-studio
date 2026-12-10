@@ -341,6 +341,8 @@ export const TextStyleSchema = z.object({
   letterSpacing: z.number(),
   /** Bề rộng tối đa trước khi xuống dòng, tỉ lệ theo chiều rộng khung hình */
   maxWidth: z.number().min(0.1).max(1),
+  /** (0.9) số dòng tối đa — chữ dài hơn thì bộ vẽ tự thu cỡ (đo chữ thật, tối đa còn 55%) */
+  maxLines: z.number().int().min(1).max(12).optional(),
   uppercase: z.boolean(),
   stroke: z.object({ color: z.string(), width: z.number().min(0) }).optional(),
   shadow: z
@@ -515,6 +517,8 @@ export const AssetEyeSchema = z.object({
   subject: z.array(z.number()).length(4).optional(),
   /** true = có phân tích hình bằng Apple Vision; false = chỉ tiếng nói/điểm cắt */
   native: z.boolean(),
+  /** (0.9) clip quay nghiêng (cờ xoay sai): góc cần xoay để đứng thẳng, độ, dương = theo chiều kim đồng hồ */
+  upright: z.union([z.literal(90), z.literal(-90), z.literal(180)]).optional(),
 })
 
 export const AssetSchema = z.object({

@@ -5,10 +5,12 @@ dự án lên **Timeline đa track kiểu CapCut** để chỉnh hậu kỳ.
 
 - **Kiểu edit** dạy được & học dần (từ dự án bạn đã sửa, từ video tham chiếu, từ file quy tắc) — nhớ cả **những chỗ bạn sửa bản AI** (ví dụ few-shot + từ điển sửa phụ đề) để lần sau dựng đúng ý hơn.
 - **AI dựng toàn bộ video**: chia phân cảnh, đọc chỉ dẫn `[FOOTAGE: …]`, **AI thị giác xem media**, chọn **đoạn đẹp** trong video dài, căn voice, khớp media, **tự tạo & chèn footage**, phụ đề, nhạc nền (tự hạ khi có lời), **cắt theo nhịp nhạc**, chuyển cảnh.
+- **Dựng video AI** (một hộp, 4 tab): **Mẫu nhanh** (dựng hàng loạt MP4 từ thư mục, box tin tức cố định, ghi chú khi dựng), **Edit theo mẫu** (học y chang clip mẫu — box chữ, vị trí, nhạc, SFX, nhịp — rồi dựng chủ đề mới bạn nhập), **Từ thư mục dự án**, **Viết kịch bản & voice**.
+- **Thumbnail khi xuất**: Claude chọn khung hình theo ghi chú, AI vẽ lại không chữ, app dán tít đúng dấu → `_thumb.jpg` cạnh video.
 - **Dựng lại 1 phân cảnh** bằng AI (chuột phải làn phân cảnh) — giữ nguyên clip bạn đã chỉnh tay, bấm lại để ra phương án khác.
 - **Voice từ video tự quay**: thả video/ghi âm vào mục Voice → tự nhận diện, tách giọng, lọc ồn AI (RNNoise), cân âm lượng, rút khoảng lặng dài.
 - **A-roll người nói**: dùng luôn hình trong video tự quay làm cảnh chính — cắt lặng đồng bộ hình + tiếng, zoom xen kẽ ở chỗ cắt, B-roll tự phủ lên theo kịch bản.
-- **41 phông tiếng Việt**, **30 chuyển cảnh**, **14 hiệu ứng** (hạt phim, viền điện ảnh, VHS, rung máy…) — kiểu edit tự chọn & xen kẽ; AI tự tạo **footage video** khi cảnh cần chuyển động (Replicate: Wan 2.2/Kling/Veo/Seedance).
+- **41 phông tiếng Việt**, **30 chuyển cảnh**, **14 hiệu ứng** (hạt phim, viền điện ảnh, VHS, rung máy…) — kiểu edit tự chọn & xen kẽ; AI tự tạo **footage video** khi cảnh cần chuyển động (**Seedance qua BytePlus ModelArk hoặc Seevio**, hoặc Replicate: Wan 2.2/Kling/Veo/Seedance).
 - **Chỉnh sửa như CapCut**: tách/cắt/kéo, nam châm, Undo/Redo, **menu chuột phải** (nhân bản, tách âm thanh, đóng băng khung…), **keyframe** (vị trí, thu phóng, xoay, độ đục, đường cong âm lượng), chữ **bật nảy / đánh máy / karaoke**, 14 kiểu chuyển cảnh; đổi voice → **tự căn nhịp** các phần liên quan.
 - **An toàn dữ liệu**: tự lưu bản khôi phục, hỏi trước khi đóng khi chưa lưu, phát hiện & **tìm lại media bị thiếu**.
 - **16:9 (YouTube) & 9:16 (TikTok/Reels/Shorts)**, thời lượng **theo voice/kịch bản** — không giới hạn cứng.
@@ -125,9 +127,9 @@ Mẹo: đặt tên file/thư mục media có nghĩa (`bien-hoang-hon.mp4`, `nhac
 | Xem & mô tả media | LM Studio / Ollama (model có thị giác) | Claude vision | Tên file, thư mục |
 | Căn lời với voice | whisper.cpp | `/audio/transcriptions` | Dò khoảng lặng bằng FFmpeg |
 | Giọng đọc | Giọng của máy (macOS `say`, Windows SAPI) | **FPT.AI** (giọng Việt), **ElevenLabs** (có mốc từ cho karaoke), `/audio/speech` | Ước lượng thời lượng |
-| Footage | **ComfyUI API** (workflow ảnh/video), lệnh tuỳ chỉnh (SDXL, Wan…) | Pexels, **Pixabay**, `/images/generations` | Khung tạm (đánh dấu cần thay) |
+| Footage | **ComfyUI API** (workflow ảnh/video), lệnh tuỳ chỉnh (SDXL, Wan…) | Pexels, **Pixabay**, OpenAI **gpt-image-2** (`/images/generations`, `/images/edits` cho thumbnail) | Khung tạm (đánh dấu cần thay) |
 | Đoạn đẹp, nhịp nhạc, lọc ồn giọng | FFmpeg + RNNoise (luôn có) | — | — |
-| Video AI cho cảnh thiếu hình | ComfyUI (Wan 2.2, LTX…) | **Replicate** (Wan 2.2, Seedance, Kling, Veo — tính phí, giới hạn clip/lần) | Ảnh AI / khung tạm |
+| Video AI cho cảnh thiếu hình | ComfyUI (Wan 2.2, LTX…) | **Seedance (BytePlus ModelArk hoặc Seevio)**, **Replicate** (Wan 2.2, Seedance, Kling, Veo) — tính phí, giới hạn cảnh/lần | Ảnh AI / khung tạm |
 | Tách giọng khỏi nhạc nền | audio-separator / Demucs (cài riêng, gọi qua lệnh) | — | Chỉ lọc ồn |
 
 **Giọng Việt miễn phí trên máy, nhân bản giọng của bạn**: [VieNeu-TTS](https://github.com/pnnbao97/VieNeu-TTS) (Apache-2.0) có server tương thích OpenAI → Cài đặt AI → TTS "Tương thích OpenAI", địa chỉ `http://127.0.0.1:8000/v1`.

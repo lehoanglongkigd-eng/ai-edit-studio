@@ -52,6 +52,20 @@ export const SampleTextSchema = z.object({
   holdSec: z.number().min(0).max(20).optional(),
   /** mô tả ngắn để hiện ở màn xem lại */
   note: z.string(),
+  // ── 0.9: ô chữ chép y chang (không có ở mẫu 0.8 → áp theo kiểu cũ) ──
+  /** vị trí đo được trong mẫu: tâm khối chữ (tỉ lệ khung) + bề rộng tối đa + canh lề */
+  layout: z
+    .object({ x: z.number().min(0).max(1), y: z.number().min(0).max(1), maxWidth: z.number().min(0.1).max(1), align: z.enum(['left', 'center', 'right']) })
+    .optional(),
+  /** hiện lúc nào: hook = đầu video · video = giữ suốt video · scene = mỗi đoạn · end = cuối video · speech = theo lời */
+  timing: z.enum(['hook', 'video', 'scene', 'end', 'speech']).optional(),
+  /** số dòng thường thấy + số chữ mỗi dòng (để Claude viết đúng độ dài) */
+  lines: z.number().int().min(1).max(8).optional(),
+  wordsPerLine: z.number().int().min(1).max(20).optional(),
+  /** chữ thấy trong mẫu (tham khảo giọng văn / độ dài) */
+  example: z.string().max(200).optional(),
+  /** nhãn nhỏ dính trên khối chữ (vd «CHẤN ĐỘNG») */
+  kicker: z.object({ text: z.string().max(40), style: TextStyleSchema }).optional(),
 })
 
 export const SfxTriggerSchema = z.enum(['cut', 'title-in', 'subtitle-in', 'number', 'emphasis', 'video-start', 'before-drop', 'drop', 'end', 'beat'])
@@ -159,6 +173,8 @@ export const SampleProfileSchema = z.object({
   color: z.object({ stats: SampleColorStatsSchema.nullable(), look: z.string() }),
   /** độ to toàn bài (LUFS) */
   loudnessLufs: z.number().nullable(),
+  /** 0.9 — tỉ lệ thời lượng có lời nói trong mẫu (0..1; không đo được → bỏ trống) */
+  speechRatio: z.number().min(0).max(1).optional(),
   assets: z.array(AssetNeedSchema),
   /** chi phí Claude đã dùng (USD) */
   costUsd: z.number().min(0),

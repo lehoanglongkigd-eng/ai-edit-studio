@@ -14,6 +14,7 @@ import type { TranscriptChunk } from '@shared/brain/media-index'
 import { foldText } from '@shared/music-mood'
 import type { Highlight } from '../ai/montage-plan'
 import { claudeClient, type UsageMeter } from '../brain/claude/client'
+import { textSimilarity } from '../brain/index/asr-guard'
 
 export interface BrainClaude {
   apiKey: string
@@ -43,6 +44,8 @@ export interface SpeechSeg {
   out: number
   /** lời trong đoạn (theo whisper) */
   text: string
+  /** (0.9) lời hiện trên phụ đề — Claude đã sửa chữ máy nghe sai («siêu xeo» → «siêu sale»); không có = dùng `text` */
+  shown?: string
   why?: string
   /** chữ tóm ý (dòng 1 trắng, dòng 2 nhấn màu) */
   caption?: { line1: string; line2?: string }
@@ -76,6 +79,8 @@ export interface PickSpeechInput {
   captions: boolean
   clips: SpeechClip[]
   topic?: string
+  /** ghi chú khi dựng của người dùng */
+  notes?: string
 }
 
 export interface PickOptions {
@@ -170,7 +175,60 @@ export function alignQuote(clip: SpeechClip, a: number, b: number, quote: string
 const total = (segs: SpeechSeg[]): number => r2(segs.reduce((a, s) => a + (s.out - s.in), 0))
 
 /** Kiểm tra + sửa một cách cắt Claude trả về */
-export function cleanCut(raw: { clip: string; from: number; to: number; say?: string; why?: string; line1?: string; line2?: string }[], clips: SpeechClip[], targetSec: number, captions: boolean, warn: (m: string) => void): SpeechCut {
+const takeWords = (t: string): string[] => foldText(t).split(/[^a-z0-9]+/).filter(Boolean)
+
+/**
+ * Bỏ lần quay lặp / nói vấp (hàm thuần): clip quay nhiều lần cùng một câu → đoạn mà ≥ 70% chữ đã nằm trong một đoạn
+ * khác DÀI hơn (và mọi con số của nó đều có ở đoạn kia) là câu nói lại / câu vấp → giữ đoạn trọn nhất.
+ * Đoạn < 3 chữ không xét (dễ trùng ngẫu nhiên); câu chỉ khác con số (900K / 700K) là hai ý khác nhau → giữ cả hai.
+ */
+export function dropRepeatedTakes<T extends { text: string }>(segs: T[]): { kept: T[]; dropped: number } {
+  const words = segs.map((s) => takeWords(s.text))
+  const drop = new Set<number>()
+  for (let i = 0; i < segs.length; i++) {
+    const a = words[i]
+    if (a.length < 3) continue
+    for (let j = 0; j < segs.length; j++) {
+      const b = words[j]
+      if (i === j || drop.has(j) || !(b.length > a.length || (b.length === a.length && j < i))) continue
+      const bag = new Map<string, number>()
+      for (const w of b) bag.set(w, (bag.get(w) ?? 0) + 1)
+      let hit = 0
+      let numsOk = true
+      for (const w of a) {
+        const n = bag.get(w) ?? 0
+        if (n > 0) {
+          hit++
+          bag.set(w, n - 1)
+        } else if (/\d/.test(w)) numsOk = false
+      }
+      if (numsOk && hit / a.length >= 0.7) {
+        drop.add(i)
+        break
+      }
+    }
+  }
+  return { kept: segs.filter((_, i) => !drop.has(i)), dropped: drop.size }
+}
+
+/**
+ * Nhận bản sửa chính tả của Claude cho phụ đề (hàm thuần) — chỉ khi đúng là sửa chữ nghe sai, không viết lại câu:
+ * số chữ gần như cũ (±25%), vẫn giống lời nghe (bỏ dấu so ≥ 0,5) và giữ nguyên mọi con số. Không nhận → null (dùng lời nghe).
+ */
+export function acceptFix(heard: string, fixed: string | undefined): string | null {
+  const f = fixed?.replace(/\s+/g, ' ').trim()
+  const h = heard.replace(/\s+/g, ' ').trim()
+  if (!f || !h || f === h) return null
+  const n = (s: string): number => s.split(' ').filter(Boolean).length
+  const ratio = n(f) / n(h)
+  if (ratio < 0.75 || ratio > 1.34) return null
+  if (textSimilarity(f, h) < 0.5) return null
+  const nums = (s: string): string => (s.match(/\d+/g) ?? []).sort().join(',')
+  if (nums(f) !== nums(h)) return null
+  return f
+}
+
+export function cleanCut(raw: { clip: string; from: number; to: number; say?: string; fixed?: string; why?: string; line1?: string; line2?: string }[], clips: SpeechClip[], targetSec: number, captions: boolean, warn: (m: string) => void): SpeechCut {
   const byId = new Map(clips.map((c) => [c.id, c]))
   const segs: SpeechSeg[] = []
   let unknown = 0
@@ -197,10 +255,17 @@ export function cleanCut(raw: { clip: string; from: number; to: number; say?: st
     }
     const l1 = r.line1?.trim()
     const l2 = r.line2?.trim()
-    segs.push({ clipId: clip.id, in: sn.in, out: sn.out, text: sn.text, ...(r.why?.trim() ? { why: r.why.trim().slice(0, 160) } : {}), ...(captions && l1 ? { caption: { line1: l1.slice(0, 48), ...(l2 ? { line2: l2.slice(0, 40) } : {}) } } : {}) })
+    // bản sửa chính tả chỉ khớp khi app căn được đúng chữ của «say» (đoạn lấy theo mốc giây có thể lệch chữ)
+    const shown = al ? acceptFix(sn.text, r.fixed) : null
+    segs.push({ clipId: clip.id, in: sn.in, out: sn.out, text: sn.text, ...(shown ? { shown } : {}), ...(r.why?.trim() ? { why: r.why.trim().slice(0, 160) } : {}), ...(captions && l1 ? { caption: { line1: l1.slice(0, 48), ...(l2 ? { line2: l2.slice(0, 40) } : {}) } } : {}) })
   }
   if (unknown) warn(`Claude chọn ${unknown} đoạn ở clip không có — đã bỏ.`)
   if (dropped) warn(`Bỏ ${dropped} đoạn lời quá ngắn / trùng nhau / không có chữ.`)
+  const rep = dropRepeatedTakes(segs)
+  if (rep.dropped) {
+    segs.splice(0, segs.length, ...rep.kept)
+    warn(`Bỏ ${rep.dropped} đoạn là lần quay lặp / nói vấp của câu đã có (giữ lần nói trọn nhất).`)
+  }
   // dài quá mục tiêu nhiều → bỏ bớt đoạn cuối (giữ ít nhất 1 đoạn)
   let cut = 0
   while (segs.length > 1 && total(segs) > targetSec * 1.25 && total(segs) - (segs[segs.length - 1].out - segs[segs.length - 1].in) >= targetSec * 0.7) {
@@ -256,6 +321,9 @@ const ReplySchema = z.object({
           z.object({
             clip: z.string().describe('mã clip, VD c3'),
             say: z.string().describe('chép NGUYÊN VĂN phần lời giữ lại, từ chữ đầu tới chữ cuối (đúng chữ như lời đã cho) — app căn mốc theo chữ này'),
+            fixed: z
+              .string()
+              .describe('đúng đoạn «say» nhưng SỬA CHÍNH TẢ cho phụ đề: chỉ sửa chữ máy nghe sai theo ngữ cảnh, giữ nguyên ý, thứ tự, số chữ và mọi con số; «say» không sai thì chép y nguyên'),
             from: z.number().describe('giây bắt đầu trong clip'),
             to: z.number().describe('giây kết thúc trong clip'),
             why: z.string().describe('vì sao chọn (ngắn)'),
@@ -285,7 +353,7 @@ export function speechPrompt(inp: PickSpeechInput): string {
 2) THÂN: các đoạn LỜI NÓI THẬT của người trong clip, nối liền nhau (giữ nguyên tiếng gốc, có phụ đề).
 3) CTA chốt.
 
-Lời hook: "${inp.hook}"${inp.headline ? `\nTít người dùng đặt: "${inp.headline}"` : ''}${inp.kicker ? `\nNhãn: "${inp.kicker}"` : ''}${inp.topic ? `\nChủ đề đoán từ hình: ${inp.topic}` : ''}
+Lời hook: "${inp.hook}"${inp.headline ? `\nTít người dùng đặt: "${inp.headline}"` : ''}${inp.kicker ? `\nNhãn: "${inp.kicker}"` : ''}${inp.topic ? `\nChủ đề đoán từ hình: ${inp.topic}` : ''}${inp.notes?.trim() ? `\nGhi chú của người dựng (làm theo nếu nói về chọn lời / nhịp / độ dài): "${inp.notes.trim().slice(0, 500)}"` : ''}
 
 Lời nói nghe được trong các clip (mốc giây trong từng clip):
 ${inp.clips.map(clipBlock).join('\n\n')}
@@ -295,6 +363,10 @@ Cách chọn của dân dựng kênh hóng biến:
 - Đoạn đầu thân phải là câu phản ứng / tiết lộ mạnh nhất, nối tiếp đúng điều hook vừa hứa.
 - Nối các đoạn thành một mạch chuyện dễ hiểu: bối cảnh → cao trào → chốt (giá, kết quả, câu nói "đắt" nhất).
 - Mỗi đoạn là một ý trọn: bắt đầu và kết thúc ở ranh giới câu/ý, bỏ câu ậm ừ, lặp, nói vấp, nói ngoài lề. Có thể cắt một câu dài thành phần hay nhất.
+- Clip thường có NHIỀU LẦN QUAY cùng một câu (take): mỗi câu chỉ lấy MỘT lần — lần nói trọn, rõ, tự tin nhất. Không bao giờ để cùng một câu xuất hiện hai lần trong một bản.
+- Bỏ hẳn: câu nói vấp rồi nói lại (lấy lần nói lại), câu nói với ekip / ngoài kịch bản / lỡ lời (VD «sao tự nhiên…», «quay lại nhé», «nói lại»), câu bị cắt dở.
+- Phiên âm do máy nghe có thể sai chính tả — đó KHÔNG phải nói vấp, đừng bỏ đoạn hay chỉ vì chữ phiên âm sai.
+- Ô fixed là chữ hiện trên PHỤ ĐỀ: chép lại «say» và sửa chữ máy nghe sai theo ngữ cảnh — tiếng Việt có dấu đúng, tên riêng / thương hiệu viết đúng, từ tiếng Anh quen dùng viết đúng (VD «siêu xeo» → «siêu sale», «đổ bỡ» → «đổ bộ», «săn đi hơi» → «săn deal hời», «bếp hồng ngoài» → «bếp hồng ngoại»). Thêm dấu câu cho dễ đọc. KHÔNG thêm / bớt ý, KHÔNG đổi con số, KHÔNG viết lại câu.
 - Mốc from/to nằm TRONG các khoảng lời đã cho của đúng clip đó. Đoạn ngắn nhất ~1 giây, thường 2–7 giây.
 - Lấy một phần câu thì chép đúng phần giữ lại vào say (app căn mốc theo chữ) và ước from/to theo vị trí trong câu. Chữ cuối phải trọn ý — không dừng ở chữ lửng như "Mã", "Cái", "Là".
 - Các bản khác nhau rõ: mở đầu bằng đoạn khác nhau, không trùng quá nửa số đoạn với bản khác. Ít lời quá thì được dùng lại đoạn nhưng đổi thứ tự.
@@ -306,7 +378,7 @@ ${inp.needHeadline ? '- Viết luôn kicker (nhãn 1–3 chữ in hoa, VD CHẤN
 
 const cacheKeyOf = (inp: PickSpeechInput, model: string): string =>
   createHash('sha1')
-    .update(JSON.stringify({ v: 2, model, hook: inp.hook, kicker: inp.kicker, headline: inp.headline, need: inp.needHeadline, t: Math.round(inp.targetSec), n: inp.count, cap: inp.captions, clips: inp.clips.map((c) => [c.id, c.name, c.durationSec, c.transcript.map((t) => [t.in, t.out, t.text, t.flags])]) }))
+    .update(JSON.stringify({ v: 4, model, hook: inp.hook, kicker: inp.kicker, headline: inp.headline, need: inp.needHeadline, t: Math.round(inp.targetSec), n: inp.count, cap: inp.captions, notes: inp.notes?.trim() || undefined, clips: inp.clips.map((c) => [c.id, c.name, c.durationSec, c.transcript.map((t) => [t.in, t.out, t.text, t.flags])]) }))
     .digest('hex')
     .slice(0, 24)
 

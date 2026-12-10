@@ -27,6 +27,8 @@ export interface MusicBrief {
   topic?: string
   /** người dùng để trống tít khung → Claude viết luôn nhãn + tít */
   card?: boolean
+  /** ghi chú khi dựng của người dùng (VD «nhịp nhanh, bắt mắt») */
+  notes?: string
 }
 
 export interface MusicPick {
@@ -104,7 +106,7 @@ export function musicPrompt(b: MusicBrief, cands: LibTrack[]): string {
   const form = b.bodyForm === 'speech' ? 'thân là LỜI NÓI THẬT của người trong clip — nhạc chỉ làm nền nhỏ dưới lời, không lấn lời' : b.bodyForm === 'music' ? 'thân CHỈ CÓ NHẠC trên hình — nhạc là linh hồn, phải tạo cảm xúc và nhịp cắt' : 'thân là giọng AI đọc tiếp trên nền nhạc'
   return `Bạn chọn nhạc nền cho video TikTok kiểu thời sự / hóng biến / săn sao (giật tít, drama). Bạn không nghe được nhạc, hãy suy ra từ thông tin đo được.
 
-Hook (giọng AI đọc): "${b.hook}"${b.headline ? `\nTít: "${b.headline}"` : ''}${b.topic ? `\nNội dung hình: ${b.topic}` : ''}${b.bodyText ? `\nLời thân (trích): "${b.bodyText.slice(0, 600)}"` : ''}
+Hook (giọng AI đọc): "${b.hook}"${b.headline ? `\nTít: "${b.headline}"` : ''}${b.topic ? `\nNội dung hình: ${b.topic}` : ''}${b.bodyText ? `\nLời thân (trích): "${b.bodyText.slice(0, 600)}"` : ''}${b.notes?.trim() ? `\nGhi chú của người dựng (làm theo nếu nói về nhạc / nhịp / không khí): "${b.notes.trim().slice(0, 500)}"` : ''}
 Video ~${Math.round(b.totalSec)}s, ${b.count} bản (mỗi bản một bài khác nhau nếu được); ${form}.${b.mood ? `\nNgười dùng chọn không khí: ${b.mood} (${MOODS.find((m) => m.id === b.mood)?.label ?? ''}).` : ''}
 
 Kinh nghiệm các kênh hóng biến:

@@ -120,7 +120,7 @@ export function IconButton({ icon, title, onClick, active, disabled }: { icon: R
   )
 }
 
-export function Modal({ title, icon, onClose, children, footer, width }: { title: ReactNode; icon?: ReactNode; onClose: () => void; children: ReactNode; footer?: ReactNode; width?: number }) {
+export function Modal({ title, icon, onClose, children, footer, width, className }: { title: ReactNode; icon?: ReactNode; onClose: () => void; children: ReactNode; footer?: ReactNode; width?: number; className?: string }) {
   useEffect(() => {
     const h = (e: KeyboardEvent): void => {
       if (e.key === 'Escape') onClose()
@@ -130,7 +130,7 @@ export function Modal({ title, icon, onClose, children, footer, width }: { title
   }, [onClose])
   return (
     <div className="modal-back" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="modal" style={width ? { width: `min(${width}px, calc(100vw - 40px))` } : undefined}>
+      <div className={className ? `modal ${className}` : 'modal'} style={width ? { width: `min(${width}px, calc(100vw - 40px))` } : undefined}>
         <div className="modal-head">
           {icon}
           <span style={{ flex: 1 }}>{title}</span>

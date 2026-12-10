@@ -28,8 +28,11 @@ const FONT_IDS = FONT_CATALOG.map((f) => f.id) as [string, ...string[]]
 const LOOK_IDS = COLOR_LOOKS.map((l) => l.id) as [string, ...string[]]
 const SFX_IDS = SFX.map((s) => s.id) as [string, ...string[]]
 
-export const SampleTextLookSchema = z.object({
-  role: z.enum(['subtitle', 'title', 'caption']).describe('subtitle = phụ đề chạy theo lời; title = chữ lớn / tít nhấn; caption = chú thích nhỏ, nhãn, giá'),
+const TEXT_ROLE = z.enum(['subtitle', 'title', 'caption']).describe('subtitle = phụ đề chạy theo lời; title = chữ lớn / tít nhấn; caption = chú thích nhỏ, nhãn, giá')
+
+/** kiểu chữ (học từ 0.8) */
+const TEXT_STYLE = {
+  role: TEXT_ROLE,
   present: z.boolean(),
   position: z.enum(['top', 'middle', 'bottom']),
   fontSeen: z.string().describe('Tên phông nếu nhận ra (vd "Bungee", "Montserrat ExtraBold", "SVN-Gilroy"); không chắc thì mô tả ngắn (vd "không chân, rất đậm, bo tròn")'),
@@ -56,7 +59,33 @@ export const SampleTextLookSchema = z.object({
   highlightColor: HEX.optional(),
   holdSec: z.number().describe('Tít / chú thích hiện bao nhiêu giây (0 = theo cảnh)'),
   note: z.string().describe('Mô tả 1 câu tiếng Việt kiểu chữ này'),
-})
+}
+
+/** 0.9: đo kỹ để chép y chang (vị trí, khối nền, viền, bóng lệch, nhãn) */
+const TEXT_LAYOUT = {
+  y: z.number().describe('Tâm DỌC của khối chữ (kể cả khối nền) đo trên ảnh: 0 = mép trên, 1 = mép dưới (vd box giữa màn hình ≈ 0.45, phụ đề sát đáy ≈ 0.78)'),
+  x: z.number().describe('Tâm NGANG của khối chữ: 0 = mép trái, 1 = mép phải (giữa = 0.5)'),
+  widthFrac: z.number().describe('Bề rộng khối chữ / khối nền so với chiều rộng khung (0..1, vd 0.8)'),
+  align: z.enum(['left', 'center', 'right']),
+  lines: z.number().int().describe('Số dòng chữ thường thấy (1–6)'),
+  wordsPerLine: z.number().int().describe('Số chữ (từ) mỗi dòng thường thấy'),
+  example: z.string().describe('Chép đúng một đoạn chữ thấy trong mẫu (giữ dấu tiếng Việt); rỗng nếu không đọc được'),
+  timing: z
+    .enum(['hook', 'video', 'scene', 'end', 'speech'])
+    .describe('hook = chỉ đầu video; video = khối chữ GIỮ NGUYÊN suốt video; scene = mỗi đoạn một chữ mới; end = cuối video (kêu gọi); speech = chạy theo lời'),
+  boxPadding: z.number().describe('Đệm trong khối nền, px trên khung 1080 (0 nếu không có khối)'),
+  boxBorderColor: z.string().describe('Màu viền khối nền #RRGGBB; rỗng nếu không viền'),
+  boxBorderWidth: z.number().describe('Độ dày viền khối nền px trên khung 1080 (0 = không viền)'),
+  boxShadowColor: z.string().describe('Màu bóng của khối nền #RRGGBB (vd bóng đỏ lệch kiểu tin tức); rỗng nếu không có'),
+  boxShadowOffset: z.number().describe('Bóng khối nền lệch xuống-phải bao nhiêu px trên khung 1080 (0 = không có)'),
+  boxShadowBlur: z.number().describe('Độ mờ bóng khối nền px (0 = bóng đặc, sắc nét)'),
+  textShadowColor: z.string().describe('Màu bóng chữ #RRGGBB; rỗng nếu không có bóng chữ'),
+  kickerText: z.string().describe('Nhãn nhỏ dính trên khối chữ (vd "CHẤN ĐỘNG", "TIN NÓNG"); rỗng nếu không có'),
+  kickerColor: z.string().describe('Màu chữ của nhãn #RRGGBB; rỗng nếu không có nhãn'),
+  kickerBoxColor: z.string().describe('Màu nền của nhãn #RRGGBB; rỗng nếu không có nhãn'),
+}
+
+export const SampleTextLookSchema = z.object({ ...TEXT_STYLE, ...TEXT_LAYOUT })
 
 export const SampleAnalysisSchema = z.object({
   summary: z.string().describe('1–2 câu tiếng Việt mô tả phong cách dựng'),
@@ -93,6 +122,118 @@ export const SampleAnalysisSchema = z.object({
 export type SampleAnalysis = z.infer<typeof SampleAnalysisSchema>
 export type SampleTextLook = z.infer<typeof SampleTextLookSchema>
 
+/**
+ * Dạng GỬI CLAUDE (0.9): API structured output từ chối lược đồ quá lớn («compiled grammar is too large»). Một lược đồ
+ * gộp kiểu chữ + số đo bố cục + danh sách dài (41 phông, 72 chuyển cảnh, 72 SFX) vượt giới hạn → tách 2 lượt hỏi song
+ * song trên cùng khung hình: (1) phong cách chung — danh sách dài thành chữ tự do (danh sách hợp lệ nằm trong lời
+ * nhắn), màu tuỳ chọn là chuỗi rỗng; (2) đo bố cục từng loại chữ. `normalizeSampleAnalysis` ghép + đưa về dạng chuẩn.
+ */
+const COLOR_OR_EMPTY = z.string().describe('Mã màu #RRGGBB; rỗng nếu không có')
+export const SampleTextStyleWireSchema = z.object({
+  ...TEXT_STYLE,
+  fontId: z.string().describe('Phông CÓ SẴN trong app giống nhất — đúng một id trong danh sách phông ở lời nhắn'),
+  strokeColor: COLOR_OR_EMPTY.describe('Màu viền chữ #RRGGBB; rỗng nếu không viền'),
+  boxColor: COLOR_OR_EMPTY.describe('Màu khối nền sau chữ #RRGGBB; rỗng nếu không có khối'),
+  highlightColor: COLOR_OR_EMPTY.describe('Màu tô từ / từ khoá #RRGGBB; rỗng nếu không tô'),
+})
+export const SampleAnalysisWireSchema = SampleAnalysisSchema.extend({
+  texts: z.array(SampleTextStyleWireSchema).describe('Mỗi loại chữ một mục (phụ đề, tít, chú thích) — kể cả loại không có (present=false)'),
+  transitions: z
+    .array(z.object({ type: z.string().describe('Một id chuyển cảnh trong danh sách ở lời nhắn'), share: z.number().describe('tỉ lệ 0..1 trong các lần chuyển cảnh'), speed: z.enum(['fast', 'normal', 'slow']) }))
+    .describe('Kiểu chuyển cảnh, nhiều nhất đứng đầu; chỉ cắt thẳng → [{type:"none", share:1}]'),
+  sfx: z
+    .array(
+      z.object({
+        trigger: SfxTriggerSchema,
+        sound: z.string().describe('Id âm có sẵn giống nhất (danh sách ở lời nhắn); "other" nếu không âm nào giống'),
+        otherQuery: z.string().describe('Chỉ khi sound="other": 2–4 từ TIẾNG ANH tả âm để tìm SFX miễn phí (vd "cash register ding"); còn lại để rỗng'),
+        offsetSec: z.number().describe('lệch so với mốc, giây (âm = trước mốc)'),
+        every: z.number().int().describe('1 = mọi mốc'),
+        why: z.string(),
+      }),
+    )
+    .describe('SFX nên chèn để giống mẫu (mốc + âm giống nhất); rỗng nếu mẫu không dùng SFX'),
+})
+export const SampleLayoutWireSchema = z.object({
+  texts: z.array(z.object({ role: TEXT_ROLE, ...TEXT_LAYOUT })).describe('Mỗi loại chữ THẤY trong mẫu một mục (phụ đề, tít, chú thích)'),
+})
+export type SampleLayoutWire = z.infer<typeof SampleLayoutWireSchema>
+export type SampleAnalysisWire = z.infer<typeof SampleAnalysisWireSchema>
+
+const HEX_RE = /^#[0-9a-f]{6}$/i
+const hexOrNone = (v: string | undefined): string | undefined => {
+  const s = (v ?? '').trim()
+  if (HEX_RE.test(s)) return s
+  return /^#[0-9a-f]{3}$/i.test(s) ? `#${[...s.slice(1)].map((c) => c + c).join('')}`.toUpperCase() : undefined
+}
+const TRANSITION_IDS = new Set<string>(TransitionTypeSchema.options)
+const fold = (s: string): string => s.toLowerCase().replace(/[^a-z0-9]/g, '')
+
+/** đoán id phông: đúng id → giữ; trùng tên họ (fontId / googleFont / fontSeen) → id đó; không thì phông đầu danh sách */
+function pickFontId(t: { fontId: string; googleFont: string; fontSeen: string }): string {
+  if (FONT_IDS.includes(t.fontId)) return t.fontId
+  for (const name of [t.fontId, t.googleFont, t.fontSeen]) {
+    const k = fold(name ?? '')
+    if (!k) continue
+    const hit = FONT_CATALOG.find((f) => fold(f.id) === k || fold(f.family) === k) ?? FONT_CATALOG.find((f) => k.includes(fold(f.family)))
+    if (hit) return hit.id
+  }
+  return FONT_IDS[0]
+}
+
+type TextLayout = SampleLayoutWire['texts'][number]
+
+/** bố cục mặc định khi lượt đo không trả loại chữ này (hàm thuần) */
+export function defaultTextLayout(t: Pick<SampleTextLook, 'role' | 'position' | 'wordsMax'>): Omit<TextLayout, 'role'> {
+  return {
+    y: t.position === 'top' ? 0.18 : t.position === 'middle' ? 0.45 : 0.78,
+    x: 0.5,
+    widthFrac: t.role === 'caption' ? 0.6 : 0.84,
+    align: 'center',
+    lines: t.role === 'title' ? 2 : 1,
+    wordsPerLine: t.wordsMax > 0 ? t.wordsMax : 5,
+    example: '',
+    timing: t.role === 'subtitle' ? 'speech' : t.role === 'title' ? 'hook' : 'scene',
+    boxPadding: 0,
+    boxBorderColor: '',
+    boxBorderWidth: 0,
+    boxShadowColor: '',
+    boxShadowOffset: 0,
+    boxShadowBlur: 0,
+    textShadowColor: '',
+    kickerText: '',
+    kickerColor: '',
+    kickerBoxColor: '',
+  }
+}
+
+/**
+ * Câu trả lời dạng gửi Claude → dạng chuẩn (hàm thuần): ghép số đo bố cục theo loại chữ (theo thứ tự), id lạ → gần nhất / bỏ,
+ * màu sai → không có. Không có số đo (lượt đo không thấy loại chữ đó) → bố cục mặc định theo vị trí.
+ */
+export function normalizeSampleAnalysis(w: SampleAnalysisWire, layout?: SampleLayoutWire | null): SampleAnalysis {
+  const pool = [...(layout?.texts ?? [])]
+  const texts = w.texts.map((t) => {
+    const { strokeColor, boxColor, highlightColor, ...rest } = t
+    const sc = hexOrNone(strokeColor)
+    const bc = hexOrNone(boxColor)
+    const hc = hexOrNone(highlightColor)
+    const i = pool.findIndex((l) => l.role === t.role)
+    const { role: _r, ...lay } = i >= 0 ? pool.splice(i, 1)[0] : { role: t.role, ...defaultTextLayout(t) }
+    return { ...rest, ...lay, fontId: pickFontId(t), ...(sc ? { strokeColor: sc } : {}), ...(bc ? { boxColor: bc } : {}), ...(hc ? { highlightColor: hc } : {}) }
+  })
+  const transitions = w.transitions
+    .map((x) => ({ ...x, type: x.type.trim().toLowerCase() }))
+    .filter((x): x is SampleAnalysis['transitions'][number] => TRANSITION_IDS.has(x.type))
+  const sfx = w.sfx.map((x) => {
+    const id = x.sound.trim()
+    if (id === 'other' || SFX_IDS.includes(id)) return { ...x, sound: id }
+    // id lạ → tìm SFX miễn phí theo chính câu Claude ghi
+    return { ...x, sound: 'other', otherQuery: x.otherQuery.trim() || id.replace(/[-_]+/g, ' ') }
+  })
+  return { ...w, texts, transitions: transitions.length ? transitions : [{ type: 'none', share: 1, speed: 'normal' }], sfx }
+}
+
 /** Số đo gửi kèm cho Claude (đã đo bằng FFmpeg) */
 export interface ClipFacts {
   name: string
@@ -122,7 +263,7 @@ export interface ClaudeSampleOptions {
   signal?: AbortSignal
 }
 
-/** Tổng số ảnh gửi Claude cho mọi clip (chi phí ~0,15–0,25 USD) */
+/** Tổng số ảnh gửi Claude cho mọi clip — gửi 2 lượt (phong cách + bố cục chữ), chi phí ~0,25–0,45 USD */
 const MAX_IMAGES = 24
 
 function factsText(c: ClipFacts, i: number): string {
@@ -162,6 +303,9 @@ export async function claudeAnalyzeSample(o: ClaudeSampleOptions): Promise<{ ana
       }
     }
     const fonts = FONT_CATALOG.map((f) => `${f.id} (${f.family})`).join(', ')
+    const transitionIds = TransitionTypeSchema.options.join(', ')
+    const sfxIds = SFX.map((s) => `${s.id} (${s.label})`).join(', ')
+    const shared = content.slice()
     content.push({
       type: 'text',
       text: [
@@ -170,6 +314,8 @@ export async function claudeAnalyzeSample(o: ClaudeSampleOptions): Promise<{ ana
           : 'Người dùng KHÔNG gửi clip mẫu, chỉ mô tả bằng lời kiểu edit mong muốn. Suy ra đầy đủ các trường cho đúng ý họ; chỗ họ không nói thì chọn kiểu phổ biến nhất của video ngắn TikTok / Reels Việt Nam hợp với mô tả.',
         o.prompt?.trim() ? `Lời dặn của người dùng (ưu tiên hơn mẫu khi mâu thuẫn): «${o.prompt.trim()}»` : '',
         `Phông có sẵn trong app (chọn fontId trong số này): ${fonts}.`,
+        `Chuyển cảnh có sẵn (transitions[].type chọn trong số này): ${transitionIds}.`,
+        `Âm SFX có sẵn (sfx[].sound chọn trong số này, hoặc "other"): ${sfxIds}.`,
         'googleFont: chỉ ghi phông Google Fonts CÓ bộ chữ tiếng Việt, đúng chính tả tên họ; nếu phông trong mẫu là phông trả phí (SVN-, UTM-, phông riêng CapCut) thì paidFont=true và googleFont là phông miễn phí gần nhất.',
         'Chuyển cảnh: dựa cả vào số đo hoà tan / chớp sáng ở trên. Zoom: đẩy nhanh, zoom chậm, rung.',
         'Nhạc: Claude không nghe được — dựa vào BPM / độ to đo được + hình ảnh để đoán mood và câu tìm nhạc. SFX: nếu có dòng «SFX nghe được» thì đó là thời điểm THẬT (đo từ âm thanh) — chọn loại âm hợp với hình lúc đó (vd whoosh ở chuyển cảnh nhanh, pop khi chữ bật ra, ding khi hiện giá); không có thì chỉ đoán khi kiểu video này thường dùng SFX.',
@@ -178,24 +324,49 @@ export async function claudeAnalyzeSample(o: ClaudeSampleOptions): Promise<{ ana
         .filter(Boolean)
         .join('\n'),
     })
-    const fmt = zodOutputFormat(SampleAnalysisSchema)
-    const stream = claudeClient(o.apiKey).beta.messages.stream(
+    // lượt 2: đo bố cục chữ trên cùng khung hình (lược đồ riêng — gộp chung thì API từ chối vì quá lớn)
+    const layoutContent: Anthropic.Beta.BetaContentBlockParam[] = [
+      ...shared,
       {
-        model,
-        max_tokens: 12000,
-        betas: ['server-side-fallback-2026-07-01'],
-        fallbacks: 'default',
-        thinking: { type: 'adaptive' },
-        output_config: { effort: 'medium', format: { type: 'json_schema', schema: fmt.schema } },
-        messages: [{ role: 'user', content }],
+        type: 'text',
+        text: [
+          o.clips.length
+            ? 'Người dùng muốn app dựng video mới Y CHANG các clip mẫu trên. ĐO bố cục từng loại chữ thấy trên màn hình (phụ đề, tít, chú thích) để app chép đúng vị trí và khối nền.'
+            : 'Người dùng KHÔNG gửi clip mẫu, chỉ mô tả kiểu edit bằng lời. Suy ra bố cục chữ hợp ý họ; chỗ không nói thì chọn kiểu phổ biến của video ngắn TikTok / Reels Việt Nam.',
+          o.prompt?.trim() ? `Lời dặn của người dùng: «${o.prompt.trim()}»` : '',
+          'y/x là tâm khối chữ (gồm cả khối nền): 0 = mép trên / trái, 1 = mép dưới / phải; widthFrac là bề rộng khối so với khung. Px đo trên khung rộng 1080.',
+          'Khối nền có viền dày / bóng đặc lệch (kiểu box tin tức) thì ghi đủ màu viền, độ dày, màu bóng, độ lệch, độ mờ (0 = bóng đặc). Nhãn nhỏ dính trên box (vd «CHẤN ĐỘNG») ghi vào kickerText + màu.',
+          'timing = "video" khi cùng một box giữ nguyên suốt video; example: chép đúng chữ thấy được (giữ dấu tiếng Việt).',
+        ]
+          .filter(Boolean)
+          .join('\n'),
       },
-      { signal: o.signal },
-    )
-    const msg = await stream.finalMessage()
-    if (msg.stop_reason === 'refusal') throw new Error('Claude từ chối phân tích mẫu này.')
-    if (msg.stop_reason === 'max_tokens') throw new Error('Claude trả lời bị cắt ngang — thử lại với ít clip hơn.')
-    const text = msg.content.flatMap((b) => (b.type === 'text' ? [b.text] : [])).join('')
-    return { analysis: fmt.parse(text) as SampleAnalysis, costUsd: costUsd(model, msg.usage) }
+    ]
+    const ask = async <T,>(schema: z.ZodType<T>, blocks: Anthropic.Beta.BetaContentBlockParam[], maxTokens: number): Promise<{ value: T; usd: number }> => {
+      const fmt = zodOutputFormat(schema)
+      const stream = claudeClient(o.apiKey).beta.messages.stream(
+        {
+          model,
+          max_tokens: maxTokens,
+          betas: ['server-side-fallback-2026-07-01'],
+          fallbacks: 'default',
+          thinking: { type: 'adaptive' },
+          output_config: { effort: 'medium', format: { type: 'json_schema', schema: fmt.schema } },
+          messages: [{ role: 'user', content: blocks }],
+        },
+        { signal: o.signal },
+      )
+      const msg = await stream.finalMessage()
+      if (msg.stop_reason === 'refusal') throw new Error('Claude từ chối phân tích mẫu này.')
+      if (msg.stop_reason === 'max_tokens') throw new Error('Claude trả lời bị cắt ngang — thử lại với ít clip hơn.')
+      const text = msg.content.flatMap((b) => (b.type === 'text' ? [b.text] : [])).join('')
+      return { value: fmt.parse(text) as T, usd: costUsd(model, msg.usage) }
+    }
+    const [style, layout] = await Promise.allSettled([ask(SampleAnalysisWireSchema, content, 12000), ask(SampleLayoutWireSchema, layoutContent, 6000)])
+    // lỗi lượt phong cách báo trước (thông báo ổn định); lượt đo bố cục lỗi cũng dừng — không lưu mẫu thiếu số đo vào cache
+    if (style.status === 'rejected') throw style.reason
+    if (layout.status === 'rejected') throw new Error(`Claude đo bố cục chữ lỗi: ${(layout.reason as Error)?.message ?? layout.reason}`)
+    return { analysis: normalizeSampleAnalysis(style.value.value, layout.value.value), costUsd: style.value.usd + layout.value.usd }
   } finally {
     if (dir) await rm(dir, { recursive: true, force: true }).catch(() => undefined)
   }

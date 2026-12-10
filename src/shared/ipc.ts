@@ -209,6 +209,11 @@ export interface AutoEditRequest {
   editNotes?: string
   /** 0.8 — nhạc ưu tiên (Edit theo mẫu; app tự đặt, không phải lựa chọn trên giao diện) */
   preferMusicPath?: string
+  /**
+   * 0.9 — Edit theo mẫu + chủ đề (kiểu edit `styleId` phải có mẫu đã học): Claude viết nội dung mới đúng khuôn mẫu theo
+   * chủ đề, chọn footage đúng chủ đề trong `mediaFolders`, thiếu cảnh → tạo bằng AI; sau đó chép y chang ô chữ / nhạc / SFX.
+   */
+  sampleTopic?: { topic: string; details?: string; durationSec?: number; voice: boolean }
 }
 
 export interface MontageOptions {
@@ -457,6 +462,44 @@ export interface FootageRequest {
 }
 
 /** Chữ được renderer vẽ sẵn thành PNG (đúng font/tiếng Việt) để FFmpeg ghép */
+export interface ThumbnailRequest {
+  /** MP4 vừa xuất */
+  video: string
+  /** khung của dự án (px) — tít đã vẽ theo khung này; thumbnail cùng kích thước (kể cả khi xuất bản nháp nhỏ hơn) */
+  width: number
+  height: number
+  /** ghi chú kiểu ảnh */
+  note: string
+  /** tít đã vẽ bằng bộ vẽ chữ của app (toạ độ theo khung video) — rỗng = không tít */
+  titleOverlays?: TextOverlay[]
+  /** độ dài đoạn hook (giây) để ưu tiên khung hình */
+  hookSec?: number
+}
+
+export interface ThumbnailResult {
+  /** `<video>_thumb.jpg` */
+  path: string
+  frameSec: number
+  redrawn: boolean
+  titled: boolean
+  by: 'claude' | 'auto'
+  warnings: string[]
+  /** (0.9) tiền Claude chọn khung / ảnh AI vẽ lại (USD); ảnh của model chưa biết giá → chỉ có token */
+  claudeUsd?: number
+  imageUsd?: number
+  imageTokens?: number
+}
+
+/** chi phí một thumbnail cho dòng mô tả (hàm thuần): «~$0.06 (ảnh AI $0.05 + Claude $0.01)» */
+export function thumbCostText(r: Pick<ThumbnailResult, 'claudeUsd' | 'imageUsd' | 'imageTokens' | 'redrawn'>): string {
+  const total = (r.claudeUsd ?? 0) + (r.imageUsd ?? 0)
+  const img = r.redrawn ? (r.imageUsd != null ? `ảnh AI $${r.imageUsd.toFixed(3)}` : r.imageTokens ? `ảnh AI ${Math.round(r.imageTokens / 1000)}k token, chưa rõ giá` : 'ảnh AI chưa rõ giá') : ''
+  const cl = r.claudeUsd ? `Claude $${r.claudeUsd.toFixed(3)}` : ''
+  const parts = [img, cl].filter(Boolean)
+  if (!parts.length) return ''
+  return total ? `~$${total.toFixed(3)} (${parts.join(' + ')})` : parts.join(' + ')
+}
+
 export interface TextOverlay {
   clipId: string
   pngBase64: string
@@ -950,6 +993,8 @@ export interface StudioApi {
   }
   render: {
     exportVideo(req: ExportRequest): Promise<{ outPath: string }>
+    /** 0.9 — thumbnail cho nền tảng từ video vừa xuất (AI vẽ từ khung hình + tít app vẽ) */
+    thumbnail(req: ThumbnailRequest): Promise<ThumbnailResult>
     /** bộ mã hoá/giải mã phần cứng dò được trên máy */
     hwInfo(): Promise<HwInfo>
     cancel(): Promise<void>
@@ -1042,6 +1087,7 @@ export const IPC = {
   generateFootage: 'ai:generateFootage',
   aiProgress: 'ai:progress',
   exportVideo: 'render:export',
+  renderThumbnail: 'render:thumbnail',
   renderCancel: 'render:cancel',
   hwInfo: 'render:hwInfo',
   renderProgress: 'render:progress',

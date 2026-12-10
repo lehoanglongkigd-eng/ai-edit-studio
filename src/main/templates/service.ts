@@ -20,7 +20,8 @@ import type { JobState, TemplateJobInput } from '@shared/templates/job'
 import { ttsLabel, ttsProblem, VBEE_VOICES, vbeeChild, VIETTEL_VOICES, type ElevenVoice, type VbeeVoice, type VnVoice } from '@shared/tts-voices'
 import { isSweet, type VoiceTraits } from '@shared/voice-match'
 import { addSharedVoice, listElevenVoices, listSharedVoices } from '../ai/providers/eleven-voices'
-import { buildTts, localWhisper, ttsKeys } from '../ai/providers/registry'
+import { aiOnlySources } from '../ai/fill-missing'
+import { buildProviders, buildTts, localWhisper, ttsKeys } from '../ai/providers/registry'
 import { fetchBytes, type TtsClient } from '../ai/providers/types'
 import { listVbeeVoices } from '../ai/providers/vbee-voices'
 import { measureVoice } from '../media/voice-traits'
@@ -29,12 +30,17 @@ import { ttsMissingReason } from '../brain/voice/ipc-voice'
 import { DEFAULT_CLAUDE_MODEL } from '../ai/providers/llm'
 import { transcribeHost } from '../brain/index/asr-v2'
 import { cached, cacheGet, cacheSet } from '../cache'
+import { lookUpright, uprightProject, type UprightCheck } from '../media/upright'
+import { visionBin } from '../resources'
 import { buildServerEntry, claudeCodeCommand, claudeDesktopConfigPath, claudeDesktopEntry, installClaudeDesktop, uninstallClaudeDesktop } from '../control/install'
 import { startControlServer, type ControlServer } from '../control/server'
 import { listLibrary } from '../library'
 import { analyzeMotion, type MotionAnalysis } from '../media/analyze'
 import { contactSheet, type SheetGrid } from '../media/sheets'
 import { hwDecodable } from '../render/graph'
+import { rasterHost } from '../render/service'
+import { makePlatformThumbnail, thumbImageCfg } from '../render/thumbnail'
+import { thumbTitleProject } from '@shared/thumbnail'
 import { gridFor } from '../ai/montage-plan'
 import { resolveFfmpeg, runFfmpeg, runFfmpegCapture, type FfmpegBins } from '../media/ffmpeg'
 import { mapLimit, probeMedia, scanMediaFolderDetailed } from '../media/probe'
@@ -495,7 +501,37 @@ async function startQueue(h: TemplateHooks): Promise<JobQueue> {
       await exportHeadless({ key: `job:${r.outFile}`, label: base, project: r.project, projectFile: r.projectFile, outFile: r.outFile, quality: r.quality, hardware: r.hardware, signal: r.signal, onProgress: r.onProgress }, await bins())
     },
     preview: async (video, out) => videoPreview(await bins(), video, out),
+    // 0.9 — thumbnail: tít vẽ bằng cửa sổ vẽ chữ ẩn (đúng dấu), Claude chọn khung, ảnh OpenAI vẽ lại
+    thumbnail: async (r) => {
+      const tp = thumbTitleProject(r.project.settings.aspectRatio, r.title, r.kicker, { width: r.project.settings.width, height: r.project.settings.height })
+      const overlays = tp ? await rasterHost().rasterize(tp, r.signal) : []
+      const s = await loadSettings()
+      const secret = await secretSnapshot()
+      const key = secret('anthropic')
+      const res = await makePlatformThumbnail(
+        { video: r.video, out: r.out, width: r.project.settings.width, height: r.project.settings.height, durationSec: ((await probeMedia(await bins(), r.video)).meta.duration ?? 0) / 1e6, note: r.note, overlays, hookSec: r.hookSec },
+        { bins: await bins(), tmpDir: app.getPath('temp'), claude: key ? { apiKey: key } : null, image: thumbImageCfg(s.providers.footage.image, secret('image')), signal: r.signal, ...(r.meter ? { meter: r.meter } : {}) },
+      )
+      return { path: res.path, warnings: res.warnings, redrawn: res.redrawn, ...(res.imageUsd != null ? { imageUsd: res.imageUsd } : {}), ...(res.imageTokens ? { imageTokens: res.imageTokens } : {}) }
+    },
     addRecent,
+    // clip quay nghiêng (máy ghi sai hướng) → xoay thẳng trên timeline; kiểm tra có cache theo file, chỉ trên macOS
+    upright: async (project, projectDir) => {
+      const bin = visionBin()
+      if (!bin) return []
+      return uprightProject(project, (p, kind, dur) => cached<UprightCheck>('upright', p, 'v1', () => lookUpright(bin, p, kind, dur)), projectDir)
+    },
+    // ghi chú «thiếu cảnh, tìm và chèn» → chỉ nguồn AI (Seedance → ảnh OpenAI), trần theo Cài đặt → Nguồn media
+    aiFootage: async () => {
+      const s = await loadSettings()
+      const secret = await secretSnapshot()
+      const set = await buildProviders(s, secret, await bins(), [])
+      // ảnh OpenAI chính hãng mà chưa dán khoá → bỏ (máy chủ tự chạy thì có thể không cần khoá)
+      const img = s.providers.footage.image
+      const noKey = img.type === 'openai-compatible' && /api\.openai\.com/.test(img.baseUrl) && !secret('image')
+      const footage = aiOnlySources(set.footage).filter((c) => !(noKey && c.id.startsWith('ai-image:')))
+      return footage.length ? { footage, maxAi: s.providers.footage.seedance?.maxPerRun ?? 6 } : null
+    },
     onEvent: (s) => {
       h.touch?.()
       if (s.outDir) allowPath(s.outDir)

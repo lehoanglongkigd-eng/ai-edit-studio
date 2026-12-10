@@ -11,7 +11,8 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { app, safeStorage } from 'electron'
 import type { RecentProject, StyleVersion } from '@shared/ipc'
-import { AppSettingsSchema, DEFAULT_SETTINGS, SECRET_NAMES, type AppSettings, type PublicSettings, type SecretName, type SettingsUpdate } from '@shared/schema/settings'
+import { migrateImageSettings } from '@shared/ai-image'
+import { AppSettingsSchema, cleanSecret, DEFAULT_SETTINGS, SECRET_NAMES, type AppSettings, type PublicSettings, type SecretName, type SettingsUpdate } from '@shared/schema/settings'
 import { EditingStyleSchema, type EditingStyle } from '@shared/schema/style'
 import { BUILTIN_STYLES } from '@shared/styles/builtins'
 export { brainFile, parseBrainFile } from '@shared/styles/brain'
@@ -65,6 +66,8 @@ export async function loadSettings(): Promise<AppSettings> {
   const raw = await readJson<unknown>(paths.settings, null)
   const parsed = AppSettingsSchema.safeParse(raw)
   settingsCache = parsed.success ? parsed.data : structuredClone(DEFAULT_SETTINGS)
+  // gpt-image-1 đã bị OpenAI tắt (23/10/2026) → gpt-image-2 (ghi lại ở lần lưu cài đặt tiếp theo)
+  if (migrateImageSettings(settingsCache)) console.log('[settings] AI tạo ảnh: gpt-image-1 → gpt-image-2')
   return settingsCache
 }
 
@@ -81,7 +84,8 @@ export async function getSecret(name: SecretName): Promise<string | null> {
   const s = secretCache[name]
   if (!s) return null
   try {
-    return s.enc ? safeStorage.decryptString(Buffer.from(s.value, 'base64')) : Buffer.from(s.value, 'base64').toString('utf8')
+    // khoá lưu từ bản cũ có thể dính khoảng trắng / xuống dòng khi dán → làm sạch khi đọc
+    return cleanSecret(s.enc ? safeStorage.decryptString(Buffer.from(s.value, 'base64')) : Buffer.from(s.value, 'base64').toString('utf8')) || null
   } catch {
     return null
   }
@@ -110,8 +114,9 @@ export async function updateSettings(u: SettingsUpdate): Promise<PublicSettings>
   }
   if (u.secrets) {
     const file = await loadSecrets()
-    for (const [k, v] of Object.entries(u.secrets) as [SecretName, string | null | undefined][]) {
-      if (v === undefined) continue
+    for (const [k, raw] of Object.entries(u.secrets) as [SecretName, string | null | undefined][]) {
+      if (raw === undefined) continue
+      const v = raw === null ? null : cleanSecret(raw)
       if (v === null || v === '') {
         delete file[k]
       } else if (safeStorage.isEncryptionAvailable()) {

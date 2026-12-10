@@ -14,6 +14,7 @@ import { editor, useEditor, type AutoEditPreset } from '../store/editor'
 import { Modal, Segmented, Toggle } from './ui'
 import { effectiveTts, useVoiceOptions, VoicePicker } from './VoicePicker'
 import { TemplateDialog } from './templates/TemplateDialog'
+import { AI_MODAL, AI_TITLE, AI_WIDTH, AiTabs } from './ai/AiTabs'
 import { WhisperSetup } from './WhisperSetup'
 
 const STAGE_WEIGHT: Record<string, [number, number]> = {
@@ -263,36 +264,20 @@ function UnderstandCard({ scan, scriptPick, onScriptPick, onRescan, claude }: { 
   )
 }
 
-type DialogMode = 'quick' | 'project' | 'script' | 'montage'
+/** chế độ con của tab «Từ thư mục dự án» (Mẫu nhanh là tab riêng của hộp «Dựng video AI» — xem ai/AiTabs.tsx) */
+type DialogMode = 'project' | 'script' | 'montage'
 const MODE_KEY = 'nsv.autoedit.mode'
 const savedMode = (): DialogMode => {
   try {
     const m = localStorage.getItem(MODE_KEY)
-    return m === 'quick' || m === 'script' || m === 'montage' ? m : 'project'
+    return m === 'script' || m === 'montage' ? m : 'project'
   } catch {
     return 'project'
   }
 }
-/** mở hộp Dựng ở chế độ có chọn kiểu edit («Dựng theo mẫu»): Mẫu nhanh không dùng kiểu edit → chuyển sang Thư mục dự án */
-export function openAutoEditWithStyle(): void {
-  try {
-    if (localStorage.getItem(MODE_KEY) === 'quick') localStorage.setItem(MODE_KEY, 'project')
-  } catch {
-    // không nhớ được → vẫn mở
-  }
-  editor().set('dialog', 'autoEdit')
-}
-/** mở hộp Dựng ở chế độ Mẫu nhanh */
-export function openQuickTemplate(): void {
-  try {
-    localStorage.setItem(MODE_KEY, 'quick')
-  } catch {
-    // không nhớ được → vẫn mở
-  }
-  editor().set('dialog', 'autoEdit')
-}
 
 export function AutoEditDialog() {
+  const aiTab = useEditor((s) => s.aiTab)
   const [mode, setModeState] = useState<DialogMode>(savedMode)
   const setMode = (m: DialogMode): void => {
     setModeState(m)
@@ -692,41 +677,52 @@ export function AutoEditDialog() {
   const talkingClips = voices.filter((v) => voiceInfo[v]?.isVideo && voiceInfo[v]?.hasAudio && (voiceInfo[v]?.speechRatio ?? 0) >= 0.05).length
   const needAsr = voiceMode === 'files' && arollOn && talkingClips >= 2 && settings?.providers.asr.type === 'none'
 
+  const claudeBar = <ClaudeConnect settings={settings} onChange={setSettings} compact={claudeReady(settings)} />
   const modeBar = (
     <>
-      <ClaudeConnect settings={settings} onChange={setSettings} compact={claudeReady(settings)} />
+      <AiTabs locked={Boolean(running)} />
+      {claudeBar}
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, margin: '4px 0 10px' }}>
         <Segmented<DialogMode>
           value={mode}
-          onChange={setMode}
+          onChange={(m) => !running && setMode(m)}
           accent
           options={[
-            { value: 'quick', label: 'Mẫu nhanh ⚡' },
             { value: 'project', label: 'Thư mục dự án' },
             { value: 'script', label: 'Kịch bản + media (nâng cao)' },
             { value: 'montage', label: 'Chỉ nhạc + video (montage)' },
           ]}
         />
         <span className="hint" style={{ margin: 0 }}>
-          {mode === 'quick'
-            ? 'Chọn kiểu edit, điền vài ô — app tự dựng và xuất hàng loạt.'
-            : mode === 'montage'
-              ? 'AI xem hiểu từng clip, chỉ giữ đúng giây đáng giá, cắt theo nhịp nhạc.'
-              : mode === 'project'
-                ? 'Chọn một thư mục — AI tự đọc kịch bản, nghe từng lần quay, nhìn hình và dựng 100%.'
-                : 'Tự chọn kịch bản, media, voice từng thứ một.'}
+          {mode === 'montage'
+            ? 'AI xem hiểu từng clip, chỉ giữ đúng giây đáng giá, cắt theo nhịp nhạc.'
+            : mode === 'project'
+              ? 'Chọn một thư mục — AI tự đọc kịch bản, nghe từng lần quay, nhìn hình và dựng 100%.'
+              : 'Tự chọn kịch bản, media, voice từng thứ một.'}
         </span>
       </div>
     </>
   )
-  if (mode === 'quick' && !running) return <TemplateDialog top={modeBar} onClose={close} />
+  if (aiTab === 'quick' && !running)
+    return (
+      <TemplateDialog
+        top={
+          <>
+            <AiTabs />
+            {claudeBar}
+          </>
+        }
+        onClose={close}
+      />
+    )
 
   return (
     <Modal
-      title="Dựng video bằng AI"
+      title={AI_TITLE}
       icon={<Sparkles size={16} color="var(--accent)" />}
       onClose={close}
-      width={820}
+      width={AI_WIDTH}
+      className={AI_MODAL}
       footer={
         <>
           {running ? (

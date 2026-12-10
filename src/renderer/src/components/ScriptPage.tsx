@@ -794,7 +794,7 @@ export function ScriptPage() {
       if (!p) return
       scriptStore().saved(p)
       editor().set('autoEditPreset', { projectFolder: st.folder, scriptPath: p, scriptVariant: st.active, name: doc.title })
-      editor().set('dialog', 'autoEdit')
+      editor().openAi('folder')
     } catch (e) {
       editor().notify(cleanError(e), 'error')
     }
