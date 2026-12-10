@@ -1,6 +1,6 @@
 // @ts-check
 /**
- * Kiểm tra app Mac đã đóng gói chạy được trên kiến trúc đích — mọi file chạy đều đúng kiến trúc:
+ * Kiểm tra app Mac đã đóng gói chạy được trên kiến trúc đích — mọi file chạy đều đúng kiến trúc và có quyền chạy:
  * Electron, FFmpeg, ffprobe, Mắt Thần. Dùng sau khi build chéo (vd. bản Apple Silicon build trên máy Intel).
  *   node scripts/check-mac-arch.mjs <arm64|x64> [thư-mục-release]
  */
@@ -64,8 +64,10 @@ for (const [name, file] of checks) {
     continue
   }
   const archs = archsOf(file)
-  const good = archs.includes(want)
-  console.log(`${good ? '✓' : '✗'} ${name}: ${archs.join(' ')}`)
+  // quyền chạy (x) cho mọi người dùng — thiếu thì app không gọi được (vd ffprobe 644 ở bản 0.9.1)
+  const exec = (statSync(file).mode & 0o111) === 0o111
+  const good = archs.includes(want) && exec
+  console.log(`${good ? '✓' : '✗'} ${name}: ${archs.join(' ')}${exec ? '' : ' — THIẾU quyền chạy (chmod +x)'}`)
   if (!good) ok = false
 }
 if (!ok) {

@@ -6,6 +6,7 @@
  *   node scripts/cross-deps.mjs arm64
  */
 import { execFileSync } from 'node:child_process'
+import { chmodSync } from 'node:fs'
 import { createRequire } from 'node:module'
 
 const arch = process.argv[2]
@@ -28,4 +29,8 @@ if (!version) {
 }
 // --force: bỏ qua kiểm tra "cpu" của npm (gói dành cho kiến trúc khác máy build)
 execFileSync('npm', ['install', '--no-save', '--force', '--ignore-scripts', `${pkg}@${version}`], { stdio: 'inherit' })
-console.log(`[cross-deps] đã cài ${pkg}@${version}`)
+// --ignore-scripts bỏ luôn postinstall «chmod u+x ffprobe» của gói → file trong tarball chỉ có quyền 644,
+// app đóng gói báo «Không tìm thấy FFmpeg» (lỗi 0.9.1 bản Apple Silicon). Tự đặt quyền chạy.
+const bin = require.resolve(`${pkg}/ffprobe`)
+chmodSync(bin, 0o755)
+console.log(`[cross-deps] đã cài ${pkg}@${version} (${bin} → 755)`)

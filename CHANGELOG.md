@@ -3,6 +3,13 @@
 Mỗi lần phát hành, thêm một mục `## [x.y.z] — ngày` ở trên cùng. Nội dung mục đó được đăng làm
 ghi chú phát hành trên GitHub và hiện trong app của người dùng ("Có gì mới").
 
+## [0.9.2] — 2026-12-10
+**Sửa lỗi bản Mac chip Apple báo «Không tìm thấy FFmpeg».**
+
+- Bản Mac chip Apple (arm64) đóng gói ffprobe thiếu quyền chạy, nên app báo «Không tìm thấy FFmpeg» dù đã có sẵn FFmpeg.
+  - App tự sửa quyền chạy của FFmpeg / ffprobe đi kèm khi khởi động.
+  - Bước build đặt đúng quyền, và bước kiểm tra trước khi phát hành chặn mọi file chạy thiếu quyền.
+
 ## [0.9.1] — 2026-12-10
 **Dựng hàng loạt mỗi video một hook (gõ, dán hoặc nhập file kịch bản), timeline kiểu CapCut (tự động gắn, liên kết, sửa chữ ngay trên timeline), phụ đề đỏ viền trắng, box tin tức đúng chỗ đã chốt, sửa hàng loạt, khung an toàn kiểu CapCut, xuất video bền hơn.**
 

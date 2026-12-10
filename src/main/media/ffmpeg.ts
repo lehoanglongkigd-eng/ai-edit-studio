@@ -5,7 +5,7 @@
  * KHÔNG import 'electron' ở đây để dùng được cả trong unit test/CLI.
  */
 import { execFile, spawn } from 'node:child_process'
-import { existsSync } from 'node:fs'
+import { chmodSync, existsSync, statSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { join, sep } from 'node:path'
 
@@ -50,10 +50,27 @@ function execText(bin: string, args: string[], timeoutMs = 15000, stdoutOnly = f
   })
 }
 
-async function firstWorking(cands: (string | null | undefined)[]): Promise<{ path: string; version: string } | null> {
+/**
+ * Binary đóng gói kèm app mà mất quyền chạy (vd ffprobe 644 ở bản Apple Silicon 0.9.1 → «Không tìm thấy FFmpeg»):
+ * tự thêm quyền chạy. Chỉ áp cho file của app, không đụng file người dùng tự chỉ.
+ */
+export function ensureExecutable(file: string): boolean {
+  if (process.platform === 'win32') return false
+  try {
+    const mode = statSync(file).mode
+    if ((mode & 0o111) === 0o111) return false
+    chmodSync(file, mode | 0o755)
+    return true
+  } catch {
+    return false
+  }
+}
+
+async function firstWorking(cands: (string | null | undefined)[], bundled?: string | null): Promise<{ path: string; version: string } | null> {
   for (const c of cands) {
     if (!c) continue
     if (c.includes(sep) && !existsSync(c)) continue
+    if (c === bundled) ensureExecutable(c)
     try {
       const out = await execText(c, ['-version'])
       return { path: c, version: out.split('\n')[0] ?? '' }
@@ -69,8 +86,10 @@ let cache: { key: string; bins: FfmpegBins } | null = null
 export async function resolveFfmpeg(overrides: { ffmpegPath?: string; ffprobePath?: string } = {}): Promise<FfmpegBins> {
   const key = `${overrides.ffmpegPath ?? ''}|${overrides.ffprobePath ?? ''}`
   if (cache?.key === key) return cache.bins
-  const ff = await firstWorking([overrides.ffmpegPath, process.env.FFMPEG_PATH, bundledFfmpeg(), 'ffmpeg'])
-  const fp = await firstWorking([overrides.ffprobePath, process.env.FFPROBE_PATH, bundledFfprobe(), 'ffprobe'])
+  const bf = bundledFfmpeg()
+  const bp = bundledFfprobe()
+  const ff = await firstWorking([overrides.ffmpegPath, process.env.FFMPEG_PATH, bf, 'ffmpeg'], bf)
+  const fp = await firstWorking([overrides.ffprobePath, process.env.FFPROBE_PATH, bp, 'ffprobe'], bp)
   if (!ff) throw new Error('Không tìm thấy FFmpeg. Hãy cài FFmpeg hoặc chỉ đường dẫn trong Cài đặt.')
   if (!fp) throw new Error('Không tìm thấy ffprobe. Hãy cài FFmpeg hoặc chỉ đường dẫn trong Cài đặt.')
   const m = /version\s+n?(\d+)/i.exec(ff.version)
