@@ -38,6 +38,8 @@ import type { FfmpegBins } from '../media/ffmpeg'
 import type { ProbeResult, SourceFilterItem } from '@shared/ipc'
 import { fillMissing } from '../ai/fill-missing'
 import type { FootageClient } from '../ai/providers/types'
+import { batchPicks } from './batch-memory'
+import { compactTitle } from './headline'
 import { buildCatalog, type Catalog, type CatalogDeps } from './catalog'
 import { applySourceFilter, offTopicCheck } from './source-filter'
 import { writeNarration } from './narration'
@@ -460,6 +462,9 @@ export class JobQueue {
     }
     const meter = new UsageMeter()
     const warnings: string[] = []
+    // (0.9.6) lượt «mỗi video một hook»: những gì các video khác của lượt đã chọn (cảnh, mở đầu, lời, nhạc) → video này né
+    const mem = batchPicks(s, this.jobs.values())
+    if (mem.videos) this.deps.log?.(`[job ${s.id}] lượt ${job.batch?.id}: né ${mem.moments.size} cảnh, ${mem.hooks.length} cảnh mở đầu, ${mem.speech.length} đoạn lời, ${mem.tracks.size} bài nhạc của ${mem.videos} video khác`)
     const say = (progress: number, stage: string, message: string): void => this.update(s, { progress: Math.max(s.progress, Math.min(0.999, progress)), stage, message, costUsd: meter.usd || undefined, timings })
     this.update(s, { status: 'running', startedAt: Date.now(), stage: 'source', message: 'Đang đọc source…', progress: 0.01 }, true)
 
@@ -554,7 +559,7 @@ export class JobQueue {
       say(0.355, 'brain', brainC ? 'Claude đang chọn đoạn lời hay…' : 'Đang chọn đoạn lời…')
       const target = speechTarget(p.durationSec, hookEst, p.cta)
       speechPlan = await pickSpeech(
-        { hook: p.hook.text, ...(userKicker && userKicker !== 'auto' ? { kicker: userKicker } : {}), ...(p.hook.card.headline?.trim() ? { headline: p.hook.card.headline.trim() } : {}), needHeadline: needCard, targetSec: target, count: job.count, captions: p.body.captions, clips, topic: cat.topic, ...(notes ? { notes } : {}) },
+        { hook: p.hook.text, ...(userKicker && userKicker !== 'auto' ? { kicker: userKicker } : {}), ...(p.hook.card.headline?.trim() ? { headline: p.hook.card.headline.trim() } : {}), needHeadline: needCard, targetSec: target, count: job.count, clips, topic: cat.topic, ...(notes ? { notes } : {}), ...(mem.speech.length ? { avoid: mem.speech, ...(job.batch ? { variant: { index: job.batch.index, total: job.batch.total } } : {}) } : {}) },
         { claude: brainC, cache: this.deps.brainCache, signal },
       )
       warnings.push(...speechPlan.warnings)
@@ -592,8 +597,7 @@ export class JobQueue {
       else warnings.push(`Không thấy file mở đầu «${basename(hc.path)}» trong thư mục source → AI tự chọn cảnh mở đầu.`)
     }
     const ai = this.deps.aiFootage ? await this.deps.aiFootage().catch(() => null) : null
-    const wantTexts = p.texts.on && p.texts.ai ? Math.max(3, Math.min(8, Math.round((p.durationSec ?? needSec0) / 6))) : 0
-    const wantDirect = Boolean(notes || wantTexts || (hc.mode === 'auto' && brainC))
+    const wantDirect = Boolean(notes || (hc.mode === 'auto' && brainC))
     const directT0 = Date.now()
     const dirP: Promise<Directives | null> = wantDirect
       ? directEdit(
@@ -604,8 +608,8 @@ export class JobQueue {
             bodyForm: p.body.form,
             ...((p.body.form === 'voice' ? narr : speechPlan?.cuts[0]?.segments.map((x) => x.text).join(' ')) ? { bodyText: p.body.form === 'voice' ? narr : speechPlan?.cuts[0]?.segments.map((x) => x.text).join(' ') } : {}),
             totalSec: needSec0,
-            wantTexts,
             wantHook: hc.mode === 'auto' && !forceHook,
+            ...(mem.hooks.length ? { avoidHooks: mem.hooks } : {}),
             clips: cat.clips,
             ...(cat.topic ? { topic: cat.topic } : {}),
             // chưa bật nguồn AI vẫn cho Claude chỉ ra chỗ thiếu cảnh → báo rõ cần bật Seedance / OpenAI (không tạo gì)
@@ -621,7 +625,7 @@ export class JobQueue {
     say(
       0.36,
       'music',
-      brainC ? (wantDirect ? `Claude đang chọn nhạc + ${notes ? 'đọc ghi chú' : wantTexts ? 'viết chữ thân' : 'chọn cảnh mở đầu'} (song song)…` : 'Claude đang chọn nhạc theo hook…') : 'Đang chọn nhạc theo mood…',
+      brainC ? (wantDirect ? `Claude đang chọn nhạc + ${notes ? 'đọc ghi chú' : 'chọn cảnh mở đầu'} (song song)…` : 'Claude đang chọn nhạc theo hook…') : 'Đang chọn nhạc theo mood…',
     )
     const userMood = p.mood === 'auto' ? undefined : p.mood
     let mood: MusicMood = userMood ?? guessMood(`${p.hook.text} ${p.hook.card.headline ?? ''}`)
@@ -695,6 +699,20 @@ export class JobQueue {
             slot: p.hook.card.slot,
           }
         : null
+    // (0.9.6) tít dài / to quá khung (hook dài «Giống lời hook», tít Claude / file kịch bản dài) → Claude rút gọn cho chữ
+    // trong box đủ to, hộp không che nửa khung. Giọng đọc vẫn đọc đủ lời hook
+    if (card) {
+      const c = await compactTitle(
+        { text: card.headline, hook: p.hook.text, ar: job.aspect, kind: p.newsbox.on ? 'newsbox' : 'newscard', hasKicker: Boolean(card.kicker) },
+        { claude: brainC, ...(this.deps.brainCache ? { cache: this.deps.brainCache } : {}), signal, warn: (m) => warnings.push(m) },
+      )
+      if (c.by !== 'fit' && c.text && c.text !== card.headline) {
+        warnings.push(`Tít dài quá khung → ${c.by === 'claude' ? 'Claude' : 'app'} rút gọn cho chữ đủ to: «${c.text}» (giọng đọc vẫn đọc đủ lời hook).`)
+        this.deps.log?.(`[job ${s.id}] tít rút gọn (${c.by}): «${card.headline}» → «${c.text}»`)
+        card.headline = shownText(c.text, wd)
+      }
+      check()
+    }
 
     // ── 4. VOICE: hook (+ lời thân) — song song, dùng lại câu đã đọc cùng giọng & cảm xúc ──
     say(0.38, 'voice', 'Đang tạo voice AI…')
@@ -739,11 +757,11 @@ export class JobQueue {
     // (0.9.4) nói tới đâu hiện tới đó, mỗi cụm một dòng ngắn
     const style = p.subtitleWordByWord ? wordRevealSubs(style2) : style2
 
-    // ── 5. ĐẠO DIỄN THEO GHI CHÚ (0.9): cảnh mở đầu, nhịp, hiệu ứng, chữ thân AI, cảnh thiếu → tạo bằng AI ──
+    // ── 5. ĐẠO DIỄN THEO GHI CHÚ (0.9): cảnh mở đầu, nhịp, hiệu ứng, cảnh thiếu → tạo bằng AI ──
     // (0.9.4) đã chạy song song với chọn nhạc (5a) — ở đây chỉ chờ kết quả
-    let dir: Directives = { pace: 'normal', fx: 'normal', texts: [], missing: [], sfx: [], todo: [], by: 'none' }
+    let dir: Directives = { pace: 'normal', fx: 'normal', missing: [], sfx: [], todo: [], by: 'none' }
     if (wantDirect) {
-      say(0.39, 'brain', notes ? 'Claude đang đọc ghi chú khi dựng…' : wantTexts ? 'Claude đang viết chữ thân…' : 'Claude đang chọn cảnh mở đầu khớp hook…')
+      say(0.39, 'brain', notes ? 'Claude đang đọc ghi chú khi dựng…' : 'Claude đang chọn cảnh mở đầu khớp hook…')
       dir = (await dirP) ?? dir
       for (const t of dir.todo) warnings.push(`Ghi chú chưa tự làm được: ${t}`)
       if (dir.pace !== 'normal' || dir.fx !== 'normal') this.deps.log?.(`[job ${s.id}] ghi chú → nhịp ${dir.pace}, hiệu ứng ${dir.fx}`)
@@ -793,9 +811,10 @@ export class JobQueue {
     const outDir = join(job.export.dir || (await this.deps.outDir()), folder)
     if (job.export.on) await mkdir(outDir, { recursive: true })
     this.update(s, { outDir: job.export.on ? outDir : projRoot })
-    const used = new Map<string, number>()
-    const hookUsed = new Set<string>()
-    const usedTracks = new Set<string>()
+    // sổ «đã dùng» bắt đầu từ những gì các video khác cùng lượt đã chọn (0.9.6) — không còn 5 video cùng cảnh / cùng nhạc
+    const used = new Map<string, number>(mem.moments)
+    const hookUsed = new Set<string>(mem.hookClips)
+    const usedTracks = new Set<string>(mem.tracks)
     const exports: Promise<void>[] = []
     const active = new Set<Promise<void>>()
     const vShare = 0.58 / job.count
@@ -811,9 +830,10 @@ export class JobQueue {
       // lời của mẫu cho bản này (Claude cắt ít cách hơn số bản → dùng lại vòng tròn)
       const cut = speechPlan ? speechPlan.cuts[k % speechPlan.cuts.length] : null
       // nhạc của bản này: theo thứ tự Claude xếp, mỗi bản một bài; hết thì app tự chọn theo mood
-      // lượt nhiều hook: video thứ i lấy bài hạng (i mod 3) trong các bài Claude xếp cho hook của nó → ít trùng nhạc giữa các video
+      // lượt nhiều hook: bài các video khác đã dùng bị loại (0.9.6, sổ của lượt) → lấy bài hợp nhất còn lại. Chưa có video
+      // nào xong (job cũ / chạy lại lẻ) thì như trước: video thứ i lấy bài hạng (i mod 3)
       const freeRanked = ranked.filter((x) => !usedTracks.has(x))
-      const rankedPath = freeRanked[batch ? batch.index % Math.min(3, Math.max(1, freeRanked.length)) : 0]
+      const rankedPath = freeRanked[batch && !mem.videos ? batch.index % Math.min(3, Math.max(1, freeRanked.length)) : 0]
       const track = (rankedPath && tracks.find((t) => t.path === rankedPath)) || pickTrack(tracks, mood, needSec0, { exclude: usedTracks, seed })
       let feat: MusicFeatures | null = null
       if (track) {
@@ -870,7 +890,6 @@ export class JobQueue {
         fx: dir.fx,
         // (0.9.4) SFX theo nội dung: luật trong ghi chú («khi nhắc đến giá có sfx tiền») + chữ Claude chọn theo lời
         sfxRules: [...notesSfxRules(p.notes), ...dir.sfx],
-        ...(dir.texts.length ? { textLines: dir.texts.map((x) => shownText(x, wd)) } : {}),
         ...(inserts.length ? { inserts } : {}),
       })
       const projectDir = join(projRoot, `${base}_v${vNo(k)}`)
@@ -914,6 +933,13 @@ export class JobQueue {
       v.projectFile = projectFile
       v.durationSec = Math.round(timing.total * 100) / 100
       if (cut) v.speech = cut.segments.map((x) => ({ clip: cat.media.find((m) => m.id === x.clipId)?.name ?? x.clipId, in: x.in, out: x.out, text: x.shown ?? x.text }))
+      // (0.9.6) ghi lại lựa chọn của bản này — video sau cùng lượt (và lần dựng lại) đọc để né
+      const hookShot = plan.assigned.find((a) => a.section === 'hook')
+      v.picks = {
+        moments: plan.assigned.map((a) => a.key),
+        ...(hookShot ? { hook: { clipId: hookShot.clipId, from: hookShot.in } } : {}),
+        ...(cut ? { speech: cut.segments.map((x) => ({ clipId: x.clipId, in: x.in, out: x.out, text: (x.shown ?? x.text).slice(0, 200) })) } : {}),
+      }
       v.warnings = [...new Set([...plan.warnings, ...v.warnings])]
       if (track) {
         v.music = { title: track.title, path: track.path, ...(track.license ? { license: track.license.code, attribution: track.license.attribution } : {}), ...(whyOf.get(track.path) ? { why: whyOf.get(track.path) } : {}) }

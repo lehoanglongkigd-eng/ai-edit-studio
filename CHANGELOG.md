@@ -3,6 +3,30 @@
 Mỗi lần phát hành, thêm một mục `## [x.y.z] — ngày` ở trên cùng. Nội dung mục đó được đăng làm
 ghi chú phát hành trên GitHub và hiện trong app của người dùng ("Có gì mới").
 
+## [0.9.6] — 2026-12-11
+**Mẫu nhanh: dựng nhiều video một lượt thì mỗi video tự khác cảnh, thứ tự source, đoạn lời, cảnh mở đầu và nhạc; tít dài quá khung thì AI tự rút gọn; phụ đề luôn mở ra ở kiểu chữ đỏ viền trắng; bỏ chữ do AI viết trong thân video (hay che mặt người nói).**
+
+- **Các video trong một lượt «Mỗi video một hook» không còn giống nhau** (tự động, không cần bật gì):
+  - App nhớ những gì các video trước trong lượt đã chọn: cảnh, cảnh mở đầu, đoạn lời trong clip, bài nhạc. Video sau tự né.
+  - **Thứ tự source khác nhau**: video 1 theo trình tự quay, video 2 đưa khoảnh khắc mạnh nhất lên đầu, video 3 bắt đầu từ giữa, video 4 đi ngược.
+  - **Đoạn lời trong clip khác nhau** (thân «Giọng của mẫu»): Claude được báo các đoạn video khác đã dùng để chọn đoạn khác. Clip quá ít lời thì mới dùng lại, khi đó không mở đầu bằng đoạn cũ và có báo «Clip ít lời».
+  - **Cảnh mở đầu khác nhau**: Claude chọn cảnh mở đầu né cảnh các video trước đã mở đầu.
+  - **Nhạc khác nhau**: bài các video trước đã dùng bị loại, lấy bài hợp nhất còn lại.
+  - Dựng lại một video trong lượt cũng né các video còn lại. Dựng qua Claude Desktop / Claude Code cũng vậy (nhiều job chung `batch`).
+- **Tít / hook dài hoặc to quá → gọn lại**:
+  - Tít trong box tin tức / khung «Hóng biến» không vừa ở cỡ chữ dễ đọc → Claude rút gọn (giữ ý chính, mọi con số, giá, tên riêng; không thêm gì). Không có Claude → app tự cắt ở chỗ ngắt câu. Giọng đọc vẫn đọc đủ lời hook. Có ghi trong cảnh báo của job, và hộp Mẫu nhanh báo trước khi hook / tít quá dài.
+  - Claude tự viết tít ngắn hơn: 6–12 chữ (trước 8–22).
+  - Khung tít «Hóng biến» tối đa 4 dòng (tự thu cỡ), không còn hộp to che nửa khung.
+  - Tít chạy chữ ở hook: tối đa 2 dòng ở cỡ to nhất vừa; dài thì 3 dòng cỡ nhỏ hơn.
+
+- **Phụ đề đỏ viền trắng là mặc định cố định**: mỗi lần mở hộp Mẫu nhanh, «Kiểu phụ đề» luôn về «Đỏ viền trắng». Chọn «Nhỏ gọn trắng» / «To từng cụm» chỉ áp cho lượt dựng đó, lần sau lại về đỏ.
+- **Bỏ chữ AI trong thân video**:
+  - Thân «Giọng của mẫu»: bỏ «Chữ tóm ý từng đoạn» (Claude viết, VD «GIÁ RẺ NHẤT CHỈ 9.000 ĐỒNG») — thân chỉ còn phụ đề lời nói.
+  - «Chữ trên màn hình» / «Chữ thêm trong thân» chỉ còn Tắt / **Tự ghi** — bỏ «AI viết».
+  - Job / nháp cũ đang bật hai phần này vẫn mở được, dựng lại thì không có chữ AI.
+- **Phụ đề không cắt đôi con số**: «chỉ 9.000 đồng» không còn hiện «CHỈ 9.» rồi «000 ĐỒNG». «1.5 lít», «TP.HCM» cũng vậy.
+- MCP: bỏ `body.captions` và `texts.ai` khỏi hướng dẫn cho Claude Desktop / Claude Code; hướng dẫn dùng `batch` khi mỗi video một hook.
+
 ## [0.9.5] — 2026-12-10
 **Mẫu nhanh: tít «Giống lời hook» (giọng đọc gì, tít ghi y chang — mỗi video theo hook của nó) và mục «Lưu ý chữ & giọng đọc» trước khi bấm dựng (9 ngàn đồng → 9k, giá từ 1 triệu → 1xxx, 9k đọc «9 nghìn»).**
 

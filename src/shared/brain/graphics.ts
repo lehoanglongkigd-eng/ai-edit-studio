@@ -144,6 +144,14 @@ export function fitNewsbox(text: string, ar: AspectRatio, maxLines = 4): { fontS
   const v = ar === '9:16'
   // biên an toàn 4%: ước lượng hụt → bộ vẽ xuống thêm dòng → hộp cao hơn dự tính → nhãn đè chữ dòng đầu
   const innerW = ((v ? 0.8 : 0.56) * (v ? 1080 : 1920) - 2 * (v ? 34 : 30)) * 0.96
+  return fitText(text, innerW, v ? 92 : 80, v ? 46 : 40, maxLines)
+}
+
+/**
+ * (0.9.6) Cỡ chữ lớn nhất trong [small, big] để chữ IN HOA đậm nằm gọn ≤ `maxLines` dòng trong bề rộng `innerW` px (ngắt
+ * dòng theo từ). Không vừa ở cỡ nhỏ nhất → trả cỡ nhỏ nhất + số dòng thật. Hàm thuần.
+ */
+export function fitText(text: string, innerW: number, big: number, small: number, maxLines: number): { fontSize: number; lines: number } {
   const words = text.trim().toUpperCase().split(/\s+/).filter(Boolean)
   const SPACE = capEm(' ')
   const wrap = (size: number): number => {
@@ -159,13 +167,31 @@ export function fitNewsbox(text: string, ar: AspectRatio, maxLines = 4): { fontS
     }
     return lines
   }
-  const big = v ? 92 : 80
-  const small = v ? 46 : 40
   for (let size = big; size >= small; size -= 2) {
     const lines = wrap(size)
     if (lines <= maxLines) return { fontSize: size, lines }
   }
   return { fontSize: small, lines: wrap(small) }
+}
+
+/** (0.9.6) khung tít «Hóng biến»: cỡ chữ để tít ≤ 4 dòng (dọc 66 → 46, ngang 58 → 40) — hộp không phình che nửa khung */
+export function fitNewscard(text: string, ar: AspectRatio, hasKicker: boolean): { fontSize: number; lines: number } {
+  const v = ar === '9:16'
+  const pad = v ? (hasKicker ? 36 : 26) : hasKicker ? 30 : 22
+  const innerW = ((v ? 0.8 : 0.58) * (v ? 1080 : 1920) - 2 * pad) * 0.96
+  return fitText(text, innerW, v ? 66 : 58, v ? 46 : 40, 4)
+}
+
+/**
+ * (0.9.6) tít chạy chữ ở hook: to nhất mà ≤ 2 dòng (dọc 112 → 64); dài hơn thì 3 dòng (76 → 56) — không còn 3 dòng chữ
+ * cỡ 70 phủ nửa trên khung
+ */
+export function fitHookTitle(text: string, ar: AspectRatio): { fontSize: number; lines: number } {
+  const v = ar === '9:16'
+  const innerW = (v ? 0.86 * 1080 : 0.62 * 1920) * 0.94
+  const two = fitText(text, innerW, v ? 112 : 104, 64, 2)
+  if (two.lines <= 2) return two
+  return fitText(text, innerW, v ? 76 : 72, 56, 3)
 }
 
 /**
@@ -353,10 +379,13 @@ export function buildGraphic(g: Graphic, ctx: GraphicContext): TextClip[] {
     }
     case 'keyword': {
       const text = g.text.trim()
+      // (0.9.6) gọn: ≤ 2 dòng ở cỡ to nhất vừa (dài thì 3 dòng nhỏ hơn); bộ vẽ giữ đúng số dòng, thừa thì thu cỡ
+      const fit = fitHookTitle(text, ar)
       const st = style(ar, 'title', {
         fontFamily: L.head,
         fontWeight: L.headW,
-        fontSize: sizeFor(text, 112, 88, 70),
+        fontSize: fit.fontSize,
+        maxLines: Math.max(2, fit.lines),
         lineHeight: 1.1,
         uppercase: true,
         color: L.accent,
@@ -512,11 +541,14 @@ export function buildGraphic(g: Graphic, ctx: GraphicContext): TextClip[] {
       const v = ar === '9:16'
       // có nhãn → hộp tít dày lề hơn để nhãn đè lên phần lề, không che dấu (Ấ, Ằ…) của dòng đầu
       const headPad = v ? (kicker ? 36 : 26) : kicker ? 30 : 22
+      // (0.9.6) tít tối đa 4 dòng (tự thu cỡ) — tít dài không còn thành hộp to che nửa khung
+      const fit = fitNewscard(headline, ar, Boolean(kicker))
       const st = {
         head: style(ar, 'caption', {
           fontFamily: L.head,
           fontWeight: L.headW,
-          fontSize: v ? sizeFor(headline, 66, 58, headline.length > 70 ? 46 : 52) : sizeFor(headline, 58, 50, 44),
+          fontSize: fit.fontSize,
+          maxLines: Math.min(4, fit.lines),
           lineHeight: 1.16,
           uppercase: true,
           color: L.primary,
@@ -541,7 +573,7 @@ export function buildGraphic(g: Graphic, ctx: GraphicContext): TextClip[] {
       }
       const rows = [...(kicker ? [{ key: 'kicker' as const, text: kicker }] : []), { key: 'head' as const, text: headline }]
       // nhãn đè lên mép trên hộp tít (khoảng cách âm) — chỉ lấn vào lề trên của hộp, không chạm dòng chữ
-      const ys = stack(ar, y0, rows.map((r) => blockH(st[r.key], estLines(ar, r.text, st[r.key]))), kicker ? -Math.round(Math.min(blockH(st.kicker) * 0.42, headPad * 0.8)) : 0)
+      const ys = stack(ar, y0, rows.map((r) => blockH(st[r.key], r.key === 'head' ? Math.min(4, fit.lines) : estLines(ar, r.text, st[r.key]))), kicker ? -Math.round(Math.min(blockH(st.kicker) * 0.42, headPad * 0.8)) : 0)
       // hộp tít trước, nhãn sau → nhãn vẽ đè lên viền hộp
       const order = rows.map((r, i) => ({ r, y: ys[i] })).sort((a, b) => (a.r.key === 'head' ? -1 : b.r.key === 'head' ? 1 : 0))
       for (const { r, y } of order) parts.push({ text: r.text, kind: 'caption', style: st[r.key], y, delay: r.key === 'kicker' ? sec(0.12) : 0, animIn: POP() })

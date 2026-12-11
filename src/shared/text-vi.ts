@@ -54,15 +54,30 @@ export function countSyllables(s: string): number {
   return t ? t.split(' ').length : 0
 }
 
-/** Tách câu, giữ dấu câu cuối */
+/**
+ * Tách câu, giữ dấu câu cuối. (0.9.6) dấu . ! ? … chỉ kết câu khi theo sau là khoảng trắng / hết chữ — «9.000 đồng»,
+ * «1.5 lít», «TP.HCM» không bị cắt đôi (phụ đề từng hiện «CHỈ 9.» rồi «000 ĐỒNG»). Dấu 。 luôn kết câu.
+ */
 export function splitSentences(text: string): string[] {
   const out: string[] = []
-  const re = /[^.!?…。]+[.!?…。]*["”')\]]*\s*/g
+  const re = /[.!?…]+["”')\]]*(?=\s|$)|。["”')\]]*/g
+  const push = (raw: string): void => {
+    const s = raw.trim()
+    if (!s) return
+    // đoạn chỉ có dấu câu (VD «. » ở đầu) → dính vào câu trước, không thành câu riêng
+    if (!/[\p{L}\p{N}]/u.test(s)) {
+      if (out.length) out[out.length - 1] += s
+      return
+    }
+    out.push(s)
+  }
+  let last = 0
   let m: RegExpExecArray | null
   while ((m = re.exec(text)) !== null) {
-    const s = m[0].trim()
-    if (s) out.push(s)
+    push(text.slice(last, m.index + m[0].length))
+    last = m.index + m[0].length
   }
+  push(text.slice(last))
   return out.length ? out : text.trim() ? [text.trim()] : []
 }
 

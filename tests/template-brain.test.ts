@@ -1,7 +1,7 @@
 /**
  * Mẫu nhanh Thời sự 0.7 — «bộ não» Claude: chọn lời của mẫu (bắt mép từ, kiểm tra sau Claude, cache, nhánh luật),
  * chọn nhạc theo hook (xếp hạng, câu tìm Openverse, tiếng mở màn), mood đoán theo hook, thời lượng thân «giọng của mẫu»,
- * job cũ vẫn đọc được, planner thân «giọng của mẫu» (A-roll giữ tiếng, phụ đề, chữ tóm ý, khung tít, hook né cảnh A-roll).
+ * job cũ vẫn đọc được, planner thân «giọng của mẫu» (A-roll giữ tiếng, phụ đề, khung tít, không chữ AI trong thân, hook né cảnh A-roll).
  */
 import { afterEach, describe, expect, it } from 'vitest'
 import type { MediaEntry, TranscriptChunk } from '@shared/brain/media-index'
@@ -73,15 +73,15 @@ describe('bắt mép từ + kiểm tra cách cắt', () => {
     expect(alignQuote(c1, 5.4, 8.1, 'Nồi chiên KHÔNG dầu, này tui xả giá!')).toEqual({ a: 5, b: 7.35 })
     // mốc đoán theo cách cũ kéo thêm «một trăm chín» và mất «Nồi»
     expect(snapToWords(c1, 5.4, 8.1)!.text).toBe('chiên không dầu này tui xả giá một trăm chín')
-    const cut = cleanCut([{ clip: 'c1', from: 5.4, to: 8.1, say: 'Nồi chiên không dầu này tui xả giá' }], speechClips(), 20, false, () => undefined)
+    const cut = cleanCut([{ clip: 'c1', from: 5.4, to: 8.1, say: 'Nồi chiên không dầu này tui xả giá' }], speechClips(), 20, () => undefined)
     expect(cut.segments[0]).toMatchObject({ text: 'Nồi chiên không dầu này tui xả giá', in: 4.92, out: 7.4 })
     // lời chép không khớp → theo mốc from/to như cũ
     expect(alignQuote(c1, 5.4, 8.1, 'hoàn toàn khác hẳn câu kia')).toBeNull()
-    const off = cleanCut([{ clip: 'c1', from: 5.2, to: 6.0, say: 'hoàn toàn khác hẳn câu kia' }], speechClips(), 20, false, () => undefined)
+    const off = cleanCut([{ clip: 'c1', from: 5.2, to: 6.0, say: 'hoàn toàn khác hẳn câu kia' }], speechClips(), 20, () => undefined)
     expect(off.segments[0].text).toBe('Nồi chiên không dầu')
   })
 
-  it('bỏ clip lạ / đoạn quá ngắn / trùng / lời bịa; chữ tóm ý chỉ khi bật', () => {
+  it('bỏ clip lạ / đoạn quá ngắn / trùng / lời bịa; (0.9.6) chữ tóm ý Claude trả về bị bỏ qua', () => {
     const warn: string[] = []
     const raw = [
       { clip: 'c9', from: 1, to: 3 },
@@ -90,13 +90,13 @@ describe('bắt mép từ + kiểm tra cách cắt', () => {
       { clip: 'c2', from: 1, to: 1.2 },
       { clip: 'c2', from: 6, to: 7 },
     ]
-    const cut = cleanCut(raw, speechClips(), 20, true, (m) => warn.push(m))
+    const cut = cleanCut(raw, speechClips(), 20, (m) => warn.push(m))
     expect(cut.segments).toHaveLength(1)
-    expect(cut.segments[0]).toMatchObject({ clipId: 'c1', text: KHO, caption: { line1: 'KHO HÀNG', line2: 'ƯỚT SŨNG' } })
+    expect(cut.segments[0]).toMatchObject({ clipId: 'c1', text: KHO })
+    expect(cut.segments[0]).not.toHaveProperty('caption')
     expect(cut.sec).toBeCloseTo(cut.segments[0].out - cut.segments[0].in, 2)
     expect(warn.join(' ')).toMatch(/clip không có/)
     expect(warn.join(' ')).toMatch(/Bỏ 3 đoạn/)
-    expect(cleanCut(raw, speechClips(), 20, false, () => undefined).segments[0].caption).toBeUndefined()
   })
 
   it('dài quá mục tiêu nhiều → bỏ bớt đoạn cuối (vẫn giữ ít nhất ~70% mục tiêu)', () => {
@@ -106,7 +106,7 @@ describe('bắt mép từ + kiểm tra cách cắt', () => {
       { clip: 'c1', from: 5, to: 8.9 },
       { clip: 'c2', from: 1, to: 3.9 },
     ]
-    const cut = cleanCut(raw, speechClips(), 3, true, (m) => warn.push(m))
+    const cut = cleanCut(raw, speechClips(), 3, (m) => warn.push(m))
     expect(cut.segments.map((s) => s.clipId)).toEqual(['c1'])
     expect(warn.join(' ')).toMatch(/bỏ 2 đoạn cuối/)
   })
@@ -151,17 +151,18 @@ describe('Claude chọn lời (Claude giả)', () => {
       },
     ],
   }
-  const input = (o: Partial<PickSpeechInput> = {}): PickSpeechInput => ({ hook: 'Phạm Thoại đứng hình vì cả kho hàng ướt sũng', needHeadline: true, targetSec: 8, count: 2, captions: true, clips: speechClips(), ...o })
+  const input = (o: Partial<PickSpeechInput> = {}): PickSpeechInput => ({ hook: 'Phạm Thoại đứng hình vì cả kho hàng ướt sũng', needHeadline: true, targetSec: 8, count: 2, clips: speechClips(), ...o })
 
-  it('đọc kết quả Claude: 2 bản, chữ tóm ý, nhãn + tít; prompt chỉ gồm lời dùng được; có tính tiền', async () => {
+  it('đọc kết quả Claude: 2 bản, nhãn + tít, không chữ tóm ý; prompt chỉ gồm lời dùng được; có tính tiền', async () => {
     const fake = fakeClaude(() => json(reply))
     setClaudeFactory(fake.factory)
     const meter = new UsageMeter()
     const plan = await pickSpeech(input(), { claude: claudeOf(meter), cache: memCache() })
     expect(plan.by).toBe('claude')
     expect(plan.cuts).toHaveLength(2)
-    expect(plan.cuts[0].segments[0]).toMatchObject({ clipId: 'c1', text: NOI, caption: { line1: 'NỒI CHIÊN KHÔNG DẦU', line2: '199K RẺ ĐIÊNG' } })
-    expect(plan.cuts[0].segments[1].caption).toBeUndefined()
+    // lời Claude cũ (cache) còn line1 / line2 → bỏ qua, không thành chữ trên hình
+    expect(plan.cuts[0].segments[0]).toMatchObject({ clipId: 'c1', text: NOI })
+    expect(plan.cuts.flatMap((c) => c.segments).some((x) => 'caption' in x)).toBe(false)
     expect(plan.cuts[1].segments[0].clipId).toBe('c2')
     expect(plan.kicker).toBe('TOANG THẬT RỒI')
     expect(plan.headline).toMatch(/ướt sũng/)
@@ -174,6 +175,7 @@ describe('Claude chọn lời (Claude giả)', () => {
     expect(prompt).toContain(NOI)
     expect(prompt).not.toContain('[c3]') // không có lời
     expect(prompt).not.toContain('ừm ờ') // lời bịa
+    expect(prompt).not.toMatch(/tóm ý|line1/)
     expect(meter.totals.calls).toBe(1)
   })
 
@@ -303,7 +305,10 @@ describe('thời lượng thân «giọng của mẫu» + job cũ', () => {
     expect(p.mood).toBe('news')
     const fresh = TemplateJobSchema.parse({ sourceFolders: ['/src'], template: { id: 'news', params: { hook: { text: 'Tin nóng hôm nay' }, body: { form: 'speech' } } } })
     expect(fresh.template.params.mood).toBe('auto')
-    expect(fresh.template.params.body).toEqual({ form: 'speech', captions: true })
+    expect(fresh.template.params.body).toEqual({ form: 'speech' })
+    // (0.9.6) job cũ có `captions` vẫn đọc được — trường đó bị bỏ
+    const old2 = TemplateJobSchema.parse({ sourceFolders: ['/src'], template: { id: 'news', params: { hook: { text: 'Tin nóng hôm nay' }, body: { form: 'speech', captions: true } } } })
+    expect(old2.template.params.body).toEqual({ form: 'speech' })
     expect(fresh.template.params.durationSec).toBeUndefined()
   })
 })
@@ -369,8 +374,8 @@ describe('planner thân «giọng của mẫu» → trình dựng', () => {
       { ...media[1], role: 'host' as const, transcript: c2Tr },
     ]
     const segs: SpeechSeg[] = [
-      { clipId: 'c1', in: 0.92, out: 2.83, text: 'Trời ơi kho hàng ướt hết', caption: { line1: 'KHO HÀNG', line2: 'ƯỚT SŨNG' }, gain: 0.5 },
-      { clipId: 'c2', in: 2.92, out: 5.43, text: 'Nồi chiên này xả giá một trăm chín chín', caption: { line1: 'NỒI CHIÊN KHÔNG DẦU', line2: '199K RẺ ĐIÊNG' } },
+      { clipId: 'c1', in: 0.92, out: 2.83, text: 'Trời ơi kho hàng ướt hết', gain: 0.5 },
+      { clipId: 'c2', in: 2.92, out: 5.43, text: 'Nồi chiên này xả giá một trăm chín chín' },
     ]
     const speechSec = segs.reduce((a, s) => a + s.out - s.in, 0)
     const hook = tts('aiHook', p.hook.text, 3)
@@ -431,7 +436,7 @@ describe('planner thân «giọng của mẫu» → trình dựng', () => {
     expect(speechGain(-70)).toBeNull()
   })
 
-  it('khung tít ở hook (không phụ đề trùng), tiếng mở màn Claude chọn, chữ tóm ý neo đầu từng đoạn, CTA 2 dòng', () => {
+  it('khung tít ở hook (không phụ đề trùng), tiếng mở màn Claude chọn, thân không có chữ AI (chỉ phụ đề), CTA 2 dòng', () => {
     const { plan } = build()
     const hook = plan.edl.scenes.find((s) => s.sceneId === 'hook')!
     expect(hook.graphics[0].graphic).toEqual({ kind: 'newscard', kicker: 'CHẤN ĐỘNG', headline: 'Phạm Thoại mất ăn mất ngủ khi cả kho hàng ướt sũng' })
@@ -439,12 +444,8 @@ describe('planner thân «giọng của mẫu» → trình dựng', () => {
     expect(hook.subtitles).toBe(false)
     expect(hook.fx[0].kind).toBe('tape-stop')
     const body = plan.edl.scenes.find((s) => s.sceneId === 'body')!
-    const caps = body.graphics.filter((g) => g.graphic.kind === 'punch')
-    expect(caps.map((g) => g.anchor)).toEqual([
-      { at: 'line', lineId: 'body.s1', word: 0 },
-      { at: 'line', lineId: 'body.s2', word: 0 },
-    ])
-    expect(caps[1].graphic).toEqual({ kind: 'punch', line1: 'NỒI CHIÊN KHÔNG DẦU', line2: '199K RẺ ĐIÊNG' })
+    // (0.9.6) bỏ chữ tóm ý Claude viết — hay đè lên mặt người nói
+    expect(body.graphics).toEqual([])
     const cta = plan.edl.scenes.find((s) => s.sceneId === 'cta')!
     expect(cta.graphics[0].graphic).toEqual({ kind: 'punch', line1: 'SĂN NGAY TRÊN LIVE | 10H - 26.11.26' })
   })
@@ -456,7 +457,7 @@ describe('planner thân «giọng của mẫu» → trình dựng', () => {
     for (const b of hook.broll) for (const s of segs) if (b.src.mediaId === s.clipId) expect(b.src.out <= s.in + 0.05 || b.src.in >= s.out - 0.05).toBe(true)
   })
 
-  it('trình dựng: tổng đúng thời lượng, lời mẫu có phụ đề, khung tít + chữ tóm ý thành chữ, không lỗi chặn', () => {
+  it('trình dựng: tổng đúng thời lượng, lời mẫu có phụ đề, khung tít thành chữ, thân không chữ AI, không lỗi chặn', () => {
     const { plan, r, timing } = build()
     const main = r.project.tracks.find((t) => t.role === 'main')!.clips.slice().sort((a, b) => a.start - b.start)
     expect(S(clipEnd(main[main.length - 1]))).toBeCloseTo(timing.total, 1)
@@ -464,7 +465,7 @@ describe('planner thân «giọng của mẫu» → trình dựng', () => {
     expect(texts.some((c) => c.kind === 'subtitle' && c.sceneId === 'body')).toBe(true)
     expect(texts.filter((c) => c.sceneId === 'hook' && c.kind === 'subtitle')).toEqual([])
     expect(texts.some((c) => c.sceneId === 'hook' && /KHO HÀNG ƯỚT SŨNG/i.test(c.text))).toBe(true)
-    expect(texts.some((c) => c.sceneId === 'body' && c.text === '199K RẺ ĐIÊNG')).toBe(true)
+    expect(texts.filter((c) => c.sceneId === 'body' && c.kind !== 'subtitle')).toEqual([])
     const qa = qaCheck({ edl: plan.edl, spec: plan.spec, index: plan.index, takes: plan.takes, compiled: r })
     expect(qa.filter((q) => q.severity === 'block')).toEqual([])
   })
@@ -516,12 +517,11 @@ describe('phụ đề lời mẫu: Claude sửa chữ máy nghe sai', () => {
       [{ clip: 'c1', from: 5.4, to: 8.1, say: 'Nồi chiên không dầu này tui xả giá', fixed: 'Nồi chiên không dầu này tôi xả giá' }],
       speechClips(),
       20,
-      false,
       () => undefined,
     )
     expect(cut.segments[0]).toMatchObject({ text: 'Nồi chiên không dầu này tui xả giá', shown: 'Nồi chiên không dầu này tôi xả giá' })
     // không căn được chữ (lấy theo mốc giây) → không dùng bản sửa (có thể lệch chữ)
-    const off = cleanCut([{ clip: 'c1', from: 5.2, to: 6.0, say: 'hoàn toàn khác hẳn câu kia', fixed: 'hoàn toàn khác hẳn câu kìa' }], speechClips(), 20, false, () => undefined)
+    const off = cleanCut([{ clip: 'c1', from: 5.2, to: 6.0, say: 'hoàn toàn khác hẳn câu kia', fixed: 'hoàn toàn khác hẳn câu kìa' }], speechClips(), 20, () => undefined)
     expect(off.segments[0].shown).toBeUndefined()
   })
 })

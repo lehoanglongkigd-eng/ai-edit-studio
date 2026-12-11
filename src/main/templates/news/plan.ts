@@ -7,7 +7,7 @@
  *   THÂN  — dạng "chỉ nhạc": B-roll cắt theo nhịp (quay chậm nếu mood cho phép), chữ rải đều, nhạc đầy;
  *           dạng "nhạc + voice": voice đọc tiếp + phụ đề;
  *           dạng "giọng của mẫu": các đoạn lời thật Claude chọn làm A-roll (giữ tiếng gốc), phụ đề hiện từng chữ,
- *           chữ tóm ý từng đoạn, nhạc nền nhỏ dưới lời
+ *           nhạc nền nhỏ dưới lời. Chữ thân chỉ có khi người dùng tự ghi (0.9.6: bỏ chữ AI viết — hay che mặt)
  *   CTA   — tiếng dâng (riser) kết đúng điểm vào CTA → SFX chốt hạ + loé sáng + rung, chữ CTA mạnh, nhạc dâng
  */
 import { createHash } from 'node:crypto'
@@ -95,8 +95,6 @@ export interface NewsPlanInput {
   /** (0.9) lệnh từ ghi chú khi dựng */
   pace?: Pace
   fx?: FxLevel
-  /** (0.9) chữ thân AI viết (khi texts.ai) */
-  textLines?: string[]
   /** (0.9) cảnh AI chèn vào chỗ thiếu */
   inserts?: PlannedInsert[]
   /** (0.9.4) luật SFX theo nội dung — từ ghi chú khi dựng + Claude chọn theo lời đọc */
@@ -215,7 +213,7 @@ export function planNews(inp: NewsPlanInput): NewsPlan {
   const grid = segs.length ? grid0.filter((g) => g.section !== 'body') : grid0
   const avoid = new Map<string, { from: number; to: number }[]>()
   for (const sg of segs) avoid.set(sg.clipId, [...(avoid.get(sg.clipId) ?? []), { from: sg.in, to: sg.out }])
-  const a0 = assignClips(grid, inp.clips, { seed: inp.seed, mood, used: inp.used, hookUsed: inp.hookUsed, avoid, ...(inp.forceHook ? { forceHook: inp.forceHook } : {}) })
+  const a0 = assignClips(grid, inp.clips, { seed: inp.seed, mood, used: inp.used, hookUsed: inp.hookUsed, avoid, variant: Math.max(0, inp.variant - 1), ...(inp.forceHook ? { forceHook: inp.forceHook } : {}) })
   warnings.push(...a0.warnings)
   const inserts = inp.inserts ?? []
   if (segs.length && inserts.some((x) => x.section === 'body')) warnings.push('Thân «Giọng của mẫu» dùng lời thật làm hình — cảnh AI chỉ chèn được ở hook / CTA.')
@@ -285,21 +283,6 @@ export function planNews(inp: NewsPlanInput): NewsPlan {
   if (fxLevel !== 'less' && t.hook.end - t.hook.start >= 3) bodyFx.push({ kind: 'riser-short', anchor: { at: 'scene', offset: 0 }, gain: 0.7 })
   const bodyGraphics: EdlGraphic[] = []
   const textGraphic = (text: string): Graphic => (gossip ? { kind: 'punch', line1: text } : { kind: 'lowerthird', title: text })
-  // chữ tóm ý từng đoạn lời (Claude viết) — neo đầu đoạn, ô trên
-  segs.forEach((sg, i) => {
-    if (!sg.caption?.line1) return
-    bodyGraphics.push({
-      id: `body.c${i + 1}`,
-      graphic: { kind: 'punch', line1: sg.caption.line1, ...(sg.caption.line2 ? { line2: sg.caption.line2 } : {}) },
-      anchor: { at: 'line', lineId: speechLines[i].id, word: 0 },
-      dur: r3(Math.min(6, Math.max(1.2, sg.out - sg.in))),
-      slot: boxAll ? freeSlot : 'top',
-      fromScript: true,
-    })
-    // chữ tóm ý bật ra kèm tiếng pop nhẹ
-    const ck = textCueKind(`${sg.caption.line1} ${sg.caption.line2 ?? ''}`, rules)
-    if (fxLevel !== 'less' || ck) bodyFx.push({ kind: ck ?? (i % 2 ? 'bubble' : 'pop'), anchor: { at: 'line', lineId: speechLines[i].id, word: 0 }, gain: ck ? 0.6 : 0.45 })
-  })
   // (0.9.4) SFX theo nội dung lời nói thật / lời đọc tiếp: đặt đúng chữ (giá → ka-ching, nổ → boom, cảnh báo → còi…)
   const cueAt: number[] = []
   segs.forEach((sg, i) => {
@@ -313,8 +296,8 @@ export function planNews(inp: NewsPlanInput): NewsPlan {
     bodyFx.push(...fx)
   }
   const cuts = segs.length ? [] : assigned.filter((a) => a.section === 'body').map((a) => a.start)
-  const textLines = p.texts.on ? (p.texts.ai ? (inp.textLines ?? []) : p.texts.lines) : []
-  if (p.texts.on && p.texts.ai && !textLines.length) warnings.push('Chữ thân «AI viết»: chưa có dòng nào (cần Claude) — video không có chữ thân.')
+  // (0.9.6) chỉ chữ người dùng tự ghi — job cũ bật «AI viết» coi như tắt (chữ AI hay che mặt)
+  const textLines = p.texts.on && !p.texts.ai ? p.texts.lines : []
   if (textLines.length) {
     const sp = spreadTexts(textLines, t.body.start, t.body.end, { cuts })
     if (!sp.fits) warnings.push(sp.error ?? 'Chữ không đủ chỗ trong thân video.')

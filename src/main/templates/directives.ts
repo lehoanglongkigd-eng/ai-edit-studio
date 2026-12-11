@@ -4,7 +4,6 @@
  *   - pace: nhịp cắt nhanh / vừa / chậm (đổi độ dài shot trung bình);
  *   - fx: hiệu ứng nhiều / vừa / ít (whoosh mỗi điểm cắt, loé sáng, rung… hoặc bớt);
  *   - hook: clip + giây khớp đúng lời hook (khi để «AI chọn» cảnh mở đầu);
- *   - texts: chữ thân AI viết (khi bật «AI viết»);
  *   - missing: chỗ thiếu cảnh cần chèn → tạo bằng Seedance / ảnh AI (mô tả tiếng Việt + tiếng Anh, vị trí, số giây);
  *   - sfx (0.9.4): chữ trong lời hook / lời thân nên có tiếng hợp nghĩa (nhắc giá → ka-ching, nổ → boom…);
  *   - todo: phần ghi chú app chưa tự làm được → báo người dùng.
@@ -36,7 +35,6 @@ export interface Directives {
   pace: Pace
   fx: FxLevel
   hook?: { clipId: string; from: number; why: string }
-  texts: string[]
   missing: MissingShotPlan[]
   /** (0.9.4) chữ trong lời nên có tiếng hợp nghĩa (Claude chọn) */
   sfx: SfxRule[]
@@ -51,10 +49,10 @@ export interface DirectInput {
   bodyForm: 'music' | 'voice' | 'speech'
   bodyText?: string
   totalSec: number
-  /** số dòng chữ thân cần viết (0 = không) */
-  wantTexts: number
   /** cần chọn cảnh mở đầu */
   wantHook: boolean
+  /** (0.9.6) cảnh mở đầu các video khác cùng lượt đã dùng — chọn khoảnh khắc khác */
+  avoidHooks?: { clipId: string; from: number }[]
   clips: ClipInfo[]
   topic?: string
   /** trần số cảnh AI được tạo */
@@ -64,7 +62,7 @@ export interface DirectInput {
 /** hệ số độ dài shot theo nhịp */
 export const PACE_SCALE: Record<Pace, number> = { fast: 0.68, normal: 1, slow: 1.35 }
 
-const NONE: Directives = { pace: 'normal', fx: 'normal', texts: [], missing: [], sfx: [], todo: [], by: 'none' }
+const NONE: Directives = { pace: 'normal', fx: 'normal', missing: [], sfx: [], todo: [], by: 'none' }
 
 /** luật theo từ khoá khi không có Claude (hàm thuần) */
 export function rulesDirectives(notes: string | undefined, maxMissing: number): Directives {
@@ -77,7 +75,7 @@ export function rulesDirectives(notes: string | undefined, maxMissing: number): 
     .slice(0, Math.max(0, maxMissing))
     .map((s, i, arr) => ({ section: 'body' as const, at: (i + 1) / (arr.length + 1), sec: 4, prompt: s.slice(0, 300) }))
   const todo = missing.length ? ['Chưa kết nối Claude → cảnh chèn được tạo theo nguyên câu ghi chú (kết nối Claude để AI hiểu đúng chỗ thiếu và mô tả cảnh rõ hơn).'] : []
-  return { pace, fx, texts: [], missing, sfx: [], todo, by: 'rules' }
+  return { pace, fx, missing, sfx: [], todo, by: 'rules' }
 }
 
 const ReplySchema = z.object({
@@ -87,7 +85,6 @@ const ReplySchema = z.object({
     .object({ clip: z.string().describe('mã clip, VD c3'), from: z.number().describe('giây bắt đầu khoảnh khắc trong clip'), why: z.string() })
     .nullable()
     .describe('cảnh mở đầu khớp nhất với lời hook (null nếu không được yêu cầu)'),
-  texts: z.array(z.string()).describe('chữ hiện trên màn hình ở thân video, mỗi dòng 4–9 chữ, in hoa không cần; rỗng nếu không được yêu cầu'),
   missing: z
     .array(
       z.object({
@@ -157,7 +154,9 @@ export function directPrompt(inp: DirectInput): string {
     'Yêu cầu:',
     '- pace / fx: chỉ đổi khỏi normal khi ghi chú nói rõ (VD «nhịp nhanh, bắt mắt» → fast + more).',
     inp.wantHook ? '- hook: chọn MỘT khoảnh khắc trong các clip trên khớp nhất với lời hook (đúng chủ thể / sự việc, mạnh, gây tò mò). Tránh cảnh người nói vào máy, hình tối / nhoè, clip người dùng hay bỏ hoặc hay đổi khi làm mở đầu; ưu tiên clip người dùng thích làm mở đầu nếu khớp lời hook.' : '- hook: null.',
-    inp.wantTexts ? `- texts: viết ${inp.wantTexts} dòng chữ trên màn hình cho thân video, đi theo mạch nội dung, mỗi dòng 4–9 chữ, giật nhưng KHÔNG bịa chi tiết không có.` : '- texts: [].',
+    inp.wantHook && inp.avoidHooks?.length
+      ? `- Các video khác trong cùng lượt ĐÃ mở đầu bằng: ${inp.avoidHooks.map((h) => `${h.clipId} giây ${h.from.toFixed(1)}`).join(', ')} — chọn khoảnh khắc KHÁC (ưu tiên clip khác) để người xem lướt qua các video không thấy cùng một cảnh mở đầu.`
+      : '',
     inp.maxMissing && notesAskForScenes(inp.notes)
       ? `- missing: CHỈ những cảnh ghi chú yêu cầu chèn / tạo (đúng chỗ, đúng nội dung ghi chú nói). Không tự thêm cảnh ghi chú không nhắc, kể cả khi lời đọc nói tới thứ không có clip. Tối đa ${inp.maxMissing} cảnh. Mô tả cụ thể để AI tạo video.`
       : '- missing: [] (ghi chú không yêu cầu chèn cảnh → KHÔNG tạo cảnh mới; thiếu hình thì dùng clip có sẵn gần nghĩa nhất).',
@@ -170,17 +169,19 @@ export function directPrompt(inp: DirectInput): string {
     .join('\n')
 }
 
+// số 0: chỗ của «số dòng chữ thân AI» (bỏ ở 0.9.6) — giữ để lời đã lưu vẫn dùng lại được
 const keyOf = (inp: DirectInput, model: string): string =>
   `direct2:${createHash('sha1')
-    .update(JSON.stringify([model, inp.hook, inp.headline, inp.notes, inp.bodyForm, inp.bodyText?.slice(0, 1500), Math.round(inp.totalSec), inp.wantTexts, inp.wantHook, inp.maxMissing, inp.topic, inp.clips.map((c) => [c.id, c.name, c.durationSec, c.subject, c.highlights.length, clipNotes(c)])]))
+    .update(JSON.stringify([model, inp.hook, inp.headline, inp.notes, inp.bodyForm, inp.bodyText?.slice(0, 1500), Math.round(inp.totalSec), 0, inp.wantHook, inp.maxMissing, inp.topic, ...(inp.avoidHooks?.length ? [inp.avoidHooks.map((h) => `${h.clipId}@${h.from.toFixed(1)}`)] : []), inp.clips.map((c) => [c.id, c.name, c.durationSec, c.subject, c.highlights.length, clipNotes(c)])]))
     .digest('hex')
     .slice(0, 24)}`
 
 /** làm sạch câu trả lời: clip lạ → bỏ, kẹp giây, cắt số cảnh / số dòng (hàm thuần) */
 export function cleanDirectives(r: Reply, inp: DirectInput): Directives {
   const clip = r.hook ? inp.clips.find((c) => c.id === r.hook!.clip && !c.unusable) : undefined
-  const hook = clip && inp.wantHook ? { clipId: clip.id, from: Math.max(0, Math.min(clip.kind === 'image' ? 0 : Math.max(0, clip.durationSec - 1), r.hook!.from)), why: r.hook!.why.slice(0, 160) } : undefined
-  const texts = inp.wantTexts ? r.texts.map((t) => t.trim().replace(/\s+/g, ' ').slice(0, 140)).filter(Boolean).slice(0, Math.max(1, inp.wantTexts)) : []
+  const hook0 = clip && inp.wantHook ? { clipId: clip.id, from: Math.max(0, Math.min(clip.kind === 'image' ? 0 : Math.max(0, clip.durationSec - 1), r.hook!.from)), why: r.hook!.why.slice(0, 160) } : undefined
+  // (0.9.6) Claude vẫn chọn đúng cảnh mở đầu video khác cùng lượt đã dùng → bỏ, app tự chọn (né clip đã mở đầu)
+  const hook = hook0 && !(inp.avoidHooks ?? []).some((h) => h.clipId === hook0.clipId && (clip!.kind === 'image' || Math.abs(h.from - hook0.from) < 2.5)) ? hook0 : undefined
   // tạo cảnh AI tốn phí → chỉ khi ghi chú yêu cầu rõ (Claude có tự đề xuất cũng bỏ)
   const missing = (notesAskForScenes(inp.notes) ? r.missing : [])
     .filter((m) => m.prompt.trim() || m.promptEn.trim())
@@ -193,16 +194,13 @@ export function cleanDirectives(r: Reply, inp: DirectInput): Directives {
     .filter((x) => x.words && x.words.split(' ').length <= 3 && said.includes(` ${x.words} `))
     .slice(0, 12)
     .map((x) => ({ terms: [x.words], kind: x.sound, fold: true, by: 'claude' as const }))
-  return { pace: r.pace, fx: r.fx, ...(hook ? { hook } : {}), texts, missing, sfx, todo: r.todo.map((t) => t.trim()).filter(Boolean).slice(0, 6), by: 'claude' }
+  return { pace: r.pace, fx: r.fx, ...(hook ? { hook } : {}), missing, sfx, todo: r.todo.map((t) => t.trim()).filter(Boolean).slice(0, 6), by: 'claude' }
 }
 
 export async function directEdit(inp: DirectInput, o: { claude: BrainClaude | null; cache?: BrainCache; signal?: AbortSignal; warn?(m: string): void }): Promise<Directives> {
-  const needClaude = Boolean(inp.notes?.trim()) || inp.wantTexts > 0 || inp.wantHook
+  const needClaude = Boolean(inp.notes?.trim()) || inp.wantHook
   if (!needClaude) return { ...NONE }
-  if (!o.claude) {
-    if (inp.wantTexts) o.warn?.('Chưa kết nối Claude → không viết được chữ thân («AI viết») — tự ghi các dòng hoặc kết nối Claude.')
-    return rulesDirectives(inp.notes, inp.maxMissing)
-  }
+  if (!o.claude) return rulesDirectives(inp.notes, inp.maxMissing)
   const key = keyOf(inp, o.claude.model)
   let reply = (await o.cache?.get<Reply>(key)) ?? null
   if (!reply) {

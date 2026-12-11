@@ -1,7 +1,7 @@
 /**
  * CLAUDE CHỌN LỜI — thân «Giọng của mẫu» của Mẫu nhanh Thời sự. Nhận lời nói đã nghe được (whisper, có mốc từng chữ)
  * của các clip, Claude chọn các đoạn hay nhất nối thành một câu chuyện ăn với hook (kiểu các kênh hóng biến / săn sao),
- * viết chữ tóm ý từng đoạn, và viết nhãn + tít cho khung tít nếu người dùng để trống.
+ * và viết nhãn + tít cho khung tít nếu người dùng để trống. (0.9.6: bỏ chữ tóm ý từng đoạn — hay che mặt người nói.)
  *
  * Sau Claude, app tự kiểm tra lại: bỏ clip lạ, kẹp mốc vào độ dài clip, BẮT VÀO MÉP TỪ (không cắt giữa chữ), bỏ đoạn quá
  * ngắn / chồng nhau, cắt bớt khi dài quá mục tiêu. Không có Claude → chọn theo luật (đoạn lời rõ, dài, theo thứ tự quay).
@@ -12,9 +12,11 @@ import { zodOutputFormat } from '@anthropic-ai/sdk/helpers/zod'
 import { z } from 'zod'
 import type { TranscriptChunk } from '@shared/brain/media-index'
 import { foldText } from '@shared/music-mood'
+import type { SpeechPick } from '@shared/templates/job'
 import type { Highlight } from '../ai/montage-plan'
 import { claudeClient, type UsageMeter } from '../brain/claude/client'
 import { textSimilarity } from '../brain/index/asr-guard'
+import { speechReused } from './batch-memory'
 
 export interface BrainClaude {
   apiKey: string
@@ -47,8 +49,6 @@ export interface SpeechSeg {
   /** (0.9) lời hiện trên phụ đề — Claude đã sửa chữ máy nghe sai («siêu xeo» → «siêu sale»); không có = dùng `text` */
   shown?: string
   why?: string
-  /** chữ tóm ý (dòng 1 trắng, dòng 2 nhấn màu) */
-  caption?: { line1: string; line2?: string }
   /** nhân âm lượng tiếng gốc — runner đo độ to từng đoạn, cân về ngang giọng AI */
   gain?: number
 }
@@ -76,11 +76,16 @@ export interface PickSpeechInput {
   /** giây lời thân nhắm tới */
   targetSec: number
   count: number
-  captions: boolean
   clips: SpeechClip[]
   topic?: string
   /** ghi chú khi dựng của người dùng */
   notes?: string
+  /**
+   * (0.9.6) đoạn lời các video KHÁC cùng lượt «mỗi video một hook» đã dùng — chọn đoạn khác (lời ít mới dùng lại, khi đó
+   * không mở đầu bằng đoạn đó). `variant` = vị trí video này trong lượt
+   */
+  avoid?: SpeechPick[]
+  variant?: { index: number; total: number }
 }
 
 export interface PickOptions {
@@ -228,7 +233,7 @@ export function acceptFix(heard: string, fixed: string | undefined): string | nu
   return f
 }
 
-export function cleanCut(raw: { clip: string; from: number; to: number; say?: string; fixed?: string; why?: string; line1?: string; line2?: string }[], clips: SpeechClip[], targetSec: number, captions: boolean, warn: (m: string) => void): SpeechCut {
+export function cleanCut(raw: { clip: string; from: number; to: number; say?: string; fixed?: string; why?: string }[], clips: SpeechClip[], targetSec: number, warn: (m: string) => void): SpeechCut {
   const byId = new Map(clips.map((c) => [c.id, c]))
   const segs: SpeechSeg[] = []
   let unknown = 0
@@ -253,11 +258,9 @@ export function cleanCut(raw: { clip: string; from: number; to: number; say?: st
       dropped++
       continue
     }
-    const l1 = r.line1?.trim()
-    const l2 = r.line2?.trim()
     // bản sửa chính tả chỉ khớp khi app căn được đúng chữ của «say» (đoạn lấy theo mốc giây có thể lệch chữ)
     const shown = al ? acceptFix(sn.text, r.fixed) : null
-    segs.push({ clipId: clip.id, in: sn.in, out: sn.out, text: sn.text, ...(shown ? { shown } : {}), ...(r.why?.trim() ? { why: r.why.trim().slice(0, 160) } : {}), ...(captions && l1 ? { caption: { line1: l1.slice(0, 48), ...(l2 ? { line2: l2.slice(0, 40) } : {}) } } : {}) })
+    segs.push({ clipId: clip.id, in: sn.in, out: sn.out, text: sn.text, ...(shown ? { shown } : {}), ...(r.why?.trim() ? { why: r.why.trim().slice(0, 160) } : {}) })
   }
   if (unknown) warn(`Claude chọn ${unknown} đoạn ở clip không có — đã bỏ.`)
   if (dropped) warn(`Bỏ ${dropped} đoạn lời quá ngắn / trùng nhau / không có chữ.`)
@@ -279,14 +282,31 @@ export function cleanCut(raw: { clip: string; from: number; to: number; say?: st
 // ───────── không có Claude: chọn theo luật ─────────
 
 /** đoạn lời rõ nhất (dài vừa, xác suất cao), theo thứ tự quay; bản k mở đầu bằng đoạn mạnh thứ k */
-export function rulesCuts(clips: SpeechClip[], targetSec: number, count: number): SpeechCut[] {
+/**
+ * (0.9.6) sau khi chọn lời: đoạn mở đầu thân không được trùng đoạn video khác cùng lượt đã dùng (đưa đoạn chưa dùng đầu
+ * tiên lên trước); dùng lại quá nửa → báo (clip ít lời). Hàm thuần.
+ */
+export function varyFromBatch(cut: SpeechCut, avoid: SpeechPick[], warn: (m: string) => void): SpeechCut {
+  if (!avoid.length || !cut.segments.length) return cut
+  const reused = cut.segments.map((x) => speechReused(x, avoid))
+  let segs = cut.segments
+  const fresh = reused.indexOf(false)
+  if (reused[0] && fresh > 0) segs = [segs[fresh], ...segs.filter((_, i) => i !== fresh)]
+  const n = reused.filter(Boolean).length
+  if (n * 2 > segs.length) warn(`Clip ít lời: video này dùng lại ${n}/${segs.length} đoạn lời đã có ở video khác trong lượt (đã đổi thứ tự cho khác) — thêm clip có lời để các video khác nhau hơn.`)
+  return segs === cut.segments ? cut : { ...cut, segments: segs }
+}
+
+export function rulesCuts(clips: SpeechClip[], targetSec: number, count: number, avoid: SpeechPick[] = []): SpeechCut[] {
   const cands = clips
     .flatMap((c) =>
       c.transcript.filter(usableChunk).map((ch) => {
         const words = ch.text.split(/\s+/).filter(Boolean).length
         const len = ch.out - ch.in
-        const score = Math.min(words, 18) / 18 + (ch.meanP ?? 0.7) - (ch.flags.includes('lowconf') ? 0.5 : 0) - (len > 10 ? 0.3 : 0)
-        return { c, ch, words, score }
+        // (0.9.6) đoạn video khác cùng lượt đã dùng → xuống cuối hàng (lời ít mới phải dùng lại)
+        const reused = speechReused({ clipId: c.id, in: ch.in, out: ch.out }, avoid)
+        const score = Math.min(words, 18) / 18 + (ch.meanP ?? 0.7) - (ch.flags.includes('lowconf') ? 0.5 : 0) - (len > 10 ? 0.3 : 0) - (reused ? 3 : 0)
+        return { c, ch, words, score, reused }
       }),
     )
     .filter((x) => x.words >= 3 && x.ch.out - x.ch.in >= MIN_SEG)
@@ -295,7 +315,8 @@ export function rulesCuts(clips: SpeechClip[], targetSec: number, count: number)
   const out: SpeechCut[] = []
   for (let k = 0; k < count; k++) {
     const opener = ranked[k % ranked.length]
-    const rest = ranked.filter((x) => x !== opener).sort((a, b) => a.c.order - b.c.order || a.ch.in - b.ch.in)
+    // đoạn chưa dùng trước (theo trình tự quay), đoạn đã dùng ở video khác để sau cùng
+    const rest = ranked.filter((x) => x !== opener).sort((a, b) => Number(a.reused) - Number(b.reused) || a.c.order - b.c.order || a.ch.in - b.ch.in)
     const segs: SpeechSeg[] = []
     for (const x of [opener, ...rest]) {
       if (total(segs) >= targetSec * 0.95) break
@@ -313,7 +334,7 @@ export function rulesCuts(clips: SpeechClip[], targetSec: number, count: number)
 
 const ReplySchema = z.object({
   kicker: z.string().describe('nhãn khung tít, 1–3 chữ IN HOA (VD: CHẤN ĐỘNG, TOANG THẬT RỒI) — chỉ khi được yêu cầu'),
-  headline: z.string().describe('tít trong khung, 8–22 chữ, giật nhưng đúng sự thật trong lời nói — chỉ khi được yêu cầu'),
+  headline: z.string().describe('tít trong khung, 6–12 chữ (≤ 50 ký tự, vừa 2–3 dòng), giật nhưng đúng sự thật trong lời nói — chỉ khi được yêu cầu'),
   cuts: z
     .array(
       z.object({
@@ -327,8 +348,6 @@ const ReplySchema = z.object({
             from: z.number().describe('giây bắt đầu trong clip'),
             to: z.number().describe('giây kết thúc trong clip'),
             why: z.string().describe('vì sao chọn (ngắn)'),
-            line1: z.string().describe('chữ tóm ý dòng 1 (trắng), ≤ 5 chữ — rỗng nếu không cần'),
-            line2: z.string().describe('chữ tóm ý dòng 2 (đỏ, nhấn), ≤ 4 chữ — rỗng nếu không có'),
           }),
         ),
       }),
@@ -347,6 +366,18 @@ function clipBlock(c: SpeechClip): string {
   return [head, ...(hl.length ? [`  khoảnh khắc hình: ${hl.join(' | ')}`] : []), ...lines].join('\n')
 }
 
+/** (0.9.6) đoạn lời các video khác cùng lượt đã dùng → dặn Claude chọn khác (rỗng nếu không có) */
+function avoidBlock(inp: PickSpeechInput): string {
+  const av = inp.avoid ?? []
+  if (!av.length) return ''
+  const pos = inp.variant ? `video ${inp.variant.index + 1}/${inp.variant.total}` : 'một video'
+  const list = av.slice(0, 40).map((a) => `- [${a.clipId}] ${fmt(a.in)}–${fmt(a.out)}: "${a.text.trim().slice(0, 120)}"`)
+  return `
+Đây là ${pos} trong một lượt dựng nhiều video (mỗi video một hook riêng) — người xem lướt qua các video phải thấy KHÁC nhau.
+Các video khác trong lượt ĐÃ dùng những đoạn lời sau. Chọn đoạn KHÁC; chỉ khi lời trong clip quá ít mới được dùng lại vài đoạn, khi đó KHÔNG mở đầu thân bằng đoạn đã dùng và đổi thứ tự cho khác:
+${list.join('\n')}`
+}
+
 export function speechPrompt(inp: PickSpeechInput): string {
   return `Bạn là biên tập viên chính của một kênh TikTok kiểu thời sự / hóng biến / săn sao (video giật tít, drama, hấp dẫn từ giây đầu). Video gồm:
 1) HOOK: giọng AI đọc câu mở đầu + khung tít (nhãn đỏ + tít chữ đỏ trên hộp trắng).
@@ -358,7 +389,7 @@ Lời hook: "${inp.hook}"${inp.headline ? `\nTít người dùng đặt: "${inp.
 Lời nói nghe được trong các clip (mốc giây trong từng clip):
 ${inp.clips.map(clipBlock).join('\n\n')}
 
-Hãy chọn lời cho THÂN của ${inp.count} bản video, mỗi bản tổng khoảng ${Math.round(inp.targetSec)} giây lời (±15%).
+Hãy chọn lời cho THÂN của ${inp.count} bản video, mỗi bản tổng khoảng ${Math.round(inp.targetSec)} giây lời (±15%).${avoidBlock(inp)}
 Cách chọn của dân dựng kênh hóng biến:
 - Đoạn đầu thân phải là câu phản ứng / tiết lộ mạnh nhất, nối tiếp đúng điều hook vừa hứa.
 - Nối các đoạn thành một mạch chuyện dễ hiểu: bối cảnh → cao trào → chốt (giá, kết quả, câu nói "đắt" nhất).
@@ -371,14 +402,14 @@ Cách chọn của dân dựng kênh hóng biến:
 - Lấy một phần câu thì chép đúng phần giữ lại vào say (app căn mốc theo chữ) và ước from/to theo vị trí trong câu. Chữ cuối phải trọn ý — không dừng ở chữ lửng như "Mã", "Cái", "Là".
 - Các bản khác nhau rõ: mở đầu bằng đoạn khác nhau, không trùng quá nửa số đoạn với bản khác. Ít lời quá thì được dùng lại đoạn nhưng đổi thứ tự.
 - Bỏ đoạn "nghe không rõ" trừ khi rất đắt.
-- KHÔNG bịa: chỉ chọn lời có thật; chữ tóm ý chỉ nói điều lời nói / hình có.
-${inp.captions ? '- Chữ tóm ý mỗi đoạn: line1 ≤ 5 chữ nêu đối tượng/việc (VD "NỒI CHIÊN KHÔNG DẦU"), line2 ≤ 4 chữ là chỗ nhấn giật (VD "199K RẺ ĐIÊNG", "GIÁ SỐC!!!"). Có số / giá trong lời thì đưa vào. Đoạn không có gì để tóm thì để rỗng cả hai.' : '- Không cần chữ tóm ý: để line1, line2 rỗng.'}
-${inp.needHeadline ? '- Viết luôn kicker (nhãn 1–3 chữ in hoa, VD CHẤN ĐỘNG / TOANG THẬT RỒI / BIẾN CĂNG) và headline (tít 8–22 chữ, kiểu báo lá cải giật nhưng đúng sự thật, VD "Phạm Thoại mất ăn mất ngủ khi cả kho hàng ướt sũng, quyết định xả hàng như cho không").' : '- kicker và headline để rỗng (đã có).'}`
+- KHÔNG bịa: chỉ chọn lời có thật.
+${inp.needHeadline ? '- Viết luôn kicker (nhãn 1–3 chữ in hoa, VD CHẤN ĐỘNG / TOANG THẬT RỒI / BIẾN CĂNG) và headline (tít 6–12 chữ, ≤ 50 ký tự để chữ trong box đủ to, kiểu báo lá cải giật nhưng đúng sự thật, VD "Phạm Thoại mất ăn mất ngủ vì kho hàng ướt sũng").' : '- kicker và headline để rỗng (đã có).'}`
 }
 
+// `cap: true`: khoá cũ thời còn chữ tóm ý (bỏ ở 0.9.6) — giữ để các đoạn lời Claude đã chọn vẫn dùng lại được
 const cacheKeyOf = (inp: PickSpeechInput, model: string): string =>
   createHash('sha1')
-    .update(JSON.stringify({ v: 4, model, hook: inp.hook, kicker: inp.kicker, headline: inp.headline, need: inp.needHeadline, t: Math.round(inp.targetSec), n: inp.count, cap: inp.captions, notes: inp.notes?.trim() || undefined, clips: inp.clips.map((c) => [c.id, c.name, c.durationSec, c.transcript.map((t) => [t.in, t.out, t.text, t.flags])]) }))
+    .update(JSON.stringify({ v: 4, model, hook: inp.hook, kicker: inp.kicker, headline: inp.headline, need: inp.needHeadline, t: Math.round(inp.targetSec), n: inp.count, cap: true, notes: inp.notes?.trim() || undefined, ...(inp.avoid?.length ? { avoid: inp.avoid.map((a) => [a.clipId, r2(a.in), r2(a.out)]) } : {}), clips: inp.clips.map((c) => [c.id, c.name, c.durationSec, c.transcript.map((t) => [t.in, t.out, t.text, t.flags])]) }))
     .digest('hex')
     .slice(0, 24)
 
@@ -391,7 +422,7 @@ export async function pickSpeech(inp: PickSpeechInput, o: PickOptions): Promise<
   if (!clips.length) throw new Error('Không nghe được lời nói nào trong các clip — chọn thân «Chỉ nhạc» hoặc «Nhạc + giọng AI».')
   const fallback = (why: string): SpeechPlan => {
     warn(why)
-    const cuts = rulesCuts(clips, inp.targetSec, inp.count)
+    const cuts = rulesCuts(clips, inp.targetSec, inp.count, inp.avoid)
     if (!cuts.length) throw new Error('Lời nói trong các clip quá ít / không rõ để dựng thân «Giọng của mẫu».')
     return { cuts, by: 'rules', warnings }
   }
@@ -421,7 +452,7 @@ export async function pickSpeech(inp: PickSpeechInput, o: PickOptions): Promise<
       return fallback(`Claude chọn lời lỗi (${(e as Error).message.split('\n')[0].slice(0, 120)}) → chọn theo luật.`)
     }
   }
-  const cuts = reply.cuts.map((c) => cleanCut(c.segments, clips, inp.targetSec, inp.captions, warn)).filter((c) => c.segments.length)
+  const cuts = reply.cuts.map((c) => varyFromBatch(cleanCut(c.segments, clips, inp.targetSec, warn), inp.avoid ?? [], warn)).filter((c) => c.segments.length)
   if (!cuts.length) return fallback('Claude không chọn được đoạn lời hợp lệ → chọn theo luật.')
   if (cuts.length < inp.count) warn(`Claude chỉ cắt được ${cuts.length}/${inp.count} cách khác nhau — các bản sau dùng lại cách cắt trước.`)
   const kicker = inp.needHeadline ? reply.kicker.trim().slice(0, 40) : ''

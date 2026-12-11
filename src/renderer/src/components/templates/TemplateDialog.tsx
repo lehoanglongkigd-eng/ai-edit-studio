@@ -13,7 +13,7 @@ import type { AspectRatio } from '@shared/schema/project'
 import type { PublicSettings, TtsProvider } from '@shared/schema/settings'
 import { hookHeadline, KICKER_SUGGESTIONS, TEMPLATE_KINDS, TemplateJobSchema, type CtaSfx, type MoodChoice, type NewsLook, type TemplateJobInput } from '@shared/templates/job'
 import { spreadTexts } from '@shared/templates/spread'
-import { fitNewsbox } from '@shared/brain/graphics'
+import { titleFits } from '@shared/templates/title-fit'
 import { notesAskForScenes } from '@shared/templates/notes'
 import { parseWordRules, wordingOn, type Wording } from '@shared/templates/wording'
 import { estimateSpeechSec, sectionTiming, speechTarget } from '@shared/templates/timing'
@@ -63,7 +63,7 @@ interface Draft {
   perVideo: PerVideoRow[]
   voice: TtsProvider | null
   emotion: VoiceEmotion
-  /** kiểu chữ: Hóng biến (khung tít, chữ tóm ý 2 dòng, phụ đề từng chữ) / Bản tin */
+  /** kiểu chữ: Hóng biến (khung tít, phụ đề từng chữ) / Bản tin */
   look: NewsLook
   /** nhãn khung tít: 'auto' = Claude chọn, '' = không nhãn */
   kicker: string
@@ -84,8 +84,6 @@ interface Draft {
   colorMode: 'original' | 'auto'
   /** (0.9.4) phụ đề nói tới đâu hiện tới đó */
   subWord: boolean
-  /** thân «giọng của mẫu»: Claude viết chữ tóm ý từng đoạn */
-  captions: boolean
   mood: MoodChoice
   musicPath: string | null
   textsOn: boolean
@@ -104,11 +102,9 @@ interface Draft {
   newsboxOn: boolean
   newsboxPos: 'middle' | 'top' | 'lower'
   newsboxSpan: 'video' | 'hook'
-  /** (0.9) chữ thân: Claude viết */
-  textsAi: boolean
-  /** (0.9) kiểu phụ đề — 0.9.1 mặc định đỏ viền trắng như clip mẫu */
+  /** (0.9) kiểu phụ đề — mặc định đỏ viền trắng như clip mẫu; (0.9.6) mỗi lần mở hộp đều về «Đỏ viền trắng» (không nhớ) */
   subSize: 'red' | 'small' | 'big'
-  /** phiên bản nháp — 2 (0.9.1): đổi mặc định phụ đề đỏ + box ở chỗ «Dưới» đã chốt */
+  /** phiên bản nháp — 2 (0.9.1): đổi mặc định phụ đề đỏ + box ở chỗ «Dưới» đã chốt · 3 (0.9.6): bỏ chữ AI viết */
   rev?: number
   /** (0.9) ghi chú khi dựng — AI đọc và làm theo */
   notes: string
@@ -149,7 +145,6 @@ const EMPTY: Draft = {
   voiceFile: null,
   colorMode: 'auto',
   subWord: true,
-  captions: true,
   mood: 'auto',
   musicPath: null,
   textsOn: false,
@@ -165,9 +160,8 @@ const EMPTY: Draft = {
   newsboxOn: false,
   newsboxPos: 'lower',
   newsboxSpan: 'video',
-  textsAi: false,
   subSize: 'red',
-  rev: 2,
+  rev: 3,
   notes: '',
   wordText: '',
   wordVoice: '',
@@ -187,12 +181,15 @@ function loadDraft(): Draft {
   try {
     const raw = localStorage.getItem(DRAFT_KEY)
     if (raw) {
-      const saved = JSON.parse(raw) as Partial<Draft>
-      const d = { ...EMPTY, ...saved }
+      const { captions: _c, textsAi, ...saved } = JSON.parse(raw) as Partial<Draft> & { captions?: boolean; textsAi?: boolean }
+      // (0.9.6) phụ đề luôn mở ra ở kiểu «Đỏ viền trắng» — đổi kiểu khác chỉ có hiệu lực cho lần dựng đó
+      const d: Draft = { ...EMPTY, ...saved, subSize: 'red', rev: 3 }
       // nháp 0.8: tít đã gõ → «Tự ghi»
       if (!saved.headlineMode) d.headlineMode = d.headline.trim() ? 'manual' : 'ai'
-      // nháp trước 0.9.1: chuyển sang kiểu cố định bạn đã chốt (phụ đề đỏ viền trắng, box ở dưới)
-      if ((saved.rev ?? 1) < 2) Object.assign(d, { subSize: 'red', newsboxPos: 'lower', rev: 2 })
+      // nháp trước 0.9.1: box ở chỗ «Dưới» đã chốt
+      if ((saved.rev ?? 1) < 2) d.newsboxPos = 'lower'
+      // (0.9.6) bỏ chữ thân «AI viết» (hay che mặt) → nháp đang để AI viết thì tắt chữ thân
+      if (textsAi) d.textsOn = false
       return d
     }
     const old = localStorage.getItem(DRAFT_KEY_V1)
@@ -256,11 +253,11 @@ export function buildJob(d: Draft): TemplateJobInput {
           d.form === 'music'
             ? { form: 'music' }
             : d.form === 'speech'
-              ? { form: 'speech', captions: d.captions }
+              ? { form: 'speech' }
               : { form: 'voice', narration: d.narration.trim(), ai: d.narrAi, ...(d.voiceFile ? { voiceFile: d.voiceFile } : {}) },
         mood: d.mood,
         ...(d.musicPath ? { musicPath: d.musicPath } : {}),
-        texts: { on: d.textsOn, ai: d.textsOn && d.textsAi, lines: d.textsOn && !d.textsAi ? lines(d.texts) : [] },
+        texts: { on: d.textsOn, lines: d.textsOn ? lines(d.texts) : [] },
         cta: { on: d.ctaOn, sfx: d.ctaSfx, ...(d.ctaOn ? { text: d.ctaText.trim() } : {}) },
         subtitles: d.subtitles ? 'narration' : 'off',
         subtitleSize: d.subSize,
@@ -386,9 +383,9 @@ export function TemplateDialog({ top, onClose }: { top: ReactNode; onClose(): vo
       cta,
     })
     const tl = lines(d.texts)
-    const spread = d.textsOn && !d.textsAi && tl.length ? spreadTexts(tl, timing.body.start, timing.body.end) : null
+    const spread = d.textsOn && tl.length ? spreadTexts(tl, timing.body.start, timing.body.end) : null
     return { timing, spread }
-  }, [d.hookText, d.hookPer, d.bodyPer, d.count, d.perVideo, d.narrAi, d.voice, d.form, d.durationSec, d.narration, d.ctaOn, d.ctaText, d.textsOn, d.textsAi, d.texts])
+  }, [d.hookText, d.hookPer, d.bodyPer, d.count, d.perVideo, d.narrAi, d.voice, d.form, d.durationSec, d.narration, d.ctaOn, d.ctaText, d.textsOn, d.texts])
   const speechNoWhisper = d.form === 'speech' && !hasWhisper
 
   const jobs = useMemo(() => buildJobs(d, 'check'), [d])
@@ -483,11 +480,11 @@ export function TemplateDialog({ top, onClose }: { top: ReactNode; onClose(): vo
         />
       </span>
     ) : null
-  // (0.9.5) «tít giống lời hook» + box tin tức: hook dài → chữ trong box thu nhỏ (báo trước)
-  const longHook =
-    d.headlineMode === 'hook' &&
-    d.newsboxOn &&
-    (perVideoOn(d) ? d.perVideo.slice(0, d.count).map((r) => r.hook) : [d.hookText]).some((h) => h.trim() && fitNewsbox(hookHeadline(h), d.aspect).fontSize <= 60)
+  // (0.9.6) tít không vừa khung ở cỡ dễ đọc → lúc dựng Claude rút gọn (báo trước ở đây)
+  const hasCard = d.look === 'gossip' || d.newsboxOn
+  const tooLong = (t: string): boolean => hasCard && Boolean(t.trim()) && !titleFits(t, d.aspect, d.newsboxOn ? 'newsbox' : 'newscard', d.kicker !== '')
+  const longHook = d.headlineMode === 'hook' && (perVideoOn(d) ? d.perVideo.slice(0, d.count).map((r) => r.hook) : [d.hookText]).some((h) => tooLong(hookHeadline(h)))
+  const longHeadline = d.headlineMode === 'manual' && tooLong(d.headline)
   const kickerCustom = d.kicker !== 'auto' && d.kicker !== '' && !(KICKER_SUGGESTIONS as readonly string[]).includes(d.kicker)
 
   return (
@@ -589,7 +586,7 @@ export function TemplateDialog({ top, onClose }: { top: ReactNode; onClose(): vo
           </div>
           <div className="hint">
             {d.look === 'gossip'
-              ? 'Hóng biến: khung tít nhãn đỏ + hộp trắng chữ đỏ ở hook, chữ tóm ý 2 dòng (trắng / đỏ) ở trên.'
+              ? 'Hóng biến: khung tít nhãn đỏ + hộp trắng chữ đỏ ở hook.'
               : 'Bản tin: tít chạy theo từng chữ ở hook, chữ dạng thanh tên ở dưới, phụ đề theo style đã chọn.'}
           </div>
           {d.count > 1 && (
@@ -703,10 +700,13 @@ export function TemplateDialog({ top, onClose }: { top: ReactNode; onClose(): vo
                 {d.headlineMode === 'hook' ? (
                   <span className="hint" style={{ margin: 0, flex: 1 }}>
                     {perVideoOn(d) ? 'Tít mỗi video = đúng lời hook của video đó — giọng đọc gì, tít ghi y chang.' : 'Tít = đúng lời hook — giọng đọc gì, tít ghi y chang.'}
-                    {longHook ? ' Hook dài → chữ trong box tự nhỏ lại cho vừa 4 dòng.' : ''}
+                    {longHook ? ' Hook dài quá khung → lúc dựng AI tự rút gọn tít cho chữ đủ to (giọng vẫn đọc đủ lời hook).' : ''}
                   </span>
                 ) : d.headlineMode === 'manual' ? (
-                  <input className="input" style={{ flex: 1, minWidth: 220 }} maxLength={200} value={d.headline} onChange={(e) => set('headline', e.target.value)} placeholder={d.newsboxOn ? 'Tít trong box, 10–20 chữ (app tự chia 3–4 dòng)' : 'Tít trong khung'} aria-label="Tít" />
+                  <>
+                    <input className="input" style={{ flex: 1, minWidth: 220 }} maxLength={200} value={d.headline} onChange={(e) => set('headline', e.target.value)} placeholder={d.newsboxOn ? 'Tít trong box, 6–12 chữ (app tự chia 2–4 dòng)' : 'Tít trong khung, 6–12 chữ'} aria-label="Tít" />
+                    {longHeadline && <span className="hint" style={{ margin: 0, width: '100%' }}>Tít dài quá khung → lúc dựng AI tự rút gọn cho chữ đủ to (giữ ý, số, tên riêng).</span>}
+                  </>
                 ) : (
                   <span className="hint" style={{ margin: 0, flex: 1 }}>{hasClaude ? 'Claude viết tít giật từ lời hook (và lời nói trong clip).' : 'Chưa kết nối Claude → dùng chính lời hook làm tít.'}</span>
                 )}
@@ -777,7 +777,6 @@ export function TemplateDialog({ top, onClose }: { top: ReactNode; onClose(): vo
               <span className="hint" style={{ margin: 0 }}>giây{d.form === 'speech' ? ' — độ dài thật theo các đoạn lời được chọn' : ''}</span>
               {d.form === 'speech' && (
                 <div style={{ display: 'flex', gap: 14, width: '100%', flexWrap: 'wrap' }}>
-                  <Toggle checked={d.captions} onChange={(v) => set('captions', v)} label={`Chữ tóm ý từng đoạn${hasClaude ? ' (Claude viết, VD «NỒI CHIÊN KHÔNG DẦU / 199K RẺ ĐIÊNG»)' : ''}`} />
                   <Toggle checked={d.subtitles} onChange={(v) => set('subtitles', v)} label="Phụ đề lời nói" />
                   {subSizePick}
                   {d.subtitles && <Toggle checked={d.subWord} onChange={(v) => set('subWord', v)} label="Nói tới đâu hiện tới đó (1 dòng ngắn)" />}
@@ -890,19 +889,17 @@ export function TemplateDialog({ top, onClose }: { top: ReactNode; onClose(): vo
           )}
           <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: 8, flexWrap: 'wrap' }}>
             <span className="hint" style={{ margin: 0 }}>{d.form === 'speech' ? 'Chữ thêm trong thân' : 'Chữ trên màn hình'}</span>
-            <Segmented<'off' | 'ai' | 'manual'>
-              value={!d.textsOn ? 'off' : d.textsAi ? 'ai' : 'manual'}
-              onChange={(v) => setD((x) => ({ ...x, textsOn: v !== 'off', textsAi: v === 'ai' }))}
+            <Segmented<'off' | 'manual'>
+              value={d.textsOn ? 'manual' : 'off'}
+              onChange={(v) => set('textsOn', v === 'manual')}
               options={[
                 { value: 'off', label: 'Tắt' },
-                { value: 'ai', label: 'AI viết' },
                 { value: 'manual', label: 'Tự ghi' },
               ]}
             />
-            {d.textsOn && d.textsAi && <span className="hint" style={{ margin: 0 }}>{hasClaude ? 'Claude viết 3–8 dòng ngắn theo nội dung clip, rải đều trong thân.' : 'Cần kết nối Claude.'}</span>}
           </div>
           <div>
-            {d.textsOn && !d.textsAi && (
+            {d.textsOn && (
               <>
                 <textarea className="textarea" rows={4} style={{ marginTop: 6 }} value={d.texts} onChange={(e) => set('texts', e.target.value)} placeholder={'Mỗi dòng một câu, VD:\nGiá tăng 3 phiên liên tiếp\nNgười dân đổ xô đi mua\nChuyên gia khuyên thận trọng'} />
                 <div className="hint">

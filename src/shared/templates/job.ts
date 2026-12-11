@@ -96,8 +96,11 @@ export const NewsParamsSchema = z
          */
         voiceFile: z.string().min(1).optional(),
       }),
-      /** giọng của mẫu: nghe lời nói trong các clip, Claude chọn đoạn hay, giữ tiếng thật (+ chữ tóm ý từng đoạn) */
-      z.object({ form: z.literal('speech'), captions: z.boolean().default(true) }),
+      /**
+       * giọng của mẫu: nghe lời nói trong các clip, Claude chọn đoạn hay, giữ tiếng thật. (0.9.6) bỏ chữ tóm ý từng đoạn
+       * (Claude viết, hay che mặt người nói) — job cũ có `captions` vẫn đọc được, trường đó bị bỏ qua
+       */
+      z.object({ form: z.literal('speech') }),
     ]),
     mood: MoodChoiceSchema.default('auto'),
     /** chỉ định bài nhạc (bỏ trống = app tự chọn theo mood) */
@@ -107,7 +110,10 @@ export const NewsParamsSchema = z
      * SDR cho đúng màu) · 'auto' = tự cân an toàn (không đẩy sáng làm cháy vùng sáng) + look nhẹ theo mood
      */
     color: z.enum(['original', 'auto']).default('auto'),
-    /** chữ rải đều trong thân, mỗi dòng xuất hiện đúng một lần. `ai` = Claude tự viết các dòng theo nội dung (bỏ qua `lines`) */
+    /**
+     * chữ người dùng tự ghi, rải đều trong thân, mỗi dòng xuất hiện đúng một lần. `ai` (0.9 – 0.9.5: Claude tự viết) đã bỏ ở
+     * 0.9.6 vì chữ AI hay che mặt — còn trong schema để đọc job cũ; `ai: true` = coi như tắt chữ thân
+     */
     texts: z
       .object({ on: z.boolean().default(false), ai: z.boolean().default(false), lines: z.array(z.string().trim().min(1).max(140)).max(30).default([]) })
       .default({ on: false, ai: false, lines: [] }),
@@ -136,7 +142,7 @@ export const NewsParamsSchema = z
     if (p.body.form === 'music' && !p.durationSec) ctx.addIssue({ code: 'custom', path: ['durationSec'], message: 'Thân "chỉ nhạc" cần tổng thời lượng clip (giây).' })
     if (p.body.form === 'voice' && !p.body.ai && !p.body.voiceFile && p.body.narration.length < 2)
       ctx.addIssue({ code: 'custom', path: ['body', 'narration'], message: 'Nhập lời đọc tiếp sau hook (hoặc chọn «AI viết»).' })
-    if (p.texts.on && !p.texts.ai && !p.texts.lines.length) ctx.addIssue({ code: 'custom', path: ['texts', 'lines'], message: 'Đã bật chữ «Tự ghi» nhưng chưa có dòng nào (hoặc chọn «AI viết»).' })
+    if (p.texts.on && !p.texts.ai && !p.texts.lines.length) ctx.addIssue({ code: 'custom', path: ['texts', 'lines'], message: 'Đã bật chữ «Tự ghi» nhưng chưa có dòng nào.' })
     if (p.cta.on && !p.cta.text?.trim()) ctx.addIssue({ code: 'custom', path: ['cta', 'text'], message: 'Đã bật CTA nhưng chưa có câu chốt.' })
   })
 export type NewsParams = z.output<typeof NewsParamsSchema>
@@ -244,8 +250,21 @@ export interface JobVariant {
   music?: { title: string; path: string; license?: string; attribution?: string; why?: string }
   /** thân «giọng của mẫu»: các đoạn lời đã dùng (giây trong clip nguồn) */
   speech?: { clip: string; in: number; out: number; text: string }[]
+  /**
+   * (0.9.6) những gì bản này đã chọn — các video khác trong cùng lượt «mỗi video một hook» đọc để né (không trùng cảnh,
+   * cảnh mở đầu, đoạn lời). `moments` = khoá khoảnh khắc `clipId@giây`, mã clip theo đường dẫn file (ổn định giữa các job)
+   */
+  picks?: { moments: string[]; hook?: { clipId: string; from: number }; speech?: SpeechPick[] }
   warnings: string[]
   error?: string
+}
+
+/** (0.9.6) đoạn lời một bản đã dùng (mã clip + giây nguồn + lời) */
+export interface SpeechPick {
+  clipId: string
+  in: number
+  out: number
+  text: string
 }
 
 export interface JobCosts {

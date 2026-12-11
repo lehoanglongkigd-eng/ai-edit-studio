@@ -145,6 +145,35 @@ export interface AssignOptions {
   avoid?: Map<string, { from: number; to: number }[]>
   /** cảnh mở đầu chỉ định (người dùng chọn file / Claude chọn khớp lời hook): shot hook đầu tiên lấy clip này từ giây `from` */
   forceHook?: { clipId: string; from?: number; what?: string }
+  /**
+   * (0.9.6) số thứ tự bản trong lượt (0 = bản đầu) — đổi cách xếp thân để các video không đi chung một trình tự source
+   * (xem `bodyOrder`). Không có = theo trình tự quay như cũ
+   */
+  variant?: number
+}
+
+/**
+ * (0.9.6) XẾP THÂN THEO BẢN (hàm thuần): bản 1 theo trình tự quay · bản 2 khoảnh khắc mạnh nhất lên đầu rồi theo trình tự ·
+ * bản 3 bắt đầu từ giữa source (vòng lại đầu) · bản 4 ngược trình tự · bản 5 trở đi lặp lại kiểu trên. `items` đã xếp theo
+ * trình tự quay.
+ */
+export function bodyOrder<T extends { importance: number }>(items: T[], variant: number): T[] {
+  const n = items.length
+  if (n < 3) return [...items]
+  switch (((variant % 4) + 4) % 4) {
+    case 1: {
+      const top = items.reduce((b, m, i) => (m.importance > items[b].importance ? i : b), 0)
+      return [items[top], ...items.filter((_, i) => i !== top)]
+    }
+    case 2: {
+      const mid = Math.floor(n / 2)
+      return [...items.slice(mid), ...items.slice(0, mid)]
+    }
+    case 3:
+      return [...items].reverse()
+    default:
+      return [...items]
+  }
 }
 
 export interface AssignResult {
@@ -251,8 +280,8 @@ export function assignClips(slots: GridSlot[], clips: ClipInfo[], o: AssignOptio
   }
   if (repeats) warnings.push(`Source ít hình: ${repeats} shot phải dùng lại đoạn đã có — thêm clip để video đa dạng hơn.`)
   chosen.sort((a, b) => a.clip.order - b.clip.order || a.from - b.from)
-  // tránh hai shot liền nhau cùng một clip: lấy lần lượt món sớm nhất (theo trình tự) khác clip vừa đặt
-  const rest = [...chosen]
+  // tránh hai shot liền nhau cùng một clip: lấy lần lượt món sớm nhất (theo thứ tự của bản này) khác clip vừa đặt
+  const rest = o.variant ? bodyOrder(chosen, o.variant) : [...chosen]
   chosen.length = 0
   while (rest.length) {
     const prev = chosen[chosen.length - 1]?.clip.id

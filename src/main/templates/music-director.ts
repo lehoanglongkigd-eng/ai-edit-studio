@@ -98,7 +98,7 @@ const ReplySchema = z.object({
   hookSfx: z.enum(HOOK_SFX).describe('tiếng mở màn hook'),
   why: z.string().describe('một câu: không khí nhạc chọn'),
   kicker: z.string().describe('nhãn khung tít 1–3 chữ IN HOA — chỉ khi được yêu cầu, ngược lại rỗng'),
-  headline: z.string().describe('tít khung 8–22 chữ — chỉ khi được yêu cầu, ngược lại rỗng'),
+  headline: z.string().describe('tít khung 6–12 chữ (≤ 50 ký tự) — chỉ khi được yêu cầu, ngược lại rỗng'),
 })
 type Reply = z.infer<typeof ReplySchema>
 
@@ -124,7 +124,7 @@ Bài trong kho:
 ${cands.length ? cands.map(trackLine).join('\n') : '(kho trống)'}
 
 Xếp hạng các bài HỢP (bỏ bài lạc không khí). Nếu số bài hợp ít hơn ${Math.min(b.count, 3)}, viết 2–3 câu tìm tiếng Anh thật ngắn (1–2 từ, VD "suspense", "tension", "dark pulse", "trap" — Openverse phải khớp MỌI từ nên câu dài thường ra 0 bài) để tìm thêm.
-${b.card ? 'Viết luôn kicker (nhãn 1–3 chữ in hoa, VD CHẤN ĐỘNG / TOANG THẬT RỒI / BIẾN CĂNG / NÓNG) và headline (tít 8–22 chữ kiểu báo lá cải, giật nhưng đúng điều hook nói, không bịa).' : 'kicker và headline để rỗng.'}`
+${b.card ? 'Viết luôn kicker (nhãn 1–3 chữ in hoa, VD CHẤN ĐỘNG / TOANG THẬT RỒI / BIẾN CĂNG / NÓNG) và headline (tít 6–12 chữ, ≤ 50 ký tự để chữ trong box đủ to, kiểu báo lá cải, giật nhưng đúng điều hook nói, không bịa).' : 'kicker và headline để rỗng.'}`
 }
 
 const keyOf = (b: MusicBrief, cands: LibTrack[], model: string): string =>

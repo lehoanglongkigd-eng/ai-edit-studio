@@ -116,7 +116,7 @@ describe('schema Mẫu nhanh 0.9', () => {
     expect(p.notes).toBeUndefined()
   })
 
-  it('chữ thân «AI viết» không cần dòng; «Tự ghi» bật mà trống → lỗi rõ', () => {
+  it('job cũ bật chữ thân «AI viết» vẫn đọc được; «Tự ghi» bật mà trống → lỗi rõ', () => {
     expect(() => params({ texts: { on: true, ai: true } })).not.toThrow()
     expect(() => params({ texts: { on: true, lines: [] } })).toThrow(/Tự ghi/)
   })
@@ -331,7 +331,7 @@ describe('ghi chú khi dựng', () => {
     expect(rulesDirectives(undefined, 4)).toMatchObject({ pace: 'normal', fx: 'normal', missing: [] })
   })
 
-  const inp = (o: Partial<DirectInput> = {}): DirectInput => ({ hook: 'Cháy lớn giữa trung tâm', notes: 'nhịp nhanh, khúc giữa thiếu cảnh xe cứu hoả', bodyForm: 'music', totalSec: 30, wantTexts: 3, wantHook: true, clips: world().clips, maxMissing: 2, ...o })
+  const inp = (o: Partial<DirectInput> = {}): DirectInput => ({ hook: 'Cháy lớn giữa trung tâm', notes: 'nhịp nhanh, khúc giữa thiếu cảnh xe cứu hoả', bodyForm: 'music', totalSec: 30, wantHook: true, clips: world().clips, maxMissing: 2, ...o })
   const reply = {
     pace: 'fast',
     fx: 'more',
@@ -350,15 +350,17 @@ describe('ghi chú khi dựng', () => {
     todo: ['Đổi phông chữ'],
   }
 
-  it('làm sạch kết quả Claude: kẹp giây clip, cắt số dòng / số cảnh, kẹp vị trí + độ dài cảnh', () => {
+  it('làm sạch kết quả Claude: kẹp giây clip, cắt số cảnh, kẹp vị trí + độ dài cảnh; (0.9.6) không còn chữ thân AI', () => {
     const d = cleanDirectives(reply as Parameters<typeof cleanDirectives>[0], inp())
     expect(d.hook).toMatchObject({ clipId: 'c5', from: 8 }) // c5 dài 9s → kẹp 8
-    expect(d.texts).toEqual(['Lửa bùng lên lúc chiều tối', 'Hàng trăm người đổ ra đường', 'Cứu hoả có mặt kịp thời'])
+    // lời Claude cũ trong cache còn «texts» → bỏ qua
+    expect(d).not.toHaveProperty('texts')
+    expect(directPrompt(inp())).not.toMatch(/texts/)
     expect(d.missing).toHaveLength(2)
     expect(d.missing[0]).toMatchObject({ at: 1, sec: 8, promptEn: 'fire trucks racing down a city street at dusk' })
     expect(d.missing[1].promptEn).toBeUndefined()
     expect(cleanDirectives({ ...reply, hook: { clip: 'c99', from: 1, why: '' } } as Parameters<typeof cleanDirectives>[0], inp()).hook).toBeUndefined()
-    expect(cleanDirectives(reply as Parameters<typeof cleanDirectives>[0], inp({ wantHook: false, wantTexts: 0 }))).toMatchObject({ texts: [] })
+    expect(cleanDirectives(reply as Parameters<typeof cleanDirectives>[0], inp({ wantHook: false })).hook).toBeUndefined()
   })
 
   it('(0.9.4) cảnh AI (tốn phí) CHỈ khi ghi chú yêu cầu chèn / tạo cảnh — Claude tự đề xuất cũng bỏ', () => {
@@ -389,7 +391,7 @@ describe('ghi chú khi dựng', () => {
     expect(body).toContain('C005.MP4')
     await directEdit(inp(), { claude, cache })
     expect(fake.requests).toHaveLength(1)
-    const none = await directEdit(inp({ notes: undefined, wantTexts: 0, wantHook: false }), { claude, cache })
+    const none = await directEdit(inp({ notes: undefined, wantHook: false }), { claude, cache })
     expect(none.by).toBe('none')
     expect(fake.requests).toHaveLength(1)
   })
@@ -423,13 +425,14 @@ describe('ghi chú khi dựng', () => {
     expect(less).toEqual(['whoosh'])
   })
 
-  it('chữ thân «AI viết»: dùng dòng Claude viết, mỗi dòng một lần', () => {
+  it('(0.9.6) job cũ bật chữ thân «AI viết» → không có chữ thân (chữ AI hay che mặt), không cảnh báo thừa', () => {
+    const { r, plan } = build(params({ texts: { on: true, ai: true } }))
+    expect(texts(r).filter((c) => c.sceneId === 'body' && c.kind !== 'subtitle')).toEqual([])
+    expect(plan.warnings.join(' ')).not.toMatch(/AI viết/)
+    // chữ tự ghi vẫn có, mỗi dòng một lần
     const lines = ['Lửa bùng lên lúc chiều tối', 'Hàng trăm người đổ ra đường', 'Cứu hoả có mặt kịp thời']
-    const { r } = build(params({ texts: { on: true, ai: true } }), { textLines: lines })
-    const body = texts(r).filter((c) => c.sceneId === 'body' && c.kind !== 'subtitle').sort((a, b) => a.start - b.start)
-    expect(body.map((c) => c.text)).toEqual(lines)
-    const { plan } = build(params({ texts: { on: true, ai: true } }))
-    expect(plan.warnings.join(' ')).toMatch(/AI viết/)
+    const own = texts(build(params({ texts: { on: true, lines } })).r).filter((c) => c.sceneId === 'body' && c.kind !== 'subtitle').sort((a, b) => a.start - b.start)
+    expect(own.map((c) => c.text)).toEqual(lines)
   })
 })
 
