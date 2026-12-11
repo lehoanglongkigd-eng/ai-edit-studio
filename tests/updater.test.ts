@@ -9,7 +9,8 @@ import {
   installerName,
   MAC_SWAP_SCRIPT,
   macBundleOf,
-  macLocationBlocker,
+  macUpdatePlan,
+  translocationOrigin,
   parseUpdateConfig,
   pickMacZip,
   plainNotes,
@@ -95,14 +96,43 @@ describe('Mac tự cập nhật (app ký ad-hoc)', () => {
     expect(releaseAssetUrl(gh, 'abc', files[0].url)).toBeNull()
   })
 
-  it('nhận ra vị trí app không tự thay được', () => {
+  it('thư mục .app từ đường dẫn file chạy', () => {
     expect(macBundleOf('/Applications/NSV Edit.app/Contents/MacOS/NSV Edit')).toBe('/Applications/NSV Edit.app')
     expect(macBundleOf('/usr/local/bin/node')).toBeNull()
-    expect(macLocationBlocker('/Applications/NSV Edit.app')).toBeNull()
-    expect(macLocationBlocker('/Users/a/Applications/NSV Edit.app')).toBeNull()
-    expect(macLocationBlocker('/private/var/folders/x/AppTranslocation/ABC/d/NSV Edit.app')).toMatch(/Applications/)
-    expect(macLocationBlocker('/Volumes/NSV Edit 0.4.4/NSV Edit.app')).toMatch(/\.dmg/)
-    expect(macLocationBlocker(null)).toMatch(/vị trí/)
+  })
+
+  // (0.9.7) máy thật: app mở thẳng trong cửa sổ .dmg → macOS chạy từ chỗ tạm → trước đây báo «tải bản mới» mãi
+  const MOUNT = [
+    '/dev/disk3s5 on /System/Volumes/Data (apfs, local, journaled, nobrowse, protect, root data)',
+    '/dev/disk7s1 on /Volumes/NSV Edit 0.9.5-arm64 (hfs, local, nodev, nosuid, read-only, journaled, noowners, quarantine, mounted by mac)',
+    '/Volumes/NSV Edit 0.9.5-arm64/NSV Edit.app on /private/var/folders/nf/brn95/T/AppTranslocation/EC9DEFA6-235F (nullfs, local, nodev, nosuid, read-only, noowners, quarantine, nobrowse, mounted by mac)',
+    '/Users/a/Downloads/NSV Edit.app on /private/var/folders/nf/brn95/T/AppTranslocation/77AA-01 (nullfs, local, nodev, nosuid, read-only, noowners, quarantine, nobrowse, mounted by mac)',
+    '/Applications/NSV Edit.app on /private/var/folders/nf/brn95/T/AppTranslocation/0B0B-02 (nullfs, local, read-only, nobrowse)',
+  ].join('\n')
+  const tmp = (id: string): string => `/private/var/folders/nf/brn95/T/AppTranslocation/${id}/d/NSV Edit.app`
+
+  it('tìm chỗ thật của app bị macOS chạy từ chỗ tạm (đọc lệnh mount)', () => {
+    expect(translocationOrigin(MOUNT, tmp('EC9DEFA6-235F'))).toBe('/Volumes/NSV Edit 0.9.5-arm64/NSV Edit.app')
+    expect(translocationOrigin(MOUNT, tmp('77AA-01'))).toBe('/Users/a/Downloads/NSV Edit.app')
+    // Electron có thể trả /var/… thay vì /private/var/…
+    expect(translocationOrigin(MOUNT, tmp('0B0B-02').replace('/private/var/', '/var/'))).toBe('/Applications/NSV Edit.app')
+    expect(translocationOrigin(MOUNT, tmp('FFFF'))).toBeNull()
+    expect(translocationOrigin(MOUNT, '/Applications/NSV Edit.app')).toBeNull()
+    expect(translocationOrigin('', tmp('EC9DEFA6-235F'))).toBeNull()
+  })
+
+  it('cài bản mới vào đâu: tại chỗ / Applications (cả khi đang chạy từ .dmg, từ Downloads)', () => {
+    expect(macUpdatePlan('/Applications/NSV Edit.app', null)).toEqual({ old: '/Applications/NSV Edit.app', dir: '/Applications', moved: false })
+    expect(macUpdatePlan('/Users/a/Applications/NSV Edit.app', null)).toEqual({ old: '/Users/a/Applications/NSV Edit.app', dir: '/Users/a/Applications', moved: false })
+    expect(macUpdatePlan('/Users/a/Desktop/NSV Edit.app', null).old).toBe('/Users/a/Desktop/NSV Edit.app')
+    // mở thẳng trong .dmg → cài vào Applications (bản 0.9.5 đã kéo vào đó sẽ được thay)
+    expect(macUpdatePlan(tmp('EC9DEFA6-235F'), '/Volumes/NSV Edit 0.9.5-arm64/NSV Edit.app')).toEqual({ old: '/Applications/NSV Edit.app', dir: '/Applications', moved: true })
+    expect(macUpdatePlan('/Volumes/NSV Edit 0.9.5-arm64/NSV Edit.app', null)).toEqual({ old: '/Applications/NSV Edit.app', dir: '/Applications', moved: true })
+    expect(macUpdatePlan(tmp('77AA-01'), '/Users/a/Downloads/NSV Edit.app').old).toBe('/Applications/NSV Edit.app')
+    expect(macUpdatePlan(tmp('FFFF'), null).old).toBe('/Applications/NSV Edit.app')
+    // chỗ thật nằm trong Applications → thay đúng bản đó
+    expect(macUpdatePlan(tmp('0B0B-02'), '/Applications/NSV Edit.app')).toEqual({ old: '/Applications/NSV Edit.app', dir: '/Applications', moved: false })
+    expect(macUpdatePlan(tmp('0B0B-02'), '/Users/a/Applications/NSV Edit.app').dir).toBe('/Users/a/Applications')
   })
 
   describe.skipIf(process.platform === 'win32')('script thay app', () => {
@@ -158,6 +188,25 @@ describe('Mac tự cập nhật (app ký ad-hoc)', () => {
         expect(run(999999, oldApp, next, oldApp, log)).toBe(0)
         expect(readFileSync(join(oldApp, 'Contents', 'mark.txt'), 'utf8')).toBe('mới')
         expect(existsSync(`${oldApp}.nsv-old`)).toBe(false)
+      } finally {
+        rmSync(root, { recursive: true, force: true })
+      }
+    })
+
+    it('(0.9.7) chưa có app trong Applications (đang chạy từ .dmg) → chuyển thẳng bản mới vào', () => {
+      const { root, apps, staged, log } = setup()
+      try {
+        const dst = join(apps, 'NSV Edit.app')
+        const next = join(staged, 'NSV Edit.app')
+        fakeApp(next, 'mới')
+        expect(run(999999, dst, next, dst, log)).toBe(0)
+        expect(readFileSync(join(dst, 'Contents', 'mark.txt'), 'utf8')).toBe('mới')
+        expect(existsSync(next)).toBe(false)
+        expect(existsSync(`${dst}.nsv-old`)).toBe(false)
+        // không chuyển được vào đích → không có gì để trả lại, báo lỗi
+        fakeApp(next, 'mới')
+        expect(run(999999, join(root, 'khong-co', 'NSV Edit.app'), next, join(root, 'khong-co', 'NSV Edit.app'), log)).toBe(1)
+        expect(readFileSync(log, 'utf8')).toMatch(/không chuyển được bản mới/)
       } finally {
         rmSync(root, { recursive: true, force: true })
       }

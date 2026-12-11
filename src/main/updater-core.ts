@@ -1,6 +1,7 @@
 /**
  * Phần thuần (không phụ thuộc Electron) của bộ tự cập nhật — để kiểm thử được.
  */
+import { posix } from 'node:path'
 
 export type UpdateFeed = { provider: 'github'; owner: string; repo: string } | { provider: 'generic'; url: string }
 
@@ -64,18 +65,46 @@ export function macBundleOf(exePath: string): string | null {
   return /^(\/.+?\.app)\/Contents\/MacOS\/[^/]+$/.exec(exePath)?.[1] ?? null
 }
 
-/** Lý do app không tự thay được chính nó (theo vị trí đang chạy); null = được */
-export function macLocationBlocker(bundle: string | null): string | null {
-  if (!bundle) return 'không xác định được vị trí app'
-  if (/\/AppTranslocation\//.test(bundle)) return 'app đang chạy từ vị trí tạm của macOS — hãy kéo NSV Edit vào thư mục Applications rồi mở lại'
-  if (bundle.startsWith('/Volumes/')) return 'app đang chạy thẳng từ file cài .dmg — hãy kéo NSV Edit vào thư mục Applications rồi mở lại'
+const isTranslocated = (p: string): boolean => /\/AppTranslocation\//.test(p)
+const inVolumes = (p: string): boolean => p.startsWith('/Volumes/')
+/** /Applications/X.app hoặc ~/Applications/X.app */
+const inAppsFolder = (p: string): boolean => /^(?:\/Users\/[^/]+)?\/Applications\/[^/]+\.app$/.test(p)
+const privateVar = (p: string): string => p.replace(/^\/var\//, '/private/var/')
+
+/**
+ * (0.9.7) macOS chạy app chưa «được người dùng chuyển chỗ» (mở thẳng trong cửa sổ .dmg, mở từ Downloads…) từ một bản sao
+ * tạm chỉ đọc (AppTranslocation). Tìm chỗ thật của app đó trong kết quả lệnh `mount` (dòng «<chỗ thật> on <chỗ tạm>
+ * (nullfs, …)»). Không tìm được → null. Hàm thuần.
+ */
+export function translocationOrigin(mountText: string, bundle: string): string | null {
+  if (!isTranslocated(bundle)) return null
+  const b = privateVar(bundle)
+  for (const line of mountText.split(/\r?\n/)) {
+    const m = /^(\/.+?) on (\/.+?\/AppTranslocation\/[^/ ]+) \(nullfs/.exec(line)
+    if (m && b.startsWith(`${privateVar(m[2])}/`)) return m[1]
+  }
   return null
+}
+
+/**
+ * (0.9.7) Mac tự cập nhật — thay app nào, cài vào thư mục nào (hàm thuần):
+ *  - app chạy bình thường → thay đúng app đang chạy, tại chỗ;
+ *  - app bị chạy từ chỗ tạm nhưng chỗ thật là thư mục Applications → thay app trong Applications (bản mới không còn bị
+ *    macOS chạy từ chỗ tạm);
+ *  - app chạy thẳng từ đĩa .dmg / chỗ tạm của file ở Downloads… → cài vào /Applications (có bản cũ ở đó thì thay bản đó).
+ * `old` có thể chưa tồn tại (cài mới vào Applications).
+ */
+export function macUpdatePlan(bundle: string, origin: string | null): { old: string; dir: string; moved: boolean } {
+  if (!isTranslocated(bundle) && !inVolumes(bundle)) return { old: bundle, dir: posix.dirname(bundle), moved: false }
+  if (origin && inAppsFolder(origin)) return { old: origin, dir: posix.dirname(origin), moved: false }
+  return { old: posix.join('/Applications', posix.basename(origin ?? bundle)), dir: '/Applications', moved: true }
 }
 
 /**
  * Script thay app trên Mac — chạy tách rời, đợi app thoát rồi mới thay:
  *   $1 pid app đang chạy · $2 app cũ · $3 app mới (đã giải nén, kiểm tra) · $4 đích · $5 "1" = mở lại · $6 file log
- * Dời app cũ sang bản sao lưu → chuyển app mới vào → (mở lại) → xoá bản sao lưu.
+ * Dời app cũ sang bản sao lưu → chuyển app mới vào → (mở lại) → xoá bản sao lưu. Chưa có app cũ (cài mới vào
+ * Applications khi app đang chạy từ .dmg) → chuyển thẳng app mới vào.
  * Lỗi giữa chừng → trả app cũ về chỗ cũ.
  */
 export const MAC_SWAP_SCRIPT = `
@@ -90,10 +119,14 @@ done
 if [ ! -d "$NEW" ]; then log "không thấy bản mới: $NEW"; exit 1; fi
 BAK="$OLD.nsv-old"
 rm -rf "$BAK"
-if ! mv "$OLD" "$BAK"; then
-  log "không dời được bản cũ: $OLD"
-  [ "$RELAUNCH" = "1" ] && open "$OLD"
-  exit 1
+HAD=0
+if [ -e "$OLD" ]; then
+  if ! mv "$OLD" "$BAK"; then
+    log "không dời được bản cũ: $OLD"
+    [ "$RELAUNCH" = "1" ] && open "$OLD"
+    exit 1
+  fi
+  HAD=1
 fi
 if [ "$DST" != "$OLD" ] && [ -e "$DST" ]; then rm -rf "$DST"; fi
 if mv "$NEW" "$DST"; then
@@ -104,8 +137,10 @@ if mv "$NEW" "$DST"; then
 fi
 log "không chuyển được bản mới vào $DST — trả lại bản cũ"
 rm -rf "$DST"
-mv "$BAK" "$OLD"
-[ "$RELAUNCH" = "1" ] && open "$OLD"
+if [ "$HAD" = "1" ]; then
+  mv "$BAK" "$OLD"
+  [ "$RELAUNCH" = "1" ] && open "$OLD"
+fi
 exit 1
 `
 

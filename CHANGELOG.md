@@ -3,6 +3,12 @@
 Mỗi lần phát hành, thêm một mục `## [x.y.z] — ngày` ở trên cùng. Nội dung mục đó được đăng làm
 ghi chú phát hành trên GitHub và hiện trong app của người dùng ("Có gì mới").
 
+## [0.9.7] — 2026-12-11
+**Mac: tự cập nhật cả khi app được mở thẳng từ file cài .dmg.**
+
+- Trước đây mở NSV Edit ngay trong cửa sổ .dmg (hoặc từ Downloads) thì macOS chạy app từ một chỗ tạm chỉ đọc. App không tự cập nhật được, chỉ hiện nút «Tải bản mới» kèm lời nhắc kéo vào Applications, dù app đã nằm sẵn trong Applications.
+- Giờ app tự tìm ra mình đang chạy từ đâu, tải bản mới rồi cài thẳng vào Applications (thay bản cũ ở đó nếu có). Khởi động lại là mở bản trong Applications.
+
 ## [0.9.6] — 2026-12-11
 **Mẫu nhanh: dựng nhiều video một lượt thì mỗi video tự khác cảnh, thứ tự source, đoạn lời, cảnh mở đầu và nhạc; tít dài quá khung thì AI tự rút gọn; phụ đề luôn mở ra ở kiểu chữ đỏ viền trắng; bỏ chữ do AI viết trong thân video (hay che mặt người nói).**
 

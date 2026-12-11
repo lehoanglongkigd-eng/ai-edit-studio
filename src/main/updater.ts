@@ -7,7 +7,9 @@
  *  - Mac chưa ký Developer ID (ký ad-hoc): Squirrel.Mac từ chối cài → app TỰ cập nhật bằng cách riêng:
  *    tải .zip đúng kiến trúc, kiểm tra sha512 + chữ ký + mã app, giải nén sẵn; khi khởi động lại (hoặc tắt app)
  *    một script tách rời đợi app thoát rồi thay thư mục .app trong Applications và mở lại.
- *  - Không tự thay được (chạy từ .dmg, chưa kéo vào Applications, không có quyền ghi): báo bản mới + link tải DMG.
+ *  - (0.9.7) App bị macOS chạy từ chỗ tạm (mở thẳng trong cửa sổ .dmg, mở từ Downloads…): bản mới cài vào Applications
+ *    (thay bản cũ ở đó nếu có) rồi mở bản trong Applications.
+ *  - Không tự thay được (không có quyền ghi): báo bản mới + link tải DMG.
  * Dự án, kiểu edit, cài đặt, API key nằm ngoài thư mục app nên cập nhật không làm mất dữ liệu.
  * Nhật ký: <userData>/logs/updater.log
  */
@@ -28,11 +30,12 @@ import {
   friendlyUpdateError,
   MAC_SWAP_SCRIPT,
   macBundleOf,
-  macLocationBlocker,
+  macUpdatePlan,
   parseUpdateConfig,
   pickMacZip,
   plainNotes,
   releaseAssetUrl,
+  translocationOrigin,
   type UpdateFeed,
 } from './updater-core'
 
@@ -49,6 +52,8 @@ let mode: 'auto' | 'mac-self' | 'manual' = 'auto'
 let macManualReason: string | null = null
 /** Mac: bản mới đã giải nén & kiểm tra, chờ thay khi app thoát */
 let macPending: { version: string; app: string } | null = null
+/** (0.9.7) Mac tự cập nhật: thay app nào, cài vào thư mục nào (xem macUpdatePlan) */
+let macPlan: { old: string; dir: string; moved: boolean } | null = null
 const execFileP = promisify(execFile)
 const pendingDir = (): string => join(paths.userData, 'pending-update')
 
@@ -89,17 +94,29 @@ async function plistValue(bundle: string, key: string): Promise<string> {
   return r.stdout.trim()
 }
 
-/** Mac chưa ký Developer ID: app có tự thay được chính nó không (vị trí + quyền ghi); trả lý do nếu không */
+/**
+ * Mac chưa ký Developer ID: app có tự thay được không; trả lý do nếu không. (0.9.7) App đang chạy từ chỗ tạm của macOS
+ * (mở thẳng trong cửa sổ .dmg, mở từ Downloads…) vẫn tự cập nhật được: bản mới cài vào Applications.
+ */
 async function macSelfUpdateBlocker(): Promise<string | null> {
   const bundle = macBundleOf(app.getPath('exe'))
-  const where = macLocationBlocker(bundle)
-  if (where || !bundle) return where
+  if (!bundle) return 'không xác định được vị trí app'
+  const mounts = /\/AppTranslocation\//.test(bundle) ? await execFileP('/sbin/mount').then((r) => r.stdout).catch(() => '') : ''
+  const plan = macUpdatePlan(bundle, translocationOrigin(mounts, bundle))
+  if (plan.old !== bundle) void log('info', `app đang chạy từ ${bundle} → bản mới sẽ cài vào ${plan.old}`)
   try {
-    await access(dirname(bundle), constants.W_OK)
-    await access(bundle, constants.W_OK)
+    await access(plan.dir, constants.W_OK)
+    if (await stat(plan.old).then(() => true, () => false)) {
+      await access(plan.old, constants.W_OK)
+      // trong Applications đã có app trùng tên nhưng là app khác → không đè
+      if (plan.old !== bundle && (await plistValue(plan.old, 'CFBundleIdentifier').catch(() => '')) !== (await plistValue(bundle, 'CFBundleIdentifier'))) {
+        return `thư mục Applications đã có một app khác cùng tên «${basename(plan.old)}»`
+      }
+    }
   } catch {
-    return 'tài khoản máy này không có quyền ghi vào thư mục chứa app'
+    return plan.moved ? 'app đang chạy thẳng từ file cài .dmg và tài khoản này không có quyền ghi vào Applications — hãy kéo NSV Edit vào Applications rồi mở lại' : 'tài khoản máy này không có quyền ghi vào thư mục chứa app'
   }
+  macPlan = plan
   return null
 }
 
@@ -181,12 +198,12 @@ async function macSelfDownload(info: UpdateInfo): Promise<void> {
 /** Mac: chạy script tách rời — đợi app thoát, thay app trong Applications, (mở lại) */
 function macSelfInstall(relaunch: boolean): boolean {
   const pending = macPending
-  const current = macBundleOf(app.getPath('exe'))
-  if (!pending || !current) return false
+  const plan = macPlan
+  if (!pending || !plan) return false
   macPending = null
-  const target = join(dirname(current), basename(pending.app))
-  void log('info', `Mac tự cập nhật: thay ${current} → ${target} (mở lại: ${relaunch})`)
-  const child = spawn('/bin/sh', ['-c', MAC_SWAP_SCRIPT, 'nsv-update', String(process.pid), current, pending.app, target, relaunch ? '1' : '0', logPath()], {
+  const target = join(plan.dir, basename(pending.app))
+  void log('info', `Mac tự cập nhật: thay ${plan.old} → ${target} (mở lại: ${relaunch})`)
+  const child = spawn('/bin/sh', ['-c', MAC_SWAP_SCRIPT, 'nsv-update', String(process.pid), plan.old, pending.app, target, relaunch ? '1' : '0', logPath()], {
     detached: true,
     stdio: 'ignore',
   })
