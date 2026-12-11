@@ -167,8 +167,12 @@ export async function exportProject(o: ExportOptions): Promise<string> {
     const renderChunk = async (i: number): Promise<void> => {
       const w = windows[i]
       const script = join(o.tmpDir, `chunk_${String(i).padStart(4, '0')}.ffgraph`)
+      // (0.9.8) lần dựng này có dùng GPU không — ghi riêng từng khúc: các khúc chạy song song, khúc khác có thể đã chuyển cả
+      // app sang phần mềm trong lúc khúc này còn đang chạy bằng GPU
+      let triedHw = false
       const encode = async (): Promise<void> => {
         doneUs[i] = 0
+        triedHw = usingHw || hwDecode !== null
         const job = buildVideoJob(p, w, o.resolvePath, overlays, { hwDecode, decodeThreads, lutFile, hdr })
         await writeFile(script, job.graph)
         await runFfmpeg(
@@ -186,7 +190,8 @@ export async function exportProject(o: ExportOptions): Promise<string> {
       try {
         await encode()
       } catch (e) {
-        if (o.signal?.aborted || (!usingHw && !hwDecode)) throw e
+        // trước đây xét cờ CHUNG → khúc GPU lỗi sau khúc đầu (đã chuyển phần mềm) ném lỗi NVENC thay vì làm lại
+        if (o.signal?.aborted || !triedHw) throw e
         // GPU/driver lỗi giữa chừng → làm lại khúc này bằng phần mềm; các khúc sau cũng vậy
         if (usingHw || hwDecode) o.onNotice?.('Tăng tốc phần cứng bị lỗi trên máy này → chuyển sang mã hoá phần mềm (chậm hơn nhưng chắc chắn).')
         usingHw = false

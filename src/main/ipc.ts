@@ -463,7 +463,8 @@ export function registerIpc(): void {
     if (!target) {
       const r = await dialog.showSaveDialog(win(e)!, {
         title: 'Lưu dự án',
-        defaultPath: join(paths.projectsDir(s), safeName(project.name), 'project.json'),
+        // (0.9.8) đã chọn nơi lưu lúc tạo → dự án nằm cạnh video: <thư mục>/<tên>/project.json
+        defaultPath: join(project.settings.exportDir || paths.projectsDir(s), safeName(project.name), 'project.json'),
         filters: [{ name: `Dự án ${APP_NAME}`, extensions: ['json'] }],
       })
       if (!r.filePath) return null

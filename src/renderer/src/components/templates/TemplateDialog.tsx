@@ -33,6 +33,7 @@ import { WordingNotes } from './WordingNotes'
 import { AI_MODAL, AI_TITLE, AI_WIDTH } from '../ai/AiTabs'
 import { aiFootageSources } from '../../lib/ai-sources'
 import { ThumbNote } from '../ThumbNote'
+import { OutputTarget, safeFile } from '../OutputTarget'
 import { BodyFileRow, PerVideoBodies, PerVideoScripts, type PerVideoRow } from './PerVideoScripts'
 
 const MUSIC_EXTS = ['mp3', 'wav', 'm4a', 'aac', 'flac', 'ogg', 'opus']
@@ -521,6 +522,20 @@ export function TemplateDialog({ top, onClose }: { top: ReactNode; onClose(): vo
         ))}
       </div>
 
+      <OutputTarget
+        name={d.name}
+        onName={(v) => set('name', v)}
+        dir={d.outDir}
+        onDir={(v) => set('outDir', v)}
+        placeholder="Thời sự"
+        defaultLabel="Phim / NSV Edit"
+        defaultTitle="Thư mục mặc định: Phim/NSV Edit (đổi trong Cài đặt)"
+        result={
+          d.exportOn
+            ? `→ ${d.outDir ? base(d.outDir) : 'Phim / NSV Edit'} / ${safeFile(d.name.trim() || 'Thời sự')}-<ngày giờ> / ${safeFile(d.name.trim() || 'Thời sự')}_v1${d.count > 1 ? `…_v${d.count}` : ''}.mp4`
+            : 'Đang tắt «Tự xuất MP4» (bước 6) → chỉ lưu dự án, xuất tay sau.'
+        }
+      />
       <div className="step">
         <div className="step-num">1</div>
         <div>
@@ -529,7 +544,6 @@ export function TemplateDialog({ top, onClose }: { top: ReactNode; onClose(): vo
             <button className="btn sm primary" disabled={!isDesktop} onClick={() => void addFolder()}>
               {d.folders.length ? <FolderPlus size={13} /> : <FolderOpen size={13} />} {d.folders.length ? 'Thêm thư mục' : 'Chọn thư mục source'}
             </button>
-            <input className="input" style={{ width: 200, marginLeft: 'auto' }} value={d.name} onChange={(e) => set('name', e.target.value)} placeholder="Tên (đặt tên file)" />
           </div>
           {d.folders.map((f) => {
             const s = scan[f]
@@ -999,24 +1013,6 @@ export function TemplateDialog({ top, onClose }: { top: ReactNode; onClose(): vo
                     { value: 'high', label: 'Cao' },
                   ]}
                 />
-                <span className="path-chip" title={d.outDir ?? 'Thư mục mặc định: Phim/NSV Edit (đổi trong Cài đặt)'}>
-                  <FolderOpen size={12} /> {d.outDir ? base(d.outDir) : 'Phim / NSV Edit'}
-                  {d.outDir && (
-                    <button className="icon-btn" title="Về thư mục mặc định" onClick={() => set('outDir', null)}>
-                      <X size={11} />
-                    </button>
-                  )}
-                </span>
-                <button
-                  className="btn sm ghost"
-                  disabled={!isDesktop}
-                  onClick={async () => {
-                    const f = await api.dialog.openFolder({ title: 'Thư mục xuất video' })
-                    if (f) set('outDir', f)
-                  }}
-                >
-                  Đổi…
-                </button>
               </>
             )}
           </div>

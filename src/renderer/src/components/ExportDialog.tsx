@@ -14,8 +14,8 @@ import { buildTextOverlays } from '../lib/overlays'
 import { editor, useEditor } from '../store/editor'
 import { ThumbNote } from './ThumbNote'
 import { Field, Modal, Segmented, Toggle } from './ui'
+import { safeFile } from './OutputTarget'
 
-const safe = (s: string): string => s.replace(/[\\/:*?"<>|]+/g, '-').trim() || 'video'
 
 /** 0.9 — nhớ bật/tắt + ghi chú thumbnail giữa các lần xuất */
 const THUMB_KEY = 'nsv.export.thumb'
@@ -69,15 +69,17 @@ export function ExportDialog() {
 
   useEffect(() => {
     void api.app.info().then((info) => {
-      const dir = file ? dirnameOf(file) : info.projectsDir
+      // (0.9.8) đã chọn nơi lưu lúc tạo dự án → đúng «<thư mục>/<tên>.mp4»; chưa chọn → cạnh file dự án như cũ
+      const chosen = project.settings.exportDir
+      const dir = chosen || (file ? dirnameOf(file) : info.projectsDir)
       const sep = dir.includes('\\') && !dir.includes('/') ? '\\' : '/'
-      setOutPath(`${dir}${sep}${safe(project.name)}_${ar.replace(':', 'x')}.mp4`)
+      setOutPath(`${dir}${sep}${safeFile(project.name)}${chosen ? '' : `_${ar.replace(':', 'x')}`}.mp4`)
     })
     return api.render.onProgress((e) => {
       if (e.level === 'warn') setNotice(e.message)
       else setProgress({ f: e.progress, msg: e.message })
     })
-  }, [file, project.name, ar])
+  }, [file, project.name, project.settings.exportDir, ar])
 
   /** tạo (lại) thumbnail cho các video vừa xuất — lỗi không làm hỏng video */
   const makeThumbs = async (list: { video: string; p: Project }[]): Promise<void> => {

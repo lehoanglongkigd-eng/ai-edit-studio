@@ -104,4 +104,34 @@ describe('Xuất video bằng FFmpeg (chạy thật)', () => {
     expect(res.meta.duration! / 1e6).toBeLessThan(7.15)
     expect(last).toBe(1)
   })
+
+  // (0.9.8) Windows: NVENC lỗi ở nhiều khúc chạy song song → trước đây khúc lỗi thứ hai ném «FFmpeg lỗi … h264_nvenc»
+  // (cờ chung đã bị khúc đầu chuyển sang phần mềm) thay vì làm lại bằng phần mềm
+  it('GPU lỗi ở mọi khúc chạy song song → tất cả khúc làm lại bằng phần mềm, vẫn xuất được', async () => {
+    const p = createProject({ aspectRatio: '16:9', name: 'GPU lỗi' })
+    p.settings.width = 320
+    p.settings.height = 180
+    insertMedia(p, await asset(media.video), 0)
+    const notices: string[] = []
+    const out = join(root, 'out', 'gpu-fail.mp4')
+    await exportProject({
+      project: p,
+      outPath: out,
+      overlays: [],
+      quality: 'draft',
+      hardware: true,
+      // bộ mã hoá không chạy được trên máy này → mọi khúc đều lỗi cùng lúc
+      hw: { encoder: 'h264_nvenc', encoderLabel: 'NVIDIA NVENC (máy này không có)', decode: null, tried: [] },
+      resolvePath: (a) => a.path,
+      bins,
+      tmpDir: join(root, 'tmp-gpu'),
+      chunkSec: 1,
+      parallel: 4,
+      onNotice: (m) => notices.push(m),
+    })
+    const res = await probeMedia(bins, out)
+    expect(res.kind).toBe('video')
+    expect(res.meta.duration! / 1e6).toBeGreaterThan(3.5)
+    expect(notices.join(' ')).toMatch(/phần mềm/)
+  })
 })

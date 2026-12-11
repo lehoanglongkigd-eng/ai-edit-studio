@@ -525,6 +525,9 @@
             "safeBottom": {
               "type": "boolean"
             },
+            "lockStyle": {
+              "type": "boolean"
+            },
             "style": {
               "type": "object",
               "properties": {
@@ -769,6 +772,12 @@
               "required": [
                 "min",
                 "max"
+              ]
+            },
+            "reveal": {
+              "type": "string",
+              "enum": [
+                "word"
               ]
             }
           },

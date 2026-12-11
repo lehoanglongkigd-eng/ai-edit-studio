@@ -3,6 +3,19 @@
 Mỗi lần phát hành, thêm một mục `## [x.y.z] — ngày` ở trên cùng. Nội dung mục đó được đăng làm
 ghi chú phát hành trên GitHub và hiện trong app của người dùng ("Có gì mới").
 
+## [0.9.8] — 2026-12-11
+**Windows: video xuất ra có đủ giọng hook AI đọc, tiếng khớp hình; xuất không còn dừng vì lỗi NVENC. Chọn tên video và thư mục lưu ngay lúc bắt đầu.**
+
+- **Mất giọng hook khi xuất (Windows)**:
+  - Video xuất ra trên Windows thiếu đoạn giọng AI đọc hook. Phần tiếng còn lại bắt đầu sớm hơn hình đúng bằng độ dài hook, nên lời lệch khỏi phụ đề. Nguyên nhân: FFmpeg bản Windows xử lý khác cách app đặt từng đoạn tiếng vào đúng giây.
+  - Giờ app chèn khoảng lặng thật trước mỗi đoạn tiếng, cho kết quả giống nhau trên mọi máy: giọng hook ở đầu, lời trong clip đúng giây, tiếng dài bằng video.
+- **Lỗi «h264_nvenc … CreateInputBuffer failed / Unable to lock D3D11VA surface» làm hỏng lần xuất**: card đồ hoạ lỗi ở vài khúc đang dựng song song. Trước đây chỉ khúc lỗi đầu tiên được làm lại bằng mã hoá phần mềm, các khúc sau báo lỗi luôn. Giờ mọi khúc lỗi đều tự làm lại bằng phần mềm (chậm hơn nhưng chắc chắn ra video).
+- **Tên video + Lưu vào ngay từ đầu**:
+  - **Tạo dự án mới** (trang chủ): gõ tên video và chọn thư mục trước khi bấm Ngang / Dọc. Bấm Xuất là ra đúng «thư mục / tên.mp4». Lưu dự án cũng gợi ý cùng chỗ đó.
+  - **Dựng video AI** (Từ thư mục dự án / Kịch bản + media / Montage): ô «Tên video + Lưu vào» nằm ngay đầu hộp. Dự án AI dựng xong xuất thẳng vào thư mục đó.
+  - **Mẫu nhanh**: ô tên và thư mục xuất chuyển lên đầu hộp (trước ở bước 6), kèm dòng báo trước file sẽ nằm ở đâu.
+  - App nhớ thư mục chọn lần trước.
+
 ## [0.9.7] — 2026-12-11
 **Mac: tự cập nhật cả khi app được mở thẳng từ file cài .dmg.**
 

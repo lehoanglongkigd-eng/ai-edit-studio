@@ -1429,6 +1429,48 @@ body.tl-scrubbing * {
   border-color: var(--border-2);
   transform: none;
 }
+/* (0.9.8) «Tên video + Lưu vào» ngay đầu mỗi luồng dựng */
+.out-target {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+  padding: 8px 10px;
+  margin: 0 0 10px;
+  border-radius: 10px;
+  border: 1px solid var(--border-2);
+  background: var(--panel-2);
+}
+.new-card .out-target {
+  margin: 2px 0 0;
+  background: transparent;
+}
+.out-target-field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.out-target-field > span:first-child {
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.out-target-field .input {
+  width: 220px;
+  max-width: 100%;
+}
+.out-target-field .path-chip {
+  margin: 0;
+  max-width: 240px;
+}
+.out-target-result {
+  flex-basis: 100%;
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .aspect-picks,
 .ai-chips {
   display: flex;

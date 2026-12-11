@@ -36,6 +36,7 @@ import { editor, useEditor } from './store/editor'
 import { scriptStore } from './store/script'
 import { ensureProjectFonts, library } from './store/library'
 import { hydrateStickers } from './lib/stickerInsert'
+import { OutputTarget, baseOf, safeFile, useOutDir } from './components/OutputTarget'
 import { useProxies } from './lib/proxy'
 import { onMusicDownloaded, startMusicAutoSave } from './lib/music'
 
@@ -108,9 +109,12 @@ export async function goHome(): Promise<void> {
   editor().set('view', 'editor')
 }
 
-function newProject(ar: AspectRatio): void {
+function newProject(ar: AspectRatio, name = '', dir: string | null = null): void {
   if (!confirmDiscard()) return
-  editor().load(createProject({ name: 'Dự án mới', aspectRatio: ar }), null)
+  const p = createProject({ name: name.trim() || 'Dự án mới', aspectRatio: ar })
+  // (0.9.8) nơi lưu chọn ngay lúc tạo → bấm Xuất ra đúng «<thư mục>/<tên>.mp4», Lưu dự án gợi ý cùng chỗ
+  if (dir) p.settings.exportDir = dir
+  editor().load(p, null)
 }
 
 function TopBar({ platform }: { platform: string }) {
@@ -189,6 +193,8 @@ function whenText(iso: string): string {
 function Welcome({ info }: { info: AppInfo | null }) {
   const [recent, setRecent] = useState<RecentProject[]>([])
   const [recover, setRecover] = useState<RecoveryItem[]>([])
+  const [newName, setNewName] = useState('')
+  const [newDir, setNewDir] = useOutDir()
   useEffect(() => {
     void api.project.recent().then(setRecent)
     void api.project.recoveries().then(setRecover)
@@ -203,9 +209,17 @@ function Welcome({ info }: { info: AppInfo | null }) {
             <FilePlus2 size={22} color="var(--accent)" />
             <h3>Tạo dự án mới</h3>
             <p>Dự án trống — tự thả media, cắt ghép trên timeline quen thuộc như CapCut.</p>
+            <OutputTarget
+              name={newName}
+              onName={setNewName}
+              dir={newDir}
+              onDir={setNewDir}
+              defaultLabel="Cạnh file dự án"
+              result={newDir ? `→ ${baseOf(newDir)} / ${safeFile(newName.trim() || 'Dự án mới')}.mp4` : undefined}
+            />
             <div className="aspect-picks">
               {(Object.keys(ASPECT_PRESETS) as AspectRatio[]).map((ar) => (
-                <button key={ar} className="aspect-pick" onClick={() => newProject(ar)}>
+                <button key={ar} className="aspect-pick" onClick={() => newProject(ar, newName, newDir)}>
                   <span className={`ar-icon ${ar === '9:16' ? 'v' : 'h'}`} />
                   <b>{ASPECT_PRESETS[ar].label}</b>
                   <span>{ASPECT_PRESETS[ar].platform}</span>

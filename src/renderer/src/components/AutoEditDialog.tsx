@@ -16,6 +16,7 @@ import { effectiveTts, useVoiceOptions, VoicePicker } from './VoicePicker'
 import { TemplateDialog } from './templates/TemplateDialog'
 import { AI_MODAL, AI_TITLE, AI_WIDTH, AiTabs } from './ai/AiTabs'
 import { WhisperSetup } from './WhisperSetup'
+import { OutputTarget, baseOf, safeFile, useOutDir } from './OutputTarget'
 
 const STAGE_WEIGHT: Record<string, [number, number]> = {
   ingest: [0, 0.1],
@@ -330,6 +331,7 @@ export function AutoEditDialog() {
   const styles = useEditor((s) => s.styles)
   const activeStyleId = useEditor((s) => s.activeStyleId)
   const [name, setName] = useState('Video mới')
+  const [outDir, setOutDir] = useOutDir()
   const [scriptPath, setScriptPath] = useState<string | null>(null)
   const [pasteMode, setPasteMode] = useState(!isDesktop)
   const [scriptText, setScriptText] = useState('')
@@ -628,6 +630,11 @@ export function AutoEditDialog() {
     weightRef.current = montage ? MONTAGE_WEIGHT : req.projectFolder || req.aroll ? BRAIN_WEIGHT : STAGE_WEIGHT
     try {
       const r = await api.ai.autoEdit(req)
+      // (0.9.8) nơi lưu chọn ở đầu hộp → ghi vào dự án để bấm Xuất ra đúng «<thư mục>/<tên>.mp4»
+      if (outDir) {
+        r.project.settings.exportDir = outDir
+        if (r.file) await api.project.save(r.project, r.file).catch(() => null)
+      }
       // sticker do Claude chọn: vẽ file PNG trước khi mở dự án
       await hydrateStickers(r.project, r.file || null).catch(() => 0)
       editor().load(r.project, r.file || null)
@@ -741,6 +748,16 @@ export function AutoEditDialog() {
       }
     >
       {modeBar}
+      <OutputTarget
+        name={name}
+        onName={setName}
+        dir={outDir}
+        onDir={setOutDir}
+        placeholder={mode === 'montage' ? 'Montage mới' : 'Video mới'}
+        defaultLabel="Cạnh file dự án"
+        disabled={Boolean(running)}
+        result={outDir ? `→ Xuất ra ${baseOf(outDir)} / ${safeFile(name.trim() || (mode === 'montage' ? 'Montage mới' : 'Video mới'))}.mp4` : undefined}
+      />
       {mode === 'montage' && (
         <div className="step">
           <div className="step-num">1</div>
@@ -757,7 +774,6 @@ export function AutoEditDialog() {
               >
                 <Music size={13} /> Chọn file nhạc
               </button>
-              <input className="input" style={{ width: 220, marginLeft: 'auto' }} value={name} onChange={(e) => setName(e.target.value)} placeholder="Tên dự án" />
             </div>
             {musicPath ? <Chip path={musicPath} onRemove={() => setMusicPath(null)} /> : <div className="hint">Bỏ trống: tự lấy file nhạc trong thư mục media. Nhạc có giấy phép: tab Âm thanh → YouTube Audio Library / Pixabay.</div>}
             <div style={{ display: 'flex', gap: 10, alignItems: 'center', marginTop: 8, flexWrap: 'wrap' }}>
@@ -784,7 +800,6 @@ export function AutoEditDialog() {
               <button className="btn sm" disabled={!isDesktop} onClick={() => void saveTemplate()}>
                 <FileSpreadsheet size={13} /> Tải kịch bản mẫu
               </button>
-              <input className="input" style={{ width: 200, marginLeft: 'auto' }} value={name} onChange={(e) => setName(e.target.value)} placeholder="Tên video" />
             </div>
             {projectFolder ? (
               <Chip
@@ -922,7 +937,6 @@ export function AutoEditDialog() {
               <FileText size={13} /> Chọn file (.docx .xlsx .txt .md .srt)
             </button>
             <Toggle checked={pasteMode} onChange={setPasteMode} label="Dán nội dung" />
-            <input className="input" style={{ width: 220, marginLeft: 'auto' }} value={name} onChange={(e) => setName(e.target.value)} placeholder="Tên dự án" />
           </div>
           {!pasteMode && scriptPath && <Chip path={scriptPath} onRemove={() => setScriptPath(null)} />}
           {!pasteMode && variants.length > 1 && (

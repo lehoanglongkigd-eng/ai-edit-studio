@@ -597,9 +597,17 @@ export function buildAudioJob(
         if (src.fadeIn > 0) f.push(`afade=t=in:st=0:d=${S(Math.min(src.fadeIn, dur))}`)
         if (src.fadeOut > 0) f.push(`afade=t=out:st=${S(Math.max(0, dur - src.fadeOut))}:d=${S(Math.min(src.fadeOut, dur))}`)
       }
-      const ms = Math.round(src.start / 1000)
-      f.push('aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo', `adelay=${ms}|${ms}`)
-      lines.push(`[${k}:a]${f.join(',')}[a${k}]`)
+      const FMT = 'aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo'
+      f.push(FMT)
+      // (0.9.8) đặt đoạn tiếng vào đúng chỗ bằng KHOẢNG LẶNG THẬT phía trước (đúng từng mẫu, ghép nối), không dùng adelay:
+      // FFmpeg 6.1 (bản Windows) dời mốc thời gian thay vì chèn lặng → amix lấy mốc đoạn đầu tiên làm điểm 0 → rơi giọng
+      // hook, cả phần tiếng sớm hơn hình đúng bằng độ dài hook
+      const lead = Math.round((src.start / 1e6) * 48000)
+      if (lead > 0) {
+        lines.push(`anullsrc=r=48000:cl=stereo:d=${S(src.start + 100_000)},atrim=end_sample=${lead},${FMT}[z${k}]`)
+        lines.push(`[${k}:a]${f.join(',')}[c${k}]`)
+        lines.push(`[z${k}][c${k}]concat=n=2:v=0:a=1[a${k}]`)
+      } else lines.push(`[${k}:a]${f.join(',')}[a${k}]`)
       // tiếng người nói trong video A-roll (asset gắn thẻ 'voice') cũng là "lời" → nhạc tự hạ
       const bus = track.role === 'voice' || asset.tags.includes('voice') ? 'voice' : track.role === 'music' ? 'music' : 'other'
       buses[bus].push(`a${k}`)

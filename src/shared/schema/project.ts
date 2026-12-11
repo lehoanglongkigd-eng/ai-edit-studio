@@ -603,6 +603,8 @@ export const ProjectSettingsSchema = z.object({
   fixedDuration: DurationUs.optional(),
   /** Bộ nhận diện thương hiệu đang dùng cho video này (id trong thư viện) */
   brandId: z.string().optional(),
+  /** (0.9.8) thư mục lưu video chọn ngay lúc tạo dự án → Xuất ra «<thư mục>/<tên dự án>.mp4», Lưu dự án gợi ý cùng chỗ */
+  exportDir: z.string().optional(),
 })
 
 export const ProjectSchema = z.object({
