@@ -121,7 +121,11 @@ describe('Xuất video bằng FFmpeg (chạy thật)', () => {
       quality: 'draft',
       hardware: true,
       // bộ mã hoá không chạy được trên máy này → mọi khúc đều lỗi cùng lúc
-      hw: { encoder: 'h264_nvenc', encoderLabel: 'NVIDIA NVENC (máy này không có)', decode: null, tried: [] },
+      // (Mac không có NVENC; Windows không có VideoToolbox — máy Windows có card NVIDIA thì NVENC chạy được thật)
+      hw:
+        process.platform === 'darwin'
+          ? { encoder: 'h264_nvenc', encoderLabel: 'NVIDIA NVENC (máy này không có)', decode: null, tried: [] }
+          : { encoder: 'h264_videotoolbox', encoderLabel: 'Apple VideoToolbox (máy này không có)', decode: null, tried: [] },
       resolvePath: (a) => a.path,
       bins,
       tmpDir: join(root, 'tmp-gpu'),

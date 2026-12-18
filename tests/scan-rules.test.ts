@@ -35,9 +35,11 @@ describe('luật quét media', () => {
     await w('frame_17s.png')
     await w('A-105.jpg')
     const r = await scanMediaFolderDetailed(root)
-    const names = r.files.map((f) => f.slice(root.length + 1))
+    // Windows trả đường dẫn bằng «\» → đổi về «/» để so
+    const rel = (p: string): string => p.slice(root.length + 1).replace(/\\/g, '/')
+    const names = r.files.map(rel)
     expect(names).toEqual(['A-100_can.mp4', 'A-105.jpg', 'Gốc/C5008.MP4'])
-    const reasons = r.ignored.map((i) => i.path.slice(root.length + 1))
+    const reasons = r.ignored.map((i) => rel(i.path))
     expect(reasons).toEqual(expect.arrayContaining(['Gốc/AutoEdit/review', 'Gốc/AutoEdit/still.png', 'Media Cache Files', 'old-edit', 'frame_17s.png', 'B-roll/A-100_can.mp4']))
   })
 

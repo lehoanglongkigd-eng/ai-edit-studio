@@ -126,7 +126,8 @@ describe('học khi sửa — tín hiệu từ một lần sửa', () => {
 })
 
 describe('cache đọc source — lần hai không xem lại', () => {
-  it('Mắt Thần: clip đã nhìn lấy từ cache, không chạy lại công cụ native', async () => {
+  // Mắt Thần chỉ có trên Mac; Windows không chạy thẳng được script có shebang
+  it.skipIf(process.platform === 'win32')('Mắt Thần: clip đã nhìn lấy từ cache, không chạy lại công cụ native', async () => {
     const bin = join(ROOT, 'fake-vision.mjs')
     const count = join(ROOT, 'vision-calls.txt')
     await writeFile(

@@ -2,6 +2,7 @@ import { mkdir, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { beforeAll, describe, expect, it } from 'vitest'
+import { isAbsolutePath } from '@shared/paths'
 import { ProjectSchema, validateProjectIntegrity, type Project } from '@shared/schema/project'
 import { BUILTIN_STYLES } from '@shared/styles/builtins'
 import { clipEnd, findClip } from '@shared/timeline/ops'
@@ -178,7 +179,7 @@ describe('AI Director dựng toàn bộ video (offline, FFmpeg thật)', () => {
       overlays: [],
       quality: 'draft',
       hardware: false,
-      resolvePath: (a) => (a.path.startsWith('/') ? a.path : join(root, 'project', a.path)),
+      resolvePath: (a) => (isAbsolutePath(a.path) ? a.path : join(root, 'project', a.path)),
       bins,
       tmpDir: join(root, 'tmp'),
     })

@@ -6,7 +6,7 @@
 import { existsSync } from 'node:fs'
 import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_SETTINGS } from '@shared/schema/settings'
 import type { TrackLicense } from '@shared/music-mood'
@@ -352,7 +352,7 @@ describe('Openverse', () => {
       const p = await downloadOpenverseTrack(track, dl, { fetchImpl })
       expect(p.startsWith(dl)).toBe(true)
       expect(p.endsWith('.mp3')).toBe(true)
-      expect(p).not.toMatch(/[:"?]/)
+      expect(basename(p)).not.toMatch(/[:"?]/)
       expect(p).toContain('[ov-5b2f0a7c]')
       const data = await readFile(p)
       expect(data.length).toBe(300_000)
