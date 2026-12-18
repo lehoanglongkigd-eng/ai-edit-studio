@@ -1,7 +1,8 @@
 /**
  * Tăng tốc phần cứng khi xuất video & tạo proxy:
  *  - Mã hoá: macOS → VideoToolbox; Windows → NVIDIA NVENC → Intel Quick Sync → AMD AMF (thử mã hoá thật vài khung để chắc chạy được).
- *  - Giải mã: macOS → VideoToolbox; Windows → D3D11VA (ffmpeg tự quay về giải mã phần mềm nếu file không hỗ trợ).
+ *  - Giải mã: macOS → VideoToolbox; Windows → NVIDIA: CUDA (NVDEC), máy khác: D3D11VA. File GPU không giải mã được (ProRes,
+ *    HEVC 4:2:2…) thì ffmpeg tự giải mã phần mềm; lỗi giữa chừng thì exporter tự chuyển sang giải mã bằng CPU.
  * Kết quả dò được nhớ theo đường dẫn ffmpeg trong suốt phiên chạy app.
  */
 import { spawn } from 'node:child_process'
@@ -42,6 +43,18 @@ const run = (bin: string, args: string[], timeoutMs = 15_000): Promise<{ code: n
 
 const cache = new Map<string, Promise<HwInfo>>()
 
+/**
+ * -hwaccel cho giải mã khi xuất (chỉ áp cho HEVC/ProRes — xem hwDecodable trong graph.ts).
+ * (0.9.9) Windows + NVIDIA: NVDEC qua `-hwaccel cuda` thay cho D3D11VA. D3D11VA lỗi «Unable to lock D3D11VA surface» khi nhiều
+ * khúc xuất song song cùng giải mã HEVC 4K; NVDEC chạy ổn và nhanh hơn (GTX 1660 Ti, video 30 s 1080×1920 chất lượng chuẩn,
+ * footage DJI HEVC 10-bit: ~17 s, so với ~21,7 s khi D3D11VA lỗi rồi lùi về mã hoá phần mềm).
+ */
+export function hwDecodeFor(platform: NodeJS.Platform, encoder: HwEncoder | null, cudaOk: boolean): string | null {
+  if (platform === 'darwin') return 'videotoolbox'
+  if (platform !== 'win32') return null
+  return encoder === 'h264_nvenc' && cudaOk ? 'cuda' : 'd3d11va'
+}
+
 /** Dò bộ mã hoá/giải mã phần cứng dùng được trên máy này */
 export function detectHw(bins: FfmpegBins, platform: NodeJS.Platform = process.platform): Promise<HwInfo> {
   const key = `${bins.ffmpeg}|${platform}`
@@ -61,7 +74,12 @@ export function detectHw(bins: FfmpegBins, platform: NodeJS.Platform = process.p
           break
         }
       }
-      const decode = platform === 'darwin' ? 'videotoolbox' : platform === 'win32' ? 'd3d11va' : null
+      // máy NVIDIA: thử tạo thiết bị CUDA — được thì giải mã bằng NVDEC
+      const cudaOk =
+        platform === 'win32' &&
+        encoder === 'h264_nvenc' &&
+        (await run(bins.ffmpeg, ['-hide_banner', '-v', 'error', '-init_hw_device', 'cuda=cu', '-f', 'lavfi', '-i', 'color=c=gray:s=64x64:r=25', '-frames:v', '1', '-f', 'null', '-'])).code === 0
+      const decode = hwDecodeFor(platform, encoder, cudaOk)
       return { encoder, encoderLabel: encoder ? ENCODER_LABEL[encoder] : null, decode, tried }
     })()
     cache.set(key, p)

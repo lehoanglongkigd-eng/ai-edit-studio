@@ -3,6 +3,19 @@
 Mỗi lần phát hành, thêm một mục `## [x.y.z] — ngày` ở trên cùng. Nội dung mục đó được đăng làm
 ghi chú phát hành trên GitHub và hiện trong app của người dùng ("Có gì mới").
 
+## [0.9.9] — 2026-12-18
+**Windows + card NVIDIA: xuất video nhanh hơn, không còn bị đẩy sang mã hoá phần mềm khi GPU giải mã lỗi.**
+
+- **Giải mã footage bằng NVIDIA (NVDEC)**:
+  - Máy Windows có card NVIDIA giờ giải mã video HEVC (DJI, iPhone, Sony…) bằng NVDEC của card, thay cho D3D11VA.
+  - Trước đây D3D11VA hay báo lỗi «Unable to lock D3D11VA surface» khi app dựng nhiều khúc song song, nên lần nào cũng phải xuất lại bằng phần mềm.
+  - Thử trên card GTX 1660 Ti, video dọc 1080×1920 dài 30 giây, chất lượng chuẩn: xuất xong trong khoảng 17 giây, trước đây khoảng 22 giây.
+- **GPU lỗi thì chỉ hạ phần bị lỗi**:
+  - Trước đây hễ GPU lỗi là app bỏ luôn cả bộ mã hoá GPU (NVENC) và xuất bằng phần mềm.
+  - Giờ app hạ từng bậc: giải mã lỗi thì giải mã bằng CPU nhưng vẫn mã hoá bằng GPU. Chỉ khi mã hoá GPU cũng lỗi mới chuyển sang phần mềm.
+  - Dòng thông báo lúc xuất ghi rõ app đang dùng cách nào.
+- Máy Mac và máy Windows dùng card Intel / AMD: không thay đổi.
+
 ## [0.9.8] — 2026-12-11
 **Windows: video xuất ra có đủ giọng hook AI đọc, tiếng khớp hình; xuất không còn dừng vì lỗi NVENC. Chọn tên video và thư mục lưu ngay lúc bắt đầu.**
 
