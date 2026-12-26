@@ -12,6 +12,7 @@ import { autoLearnAfterExport } from '../lib/actions'
 import { copyrightedInUse } from '../lib/music'
 import { buildTextOverlays } from '../lib/overlays'
 import { editor, useEditor } from '../store/editor'
+import { CapcutIcon, CapcutResultNote, useCapcut } from './CapcutButton'
 import { ThumbNote } from './ThumbNote'
 import { Field, Modal, Segmented, Toggle } from './ui'
 import { safeFile } from './OutputTarget'
@@ -105,6 +106,7 @@ export function ExportDialog() {
   }
 
   const missing = useEditor((s) => s.missing)
+  const capcut = useCapcut()
   const run = async (): Promise<void> => {
     setError(null)
     setNotice(null)
@@ -161,6 +163,14 @@ export function ExportDialog() {
               Đóng
             </button>
           )}
+          <button
+            className="btn"
+            title="Tạo dự án CapCut mới từ timeline này: hình, chữ, giọng, nhạc nằm từng lớp để sửa tiếp"
+            disabled={Boolean(progress) || Boolean(capcut.busy) || !isDesktop}
+            onClick={() => void capcut.run('project', { project, file })}
+          >
+            <CapcutIcon busy={Boolean(capcut.busy)} /> Mở trong CapCut
+          </button>
           <button className="btn primary" disabled={!outPath || Boolean(progress) || !isDesktop} onClick={() => void run()}>
             <Download size={14} /> {thumbOn ? 'Xuất + thumbnail' : 'Xuất'}
           </button>
@@ -253,6 +263,7 @@ export function ExportDialog() {
           {error}
         </div>
       )}
+      {capcut.result && <CapcutResultNote r={capcut.result} />}
       {done.map((d) => (
         <div key={d} className="callout" style={{ marginTop: 10, display: 'flex', gap: 8, alignItems: 'center' }}>
           <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis' }}>

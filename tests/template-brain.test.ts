@@ -5,7 +5,7 @@
  */
 import { afterEach, describe, expect, it } from 'vitest'
 import type { MediaEntry, TranscriptChunk } from '@shared/brain/media-index'
-import type { LibTrack, MusicMood } from '@shared/music-mood'
+import { alarming, moodLean, type LibTrack, type MusicMood } from '@shared/music-mood'
 import type { TextClip } from '@shared/schema/project'
 import { BUILTIN_STYLES } from '@shared/styles/builtins'
 import { TemplateJobSchema, type NewsParams } from '@shared/templates/job'
@@ -16,7 +16,7 @@ import { compileEdl } from '../src/main/brain/compile/compile'
 import { qaCheck } from '../src/main/brain/qa/qa'
 import { acceptFix, alignQuote, cleanCut, pickSpeech, rulesCuts, snapToWords, speechExcerpt, type BrainCache, type PickSpeechInput, type SpeechClip, type SpeechSeg, dropRepeatedTakes } from '../src/main/templates/editor'
 import type { ClipInfo } from '../src/main/templates/grid'
-import { guessMood, musicPrompt, pickMusic, shortlist } from '../src/main/templates/music-director'
+import { guessMood, musicPool, musicPrompt, pickMusic, shortlist } from '../src/main/templates/music-director'
 import { planNews } from '../src/main/templates/news/plan'
 import { speechGain } from '../src/main/templates/runner'
 import { fakeClaude, type FakeTurn } from './helpers/fake-claude'
@@ -255,6 +255,51 @@ describe('Claude chọn nhạc theo hook (Claude giả)', () => {
     expect(rules).toMatchObject({ by: 'rules', mood: 'happy', ranked: [], queries: [] })
   })
 
+  it('(0.13) không khí đã chốt: ghi vào lời dặn Claude, Claude chọn khác phía thì giữ mood đã chốt; không có Claude cũng theo', async () => {
+    const gas = { ...brief, hook: 'Liên tiếp những vụ nổ bình gas', kind: 'Kiến thức', lean: { mood: 'dramatic' as const, by: 'topic' as const }, vibe: 'Video tin tức an toàn' }
+    const prompt = musicPrompt(gas, cands)
+    expect(prompt).toContain('kiểu Kiến thức')
+    expect(prompt).toContain('tai nạn / cảnh báo an toàn → nhạc phải căng')
+    expect(prompt).toContain('Video tin tức an toàn')
+    expect(musicPrompt({ ...gas, lean: { mood: 'happy', by: 'sample' } }, cands)).toContain('đúng không khí happy')
+    expect(musicPrompt({ ...gas, mood: 'epic' }, cands)).not.toContain('nhạc phải')
+    setClaudeFactory(fakeClaude(() => json({ ...reply, mood: 'happy' })).factory)
+    expect((await pickMusic(gas, cands, { claude: claudeOf() })).mood).toBe('dramatic')
+    setClaudeFactory(fakeClaude(() => json({ ...reply, mood: 'news' })).factory)
+    expect((await pickMusic(gas, cands, { claude: claudeOf() })).mood).toBe('news')
+    expect((await pickMusic({ ...gas, hook: 'Mẹo hay' }, cands, { claude: null })).mood).toBe('dramatic')
+  })
+
+  it('(0.13) chuyện tai nạn / cảnh báo → kịch tích; mẫu vui thì giữ vui; người dùng chọn thì theo', () => {
+    const head = 'Liên tiếp những vụ nổ bình gas gần đây khiến nhiều gia đình hoang mang'
+    expect(alarming(head)).toBe(true)
+    expect(alarming('Cach phong tranh no gas trong bep')).toBe(true)
+    // «canh bào ngư» không phải «cảnh báo»; một từ nhẹ chưa đủ
+    expect(alarming('Cách nấu canh bào ngư')).toBe(false)
+    expect(alarming('3 thói quen nguy hiểm khi dùng bếp từ')).toBe(false)
+    expect(alarming('3 thói quen nguy hiểm khi dùng bếp', 'Đã có tai nạn, nhiều người nhập viện')).toBe(true)
+    expect(alarming('Khoai chiên lúc nào cũng khô?', 'Đừng xếp đầy khay')).toBe(false)
+    expect(moodLean({ head, sample: 'news' })).toEqual({ mood: 'dramatic', by: 'topic' })
+    expect(moodLean({ head: 'Khoai chiên bị khô', sample: 'news' })).toEqual({ mood: 'news', by: 'sample' })
+    expect(moodLean({ head, sample: 'happy' })).toEqual({ mood: 'happy', by: 'sample' })
+    expect(moodLean({ head, user: 'calm', sample: 'news' })).toEqual({ mood: 'calm', by: 'user' })
+    expect(moodLean({ head: 'Khoai chiên bị khô' })).toBeNull()
+  })
+
+  it('(0.13) kho CapCut trước, thiếu bài hợp mới lấy bài của app; không bao giờ đưa bài vui cho chuyện căng', () => {
+    const cc = (i: number, title: string, mood: MusicMood = 'happy') => track(i, mood, { source: 'capcut', title })
+    const lib = [cc(1, 'Cute life', 'news'), cc(2, 'Cinema Trailer01'), cc(3, 'Power Up'), track(4, 'dramatic', { source: 'openverse', manual: true }), track(5, 'dramatic', { manual: true })]
+    const names = (mood: MusicMood | null, need: number, own = lib) => musicPool(own, mood, need).tracks.map((t) => t.path)
+    expect(names('dramatic', 1)).toEqual(['/m/t2.mp3', '/m/t5.mp3'])
+    expect(names('dramatic', 3)).toEqual(['/m/t2.mp3', '/m/t5.mp3', '/m/t4.mp3'])
+    expect(names('dramatic', 1, lib.slice(0, 1).concat(lib[3]))).toEqual(['/m/t4.mp3'])
+    expect(musicPool([lib[0], lib[2]], 'dramatic', 1)).toEqual({ tracks: [lib[2]], sure: false })
+    expect(names('happy', 1)).toEqual(['/m/t1.mp3'])
+    // chưa chốt không khí → cả kho như cũ
+    expect(names(null, 1)).toHaveLength(5)
+    expect(names(null, 1, lib.slice(3))).toHaveLength(2)
+  })
+
   it('Claude lỗi → về chọn theo mood, có cảnh báo', async () => {
     setClaudeFactory(fakeClaude(() => ({ status: 500 })).factory)
     const pick = await pickMusic(brief, cands, { claude: claudeOf() })
@@ -265,9 +310,14 @@ describe('Claude chọn nhạc theo hook (Claude giả)', () => {
   it('đoán mood theo lời hook kiểu hóng biến / săn sale / cảm động', () => {
     expect(guessMood('Phạm Thoại đứng hình vì hộp quà')).toBe('dramatic')
     expect(guessMood('CHẤN ĐỘNG: toang thật rồi')).toBe('dramatic')
+    // chủ đề tai nạn: không rơi vào nhạc vui dù mẫu Kiến thức mặc định vui
+    expect(guessMood('Liên tiếp những vụ nổ bình gas khiến nhiều gia đình hoang mang', 'happy')).toBe('dramatic')
     expect(guessMood('Xả kho giá sốc, nồi chiên chỉ 199K')).toBe('happy')
     expect(guessMood('Khoảnh khắc cảm động: nhân viên rơi nước mắt')).toBe('calm')
     expect(guessMood('Một câu không có gì đặc biệt')).toBe('dramatic')
+    // (0.10) mẫu Kiến thức / Beauty: không rõ → nhạc tươi; có từ khoá thì vẫn theo từ khoá
+    expect(guessMood('Một câu không có gì đặc biệt', 'happy')).toBe('happy')
+    expect(guessMood('Khoảnh khắc cảm động: nhân viên rơi nước mắt', 'happy')).toBe('calm')
   })
 
   it('danh sách ứng viên ≤ 40 bài, đủ các mood, ưu tiên bài đủ dài', () => {
@@ -299,16 +349,16 @@ describe('thời lượng thân «giọng của mẫu» + job cũ', () => {
 
   it('job cũ (không có look / khung tít / mood auto) vẫn đọc được với mặc định mới', () => {
     const old = TemplateJobSchema.parse({ sourceFolders: ['/src'], template: { id: 'news', params: { hook: { text: 'Tin nóng hôm nay' }, durationSec: 30, body: { form: 'music' }, mood: 'news' } } })
-    const p = old.template.params
+    const p = old.template.params as NewsParams
     expect(p.look).toBe('gossip')
     expect(p.hook.card).toEqual({ kicker: 'auto', slot: 'lower' })
     expect(p.mood).toBe('news')
     const fresh = TemplateJobSchema.parse({ sourceFolders: ['/src'], template: { id: 'news', params: { hook: { text: 'Tin nóng hôm nay' }, body: { form: 'speech' } } } })
     expect(fresh.template.params.mood).toBe('auto')
-    expect(fresh.template.params.body).toEqual({ form: 'speech' })
+    expect((fresh.template.params as NewsParams).body).toEqual({ form: 'speech' })
     // (0.9.6) job cũ có `captions` vẫn đọc được — trường đó bị bỏ
     const old2 = TemplateJobSchema.parse({ sourceFolders: ['/src'], template: { id: 'news', params: { hook: { text: 'Tin nóng hôm nay' }, body: { form: 'speech', captions: true } } } })
-    expect(old2.template.params.body).toEqual({ form: 'speech' })
+    expect((old2.template.params as NewsParams).body).toEqual({ form: 'speech' })
     expect(fresh.template.params.durationSec).toBeUndefined()
   })
 })
@@ -362,7 +412,7 @@ describe('planner thân «giọng của mẫu» → trình dựng', () => {
   const p: NewsParams = TemplateJobSchema.parse({
     sourceFolders: ['/src'],
     template: { id: 'news', params: { hook: { text: 'Phạm Thoại đứng hình vì cả kho hàng ướt sũng' }, body: { form: 'speech' }, cta: { on: true, text: 'SĂN NGAY TRÊN LIVE | 10H - 26.11.26', sfx: 'cine-hit' } } },
-  }).template.params
+  }).template.params as NewsParams
 
   const build = () => {
     const { clips, media } = world()

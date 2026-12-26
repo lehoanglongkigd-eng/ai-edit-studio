@@ -4,7 +4,7 @@ import { ASPECT_PRESETS } from '@shared/aspect'
 import { newId } from '@shared/ids'
 import type { AutoEditRequest, EyeProgress, ProgressEvent, ProjectScanResult, QuickScriptInfo, ScriptVariantInfo, TalkingScan, VoiceMode, VoiceSourceInfo } from '@shared/ipc'
 import type { PublicSettings, TtsProvider } from '@shared/schema/settings'
-import { ttsLabel, ttsProblem } from '@shared/tts-voices'
+import { ttsLabel, ttsProblem, viVoices } from '@shared/tts-voices'
 import type { AspectRatio } from '@shared/schema/project'
 import { api, cleanError, isDesktop } from '../api'
 import { ClaudeConnect, claudeReady } from './ClaudeConnect'
@@ -917,8 +917,8 @@ export function AutoEditDialog() {
                       compact
                     />
                     {shownScan.speech.aiTts && aiTts === shownScan.speech.aiTts && <div className="hint">Đã chọn sẵn giọng dùng lần trước của dự án: {ttsLabel(shownScan.speech.aiTts)}.</div>}
-                    {voiceOpts && ttsProblem(effectiveTts(aiTts, voiceOpts), voiceOpts.keys, voiceOpts.system.length) && shownScan.speech.aiReady === 0 && (
-                      <div className="hint">Chưa có giọng AI dùng được: câu thiếu tiếng sẽ chỉ có B-roll + chữ. Chọn «Giọng của máy» để dùng giọng miễn phí trên máy.</div>
+                    {voiceOpts && ttsProblem(effectiveTts(aiTts, voiceOpts), voiceOpts.keys, viVoices(voiceOpts.system)) && shownScan.speech.aiReady === 0 && (
+                      <div className="hint">Chưa có giọng AI dùng được: câu thiếu tiếng sẽ chỉ có B-roll + chữ. Chọn giọng Vbee ở ô trên hoặc dán khoá ở Cài đặt → Giọng đọc.</div>
                     )}
                   </>
                 )}

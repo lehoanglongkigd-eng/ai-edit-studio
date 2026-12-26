@@ -18,6 +18,7 @@
  *      để AI căn nhịp lại (reflow) khi voice thay đổi.
  */
 import { z } from 'zod'
+import { CapcutStyleSchema } from '../capcut-style'
 
 export const SCHEMA_VERSION = '1.5.0'
 
@@ -630,6 +631,8 @@ export const ProjectSchema = z.object({
   generation: GenerationInfoSchema.optional(),
   /** 1.5 — phông tải thêm mà dự án dùng (Google Fonts): mở trên máy chưa có → hỏi «Bạn có muốn tải không?» */
   fonts: z.array(z.object({ family: z.string(), source: z.literal('google') })).optional(),
+  /** (0.10) «mẫu của tôi» đã áp: lúc sang CapCut gắn đúng phông, hiệu ứng chữ, chuyển cảnh; `families` = phông app của chữ đã đổi kiểu */
+  capcut: z.object({ style: CapcutStyleSchema, families: z.array(z.string()) }).optional(),
 })
 
 export type AspectRatio = z.infer<typeof AspectRatioSchema>

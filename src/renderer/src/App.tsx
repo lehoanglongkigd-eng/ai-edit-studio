@@ -1,4 +1,4 @@
-import { Clapperboard, Cpu, Download, FilePlus2, FolderOpen, Home, Save, ScrollText, Sparkles, SpellCheck } from 'lucide-react'
+import { Clapperboard, Cpu, Download, FilePlus2, FolderOpen, Home, Save, ScrollText, Sparkles, SpellCheck, Smartphone } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { APP_NAME } from '@shared/app'
 import { ASPECT_PRESETS } from '@shared/aspect'
@@ -36,6 +36,8 @@ import { editor, useEditor } from './store/editor'
 import { scriptStore } from './store/script'
 import { ensureProjectFonts, library } from './store/library'
 import { hydrateStickers } from './lib/stickerInsert'
+import { CommandPanel } from './components/command/CommandPanel'
+import { PhoneDialog } from './components/command/PhoneDialog'
 import { OutputTarget, baseOf, safeFile, useOutDir } from './components/OutputTarget'
 import { useProxies } from './lib/proxy'
 import { onMusicDownloaded, startMusicAutoSave } from './lib/music'
@@ -195,6 +197,7 @@ function Welcome({ info }: { info: AppInfo | null }) {
   const [recover, setRecover] = useState<RecoveryItem[]>([])
   const [newName, setNewName] = useState('')
   const [newDir, setNewDir] = useOutDir()
+  const [phone, setPhone] = useState(false)
   useEffect(() => {
     void api.project.recent().then(setRecent)
     void api.project.recoveries().then(setRecover)
@@ -202,8 +205,16 @@ function Welcome({ info }: { info: AppInfo | null }) {
   return (
     <div className="welcome">
       <div className="welcome-inner">
-        <h1>Chào mừng đến {APP_NAME}</h1>
-        <div className="sub">AI dựng toàn bộ video từ kịch bản + media + voice, rồi bạn chỉnh sửa hậu kỳ trên timeline quen thuộc như CapCut.</div>
+        <div className="home-top">
+          <h1>Hôm nay dựng video gì?</h1>
+          <button className="btn" disabled={!isDesktop} onClick={() => setPhone(true)}>
+            <Smartphone size={14} /> Điện thoại
+          </button>
+        </div>
+        {phone && <PhoneDialog onClose={() => setPhone(false)} />}
+        <div className="sub">Chọn source, mẫu, giọng rồi ghi yêu cầu. App dựng xong thì dự án nằm sẵn trong CapCut.</div>
+        {info && <CommandPanel platform={info.platform} />}
+        <h4 className="home-more">Cách khác</h4>
         <div className="big-cards two">
           <div className="big-card new-card">
             <FilePlus2 size={22} color="var(--accent)" />

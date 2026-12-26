@@ -5,6 +5,7 @@
  *    trình tự source; một video KHÔNG lặp đoạn, các bản trong cùng mẻ tránh dùng lại đoạn/clip của nhau.
  */
 import type { MusicMood } from '@shared/music-mood'
+import type { TransitionType } from '@shared/schema/project'
 import { seededRandom } from '@shared/ids'
 import type { SectionTiming } from '@shared/templates/timing'
 import type { MotionAnalysis } from '../media/analyze'
@@ -58,6 +59,8 @@ export interface Assigned extends GridSlot {
   speed: number
   motion: 'none' | 'push-in' | 'kenburns' | 'zoom-product'
   key: string
+  /** (0.10) chuyển cảnh vào shot này */
+  transition?: TransitionType
   what: string
 }
 
@@ -150,6 +153,8 @@ export interface AssignOptions {
    * (xem `bodyOrder`). Không có = theo trình tự quay như cũ
    */
   variant?: number
+  /** (0.13) phạt mỗi lần lấy thêm một đoạn cùng clip ở thân (mặc định 0,4); lớn = đoạn ngắn đổi clip mỗi cảnh khi còn clip khác */
+  apart?: number
 }
 
 /**
@@ -235,11 +240,14 @@ export function assignClips(slots: GridSlot[], clips: ClipInfo[], o: AssignOptio
     for (const m of all) if (m.clip.id === fc.id && (fc.kind === 'image' || Math.min(m.to, to) - Math.max(m.from, from) > 0.3)) taken.add(m.key)
   } else if (o.forceHook) warnings.push('Không tìm thấy clip mở đầu đã chọn (hoặc clip hỏng) → AI tự chọn cảnh mở đầu.')
   // hook: khoảnh khắc mạnh nhất, mở đầu khác các bản trước
-  for (const s of hookSlots) {
+  for (const [i, s] of hookSlots.entries()) {
     if (pick.has(s)) continue
+    // (0.13) hai cảnh liền nhau cùng một clip nhìn như chưa cắt → ưu tiên đổi clip khi còn cảnh mạnh ngang ngửa
+    const prev = i ? pick.get(hookSlots[i - 1])?.clip.id : undefined
     const m = best(
       (m) =>
-        base(m) +
+        base(m) -
+        (m.clip.id === prev ? 2 : 0) +
         (m.importance >= 4 ? 1.2 : 0) +
         (HOOK_KINDS.has(m.kind) ? 0.5 : 0) -
         (hookUsed.has(m.clip.id) ? 3 : 0) -
@@ -258,7 +266,7 @@ export function assignClips(slots: GridSlot[], clips: ClipInfo[], o: AssignOptio
   const bodySlots = slots.filter((x) => x.section === 'body')
   const chosen: Moment[] = []
   for (let i = 0; i < bodySlots.length; i++) {
-    const m = best((m) => base(m) - 0.4 * chosen.filter((c) => c.clip.id === m.clip.id).length)
+    const m = best((m) => base(m) - (o.apart ?? 0.4) * chosen.filter((c) => c.clip.id === m.clip.id).length)
     if (!m) break
     chosen.push(take(m))
   }
@@ -321,4 +329,92 @@ export function assignClips(slots: GridSlot[], clips: ClipInfo[], o: AssignOptio
   const hook = assigned.find((x) => x.section === 'hook')
   if (hook) hookUsed.add(hook.clipId)
   return { assigned, warnings }
+}
+
+/**
+ * (0.10) KHÔNG PHÁT LẠI CẢNH (hàm thuần): source ít thì bộ chọn có thể lấy lại đoạn vừa chiếu → người xem thấy hình giật lùi.
+ * Lần lượt từng shot theo thời gian, đoạn đã chiếu thì: lấy chỗ chưa chiếu của clip được phép (`pool`) → nối dài shot trước
+ * (cùng clip, có thể chậm lại) → mượn chỗ chưa chiếu của clip khác (`spare`) → đành dùng lại. `keep` = mốc không được gộp
+ * (đầu mỗi ý), `shown` = đoạn đã dùng ở chỗ khác. `repeats` = số shot vẫn phải dùng lại.
+ */
+export function noReplay(assigned: Assigned[], clips: ClipInfo[], o: { pool?(a: Assigned): string[]; spare?(a: Assigned): string[]; keep?: Set<number>; merge?: boolean; shown?: Map<string, { from: number; to: number }[]> } = {}): { assigned: Assigned[]; repeats: number } {
+  const byId = new Map(clips.map((c) => [c.id, c]))
+  const shown = new Map([...(o.shown ?? [])].map(([k, v]) => [k, [...v]]))
+  const mark = (id: string, from: number, to: number): void => void shown.set(id, [...(shown.get(id) ?? []), { from, to }])
+  const clash = (id: string, from: number, to: number): number => (shown.get(id) ?? []).reduce((a, r) => a + Math.max(0, Math.min(r.to, to) - Math.max(r.from, from)), 0)
+  /** chỗ trống gần `near` nhất trong clip, dài ≥ need */
+  const free = (c: ClipInfo, need: number, near: number): number | null => {
+    if (c.kind !== 'video' || c.unusable) return null
+    const used = [...(shown.get(c.id) ?? [])].sort((a, b) => a.from - b.from)
+    let best: number | null = null
+    let from = 0
+    for (const r of [...used, { from: c.durationSec, to: c.durationSec }]) {
+      if (r.from - from >= need) {
+        const at = Math.max(from, Math.min(near, r.from - need))
+        if (best === null || Math.abs(at - near) < Math.abs(best - near)) best = at
+      }
+      from = Math.max(from, r.to)
+    }
+    return best
+  }
+  const out: Assigned[] = []
+  let repeats = 0
+  for (const a of [...assigned].sort((x, y) => x.start - y.start)) {
+    const c = byId.get(a.clipId)
+    const need = a.out - a.in
+    const still = c?.kind === 'image'
+    const seen = still ? (shown.get(a.clipId)?.length ?? 0) > 0 : clash(a.clipId, a.in, a.out) > Math.min(0.3, need / 4)
+    const put = (x: Assigned): void => {
+      out.push(x)
+      mark(x.clipId, x.in, x.out)
+    }
+    if (!c || !seen) {
+      put(a)
+      continue
+    }
+    const move = (ids: string[], own: boolean): boolean => {
+      const list = ids.map((id) => byId.get(id)).filter((x): x is ClipInfo => !!x && (own || x.id !== a.clipId))
+      // clip khác shot liền trước thì hay hơn
+      const prevId = out[out.length - 1]?.clipId
+      for (const x of [...list].sort((p, q) => Number(p.id === prevId) - Number(q.id === prevId))) {
+        if (x.kind === 'image' && !x.unusable && !shown.has(x.id)) {
+          put({ ...a, clipId: x.id, in: 0, out: 0, speed: 1, motion: 'kenburns', key: `${x.id}@0.0`, what: x.subject || x.name })
+          return true
+        }
+        const full = a.dur
+        const at = free(x, full, x.id === a.clipId ? a.in : (x.highlights[0]?.from ?? 0))
+        if (at === null) continue
+        put({ ...a, clipId: x.id, in: r3(at), out: r3(at + full), speed: 1, motion: a.motion === 'kenburns' ? 'none' : a.motion, key: `${x.id}@${at.toFixed(1)}`, what: x.id === a.clipId ? a.what : x.subject || x.name })
+        return true
+      }
+      return false
+    }
+    if (move([a.clipId, ...(o.pool?.(a) ?? clips.map((x) => x.id)).filter((id) => id !== a.clipId)], true)) continue
+    const prev = out[out.length - 1]
+    if (o.merge && prev && prev.clipId === a.clipId && prev.section === a.section && !o.keep?.has(a.start)) {
+      const dur = r3(prev.dur + a.dur)
+      if (still) {
+        prev.dur = dur
+        continue
+      }
+      // chỉ nối trong khoảng trống quanh shot trước, không lấn đoạn đã chiếu khác; thiếu một ít thì quay chậm
+      const rest = [...(shown.get(c.id) ?? [])]
+      const mine = rest.findIndex((r) => r.from === prev.in && r.to === prev.out)
+      if (mine >= 0) rest.splice(mine, 1)
+      const mid = (prev.in + prev.out) / 2
+      const lo = Math.max(0, ...rest.filter((r) => (r.from + r.to) / 2 <= mid).map((r) => r.to))
+      const hi = Math.min(c.durationSec, ...rest.filter((r) => (r.from + r.to) / 2 > mid).map((r) => r.from))
+      const len = Math.min(hi - lo, dur)
+      if (len / dur >= 0.6) {
+        const at = r3(Math.max(lo, Math.min(prev.in, hi - len)))
+        Object.assign(prev, { dur, in: at, out: r3(at + len), speed: Math.min(1, Math.floor((len / dur) * 100) / 100) })
+        shown.set(c.id, [...rest, { from: prev.in, to: prev.out }])
+        continue
+      }
+    }
+    if (o.spare && move(o.spare(a), false)) continue
+    repeats++
+    put(a)
+  }
+  return { assigned: out, repeats }
 }

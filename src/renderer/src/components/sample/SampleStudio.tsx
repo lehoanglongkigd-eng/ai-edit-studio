@@ -21,7 +21,7 @@ import { registerGoogleFonts } from '../../store/library'
 import { AI_MODAL, AI_TITLE, AI_WIDTH, AiTabs } from '../ai/AiTabs'
 import { Modal, Segmented, Select, Toggle } from '../ui'
 import { hydrateStickers } from '../../lib/stickerInsert'
-import { aiFootageSources } from '../../lib/ai-sources'
+import { aiFootageSources } from '@shared/ai-sources'
 import { PerVideoScripts, type PerVideoRow } from '../templates/PerVideoScripts'
 
 const VIDEO_EXTS = ['mp4', 'mov', 'm4v', 'mkv', 'webm']

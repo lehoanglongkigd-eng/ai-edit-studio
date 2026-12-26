@@ -36,6 +36,14 @@ export interface TtsOptions {
   languageCode?: string
 }
 
+/** (0.10) chuẩn bị giọng cho cả mẻ câu trước khi đọc (giọng CapCut: chờ người dùng tạo giọng trong CapCut) */
+export interface TtsPrepare {
+  /** tên video, để người dùng nhận ra */
+  name: string
+  signal?: AbortSignal
+  say?(message: string): void
+}
+
 export interface TtsClient {
   id: string
   voice: string
@@ -46,6 +54,11 @@ export interface TtsClient {
    * đổi cách đọc thì tạo lại. Bắt đầu bằng tên cảm xúc ("news|…"). Không có → khoá theo tên cảm xúc.
    */
   style?(text: string, opts?: TtsOptions): string
+  prepare?(texts: string[], o: TtsPrepare): Promise<void>
+  /** không dùng lại bản đã đọc (giọng do người dùng chọn ngoài app, có thể vừa đổi) */
+  fresh?: boolean
+  /** (0.12) điều người dùng nên biết sau khi tạo xong (vd. giọng tốn điểm) */
+  notes?: string[]
 }
 
 export interface VisionResult {

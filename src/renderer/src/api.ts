@@ -270,6 +270,7 @@ function mockApi(): StudioApi {
       hwInfo: async () => ({ encoder: null, encoderLabel: null, decode: null, tried: [] }),
       cancel: async () => undefined,
       onProgress: () => () => undefined,
+      capcut: async () => desktopOnly(),
       reveal: async () => undefined,
     },
   }

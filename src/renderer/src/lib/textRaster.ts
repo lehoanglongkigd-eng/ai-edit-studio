@@ -143,6 +143,13 @@ export function layoutText(clip: TextClip, W: number, H: number, ar: AspectRatio
       lines = linesOf(m, text, maxW)
     }
   }
+  // (0.13) chữ trong hộp: dồn các dòng dài gần bằng nhau, khỏi rớt một chữ lẻ xuống dòng cuối (cùng cách lúc ghi sang CapCut)
+  if (st.background && st.maxLines && lines.length > 1 && !text.includes('\n'))
+    for (let q = 0.95; q >= 0.5; q -= 0.05) {
+      const even = linesOf(m, text, maxW * q)
+      if (even.length !== lines.length) break
+      lines = even
+    }
   const font = fontOf(fontPx)
   const items = text.split('\n').length
   const chars = lines.reduce((a, l) => a + l.text.length, 0)

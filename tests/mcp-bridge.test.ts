@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { CONTROL_FILE, type ControlHandlers, type SourceScan } from '../src/shared/control'
-import type { JobState, TemplateJob } from '../src/shared/templates/job'
+import type { JobState, NewsParams, TemplateJob } from '../src/shared/templates/job'
 import { startControlServer, type ControlServer } from '../src/main/control/server'
 import {
   buildServerEntry,
@@ -397,7 +397,7 @@ describe('cầu MCP — giao thức + công cụ với app đang chạy', () => 
     const sent = fake.calls.filter((x) => x.method === 'createVideos').at(-1)!.params as TemplateJob
     expect(sent.origin).toBe('mcp')
     expect(sent.count).toBe(3)
-    expect(sent.template.params.hook.emotion).toBe('auto')
+    expect((sent.template.params as NewsParams).hook.emotion).toBe('auto')
 
     const s = await c.call('nsv_job_status', { jobId: 'job-1', waitSec: 45 })
     expect(s.isError).toBeUndefined()

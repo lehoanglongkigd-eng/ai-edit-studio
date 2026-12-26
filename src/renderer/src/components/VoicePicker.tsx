@@ -6,7 +6,7 @@ import { AlertTriangle, ChevronDown, ChevronUp, Loader2, Play, Square } from 'lu
 import { useEffect, useState } from 'react'
 import { mediaUrl, type VoiceOptions } from '@shared/ipc'
 import type { TtsProvider } from '@shared/schema/settings'
-import { defaultTts, FPT_VOICES, TTS_ENGINES, ttsLabel, ttsProblem, VBEE_VOICES, VIETTEL_VOICES, type TtsEngine, type VnVoice, type VoiceEmotion } from '@shared/tts-voices'
+import { defaultTts, FPT_VOICES, TTS_ENGINES, ttsLabel, ttsProblem, VBEE_VOICES, VIETTEL_VOICES, viVoices, type TtsEngine, type VnVoice, type VoiceEmotion } from '@shared/tts-voices'
 import { api, cleanError, isDesktop } from '../api'
 import { editor } from '../store/editor'
 import { Segmented, Slider } from './ui'
@@ -74,9 +74,9 @@ export function VoicePicker({ value, onChange, options, sample, compact, setting
   const [browse, setBrowse] = useState(false)
   useEffect(() => () => stopPlayback(), [])
   const eff = effectiveTts(value, options)
-  const problem = options ? ttsProblem(eff, options.keys, options.system.length) : null
+  const problem = options ? ttsProblem(eff, options.keys, viVoices(options.system)) : null
   const engine: TtsEngine | 'settings' = value ? value.type : 'settings'
-  const viVoices = options?.system.filter((v) => v.lang.startsWith('vi')) ?? []
+  const localVi = options?.system.filter((v) => v.lang.startsWith('vi')) ?? []
   const otherVoices = options?.system.filter((v) => !v.lang.startsWith('vi')) ?? []
   const preview = async (): Promise<void> => {
     if (stop) {
@@ -116,7 +116,7 @@ export function VoicePicker({ value, onChange, options, sample, compact, setting
         {value?.type === 'system' && (
           <select className="select" value={value.voice} onChange={(e) => onChange({ ...value, voice: e.target.value })}>
             <option value="">Tự chọn giọng tiếng Việt</option>
-            {viVoices.map((v) => (
+            {localVi.map((v) => (
               <option key={v.name} value={v.name}>
                 {v.name} (tiếng Việt)
               </option>

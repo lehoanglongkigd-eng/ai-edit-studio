@@ -1,0 +1,390 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0d0d10">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="NSV Edit">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<title>NSV Edit</title>
+<style nonce="__NONCE__">
+:root { --bg:#0d0d10; --panel:#16161a; --panel-2:#1d1d22; --line:#34343c; --text:#e8e8ec; --muted:#a0a0aa; --accent:#22c7b8; --soft:rgba(34,199,184,.14); --on:#061a18; --warn:#f5a524; --ok:#34d399; color-scheme:dark }
+* { box-sizing:border-box; -webkit-tap-highlight-color:transparent }
+[hidden] { display:none !important }
+body { margin:0; background:var(--bg); color:var(--text); font:16px/1.5 Inter,-apple-system,'Segoe UI',Roboto,sans-serif; padding:env(safe-area-inset-top) 0 calc(96px + env(safe-area-inset-bottom)) }
+main { max-width:560px; margin:0 auto; padding:18px 16px }
+h1 { font-size:24px; line-height:1.25; margin:0 }
+.pc { color:var(--muted); font-size:14px; margin:2px 0 18px }
+.pc.off { color:var(--warn) }
+section { margin-bottom:22px }
+h2, legend, .label { display:block; font-size:15px; font-weight:700; margin:0 0 8px; padding:0 }
+fieldset { border:0; margin:0 0 22px; padding:0; min-width:0 }
+select, textarea, input { width:100%; font:inherit; color:var(--text); background:var(--panel-2); border:1px solid var(--line); border-radius:10px; padding:11px 12px }
+.field { width:100%; min-height:48px; padding:11px 12px; font:inherit; text-align:left; color:var(--text); background:var(--panel-2); border:1px solid var(--line); border-radius:10px; overflow-wrap:anywhere }
+.field.empty { color:var(--muted) }
+#browse { margin-top:8px; border:1px solid var(--line); border-radius:10px; background:var(--panel); padding:4px 12px 12px }
+#browse h3 { margin:12px 0 4px; font-size:14px; color:var(--muted); font-weight:600 }
+#browse .rows { max-height:46vh; overflow-y:auto; -webkit-overflow-scrolling:touch }
+.row { display:block; width:100%; min-height:46px; padding:10px 0; border:0; border-bottom:1px solid var(--line); background:none; color:var(--text); font:inherit; text-align:left; overflow-wrap:anywhere }
+.row::after { content:'›'; float:right; color:var(--muted); padding-left:10px }
+.use { width:100%; min-height:46px; margin-top:12px; border:1px solid var(--accent); border-radius:10px; background:var(--soft); color:var(--accent); font:inherit; font-weight:700; overflow-wrap:anywhere }
+select, input { min-height:48px }
+.take { margin-top:14px }
+.take b { display:block; font-size:15px; margin-bottom:6px }
+.take select { margin-bottom:8px }
+.take .hint { margin:0 }
+textarea { min-height:112px; resize:vertical }
+textarea.small { min-height:84px }
+.chips { display:flex; flex-wrap:wrap; gap:8px }
+.chips button { font:inherit; font-size:15px; min-height:44px; padding:8px 16px; border-radius:22px; border:1px solid var(--line); background:var(--panel); color:var(--text); max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.chips.num button { min-width:52px; padding:8px 12px }
+.chips button[aria-pressed=true] { border-color:var(--accent); background:var(--soft); color:var(--accent) }
+button:focus-visible, select:focus-visible, textarea:focus-visible, input:focus-visible, summary:focus-visible { outline:2px solid var(--accent); outline-offset:2px }
+.hint { color:var(--muted); font-size:14px; margin:8px 0 0 }
+.warn { color:var(--warn) }
+details { margin-top:10px }
+summary { cursor:pointer; color:var(--muted); font-size:15px; min-height:44px; display:flex; align-items:center }
+summary::before { content:'+'; width:18px; font-size:18px }
+details[open] > summary::before { content:'–' }
+.more { margin-top:12px }
+#notes:not(:empty) { margin-bottom:24px }
+.job { border-top:1px solid var(--line); padding:14px 0 }
+.job b { display:block; overflow-wrap:anywhere }
+.job p { margin:3px 0 0; color:var(--muted); font-size:15px; overflow-wrap:anywhere }
+.job p.done { color:var(--ok) }
+.job p.bad { color:var(--warn) }
+.job ul { margin:4px 0 0; padding-left:18px; color:var(--muted); font-size:14px }
+.bar { height:4px; border-radius:2px; background:var(--panel-2); margin:10px 0 4px; overflow:hidden }
+.bar i { display:block; height:100%; background:var(--accent) }
+.plain { font:inherit; font-size:15px; min-height:44px; padding:8px 14px 8px 0; border:0; background:none; color:var(--accent) }
+footer { position:fixed; inset:auto 0 0; background:var(--panel); border-top:1px solid var(--line); padding:12px 16px calc(12px + env(safe-area-inset-bottom)) }
+footer div { max-width:528px; margin:0 auto }
+#go { width:100%; min-height:50px; border:0; border-radius:12px; font:inherit; font-size:17px; font-weight:700; background:var(--accent); color:var(--on) }
+#go:disabled { background:var(--panel-2); color:var(--muted) }
+#say { margin:0 0 8px; font-size:14px; color:var(--muted) }
+#say:empty { display:none }
+#say.bad { color:var(--warn) }
+#say.good { color:var(--ok) }
+</style>
+</head>
+<body>
+<main>
+  <h1>Hôm nay dựng video gì?</h1>
+  <p class="pc" id="pc" role="status">Đang nối với PC…</p>
+  <div id="form" hidden>
+    <section>
+      <h2>Source trên PC</h2>
+      <button type="button" class="field" id="folder" aria-expanded="false" aria-controls="browse"></button>
+      <div id="browse" hidden></div>
+    </section>
+    <fieldset><legend>Mẫu</legend><div class="chips" id="pick"></div><p class="hint" id="pickhint" hidden></p></fieldset>
+    <fieldset id="lookbox"><legend>Chữ</legend><div class="chips" id="look"></div><p class="hint" id="lookhint"></p></fieldset>
+    <fieldset><legend>Nhạc</legend><div class="chips" id="mood"></div><p class="hint" id="moodhint"></p></fieldset>
+    <fieldset>
+      <legend>Giọng</legend>
+      <div class="chips" id="voice"></div>
+      <p class="hint" id="voicehint" hidden></p>
+      <div class="more" id="vbeebox" hidden><label class="label" for="vbee">Giọng Vbee</label><select id="vbee"></select></div>
+    </fieldset>
+    <fieldset><legend>Kịch bản</legend><div class="chips" id="script"></div></fieldset>
+    <section>
+      <div id="topicbox">
+        <label class="label" for="topic" id="topiclabel">Chủ đề</label>
+        <textarea class="small" id="topic" maxlength="400"></textarea>
+        <p class="hint" id="newshint" hidden>Giọng đọc đúng câu này để mở đầu. Claude viết phần còn lại theo source.</p>
+      </div>
+      <div id="ownbox" hidden>
+        <label class="label" for="own">Kịch bản của bạn</label>
+        <textarea id="own" maxlength="25000" rows="8" placeholder="Mở đầu: câu mở đầu&#10;&#10;Ý thứ nhất&#10;&#10;Ý thứ hai&#10;&#10;Kết: lời kết"></textarea>
+        <p class="hint">Mỗi đoạn cách nhau một dòng trống là một ý. Giọng đọc đúng từng chữ. Muốn mỗi video một bài thì ghi «Video 1», «Video 2» trên đầu từng bài.</p>
+      </div>
+      <label class="label" for="text" id="textlabel">Muốn kịch bản như nào</label>
+      <textarea id="text" maxlength="1000"></textarea>
+      <details id="factbox"><summary>Thông tin sản phẩm</summary><textarea class="small" id="facts" maxlength="6000" aria-label="Thông tin sản phẩm" placeholder="Thông số, công dụng thật. Claude chỉ dùng con số có ở đây hoặc trong chủ đề, yêu cầu."></textarea></details>
+    </section>
+    <fieldset id="secbox"><legend>Dài</legend><div class="chips num" id="sec"></div></fieldset>
+    <fieldset><legend>Số video</legend><div class="chips num" id="count"></div><div class="chips more" id="same" hidden></div><p class="hint" id="variety" hidden></p></fieldset>
+    <fieldset id="takebox" hidden><legend>Chủ đề từng video</legend><p class="hint">AI viết kịch bản mỗi video theo đúng chủ đề bạn chọn hoặc ghi. Để trống thì AI tự chọn góc kể.</p><div id="takes"></div></fieldset>
+    <div id="notes"></div>
+  </div>
+  <section id="sent" hidden><h2>Đã gửi</h2><div id="jobs"></div></section>
+</main>
+<footer id="foot" hidden><div><p id="say" role="status"></p><button id="go" disabled>Dựng video</button></div></footer>
+<script nonce="__NONCE__">
+'use strict'
+const $ = (id) => document.getElementById(id)
+const el = (tag, text, cls) => { const e = document.createElement(tag); if (text !== undefined) e.textContent = text; if (cls) e.className = cls; return e }
+const store = {
+  get: (k) => { try { return localStorage.getItem(k) } catch { return null } },
+  set: (k, v) => { try { localStorage.setItem(k, v) } catch { /* chế độ riêng tư: không nhớ được thì thôi */ } },
+}
+// mã ghép nằm sau dấu #; giữ nguyên trên thanh địa chỉ để ghim ra màn hình chính vẫn mở được
+const fromLink = /[#&]([\w-]{16,64})$/.exec(location.hash)
+if (fromLink) store.set('nsv.key', fromLink[1])
+const key = fromLink ? fromLink[1] : store.get('nsv.key') || ''
+const blank = { folder: '', folderName: '', pick: 'knowledge', voice: null, vbee: '', script: 'ai', topic: '', text: '', own: '', same: false, takes: [], facts: '', look: 'auto', mood: 'auto', sec: null, count: null }
+let d = { ...blank }
+try {
+  const old = JSON.parse(store.get('nsv.cmd') || '{}')
+  d = { ...blank, ...old }
+  // nháp cũ ghi hết vào một ô → coi là chủ đề
+  if (old.topic === undefined && d.text && d.text.length <= 400) { d.topic = d.text; d.text = '' }
+} catch { /* nháp hỏng */ }
+let opt = null, last = null, busy = false, once = '', timer = 0, asked = 0
+
+class Fail extends Error { constructor(m, status) { super(m); this.status = status } }
+async function api(path, body) {
+  const stop = new AbortController()
+  const late = setTimeout(() => stop.abort(), 20000)
+  try {
+    const r = await fetch('/api/' + path, { method: body ? 'POST' : 'GET', headers: { Authorization: 'Bearer ' + key, ...(body ? { 'Content-Type': 'application/json' } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}), signal: stop.signal })
+    const j = await r.json()
+    if (!r.ok) throw new Fail(j.error || 'PC báo lỗi.', r.status)
+    return j
+  } catch (e) {
+    throw e instanceof Fail ? e : new Fail('Không thấy PC. Kiểm tra PC đang bật và NSV Edit đang mở. Ở ngoài hoặc dùng 4G thì bật Tailscale trên điện thoại.', 0)
+  } finally { clearTimeout(late) }
+}
+function pc(text, off) { $('pc').textContent = text; $('pc').className = 'pc' + (off ? ' off' : '') }
+function say(text, cls) { $('say').textContent = text; $('say').className = cls || '' }
+
+function chips(id, list, now, pickOne) {
+  $(id).replaceChildren(...list.map(([v, label]) => {
+    const b = el('button', label)
+    b.type = 'button'
+    b.setAttribute('aria-pressed', String(v === now))
+    b.onclick = () => { pickOne(v); const at = [...$(id).children].indexOf(b); change(); $(id).children[at]?.focus({ preventScroll: true }) }
+    return b
+  }))
+}
+const withNow = (xs, n) => [...new Set([...xs, n])].sort((a, b) => a - b)
+/** mỗi video một hàng: chọn chủ đề có sẵn, hoặc tự ghi. Chỉ vẽ lại khi số hàng hay danh sách đổi, kẻo đang gõ bị mất con trỏ */
+let takesDrawn = ''
+function drawTakes(count) {
+  if (!last) return
+  const t = last.takes
+  $('takebox').hidden = !t
+  const now = JSON.stringify([t, t && count])
+  if (now === takesDrawn) return
+  takesDrawn = now
+  if (!t) return $('takes').replaceChildren()
+  $('takes').replaceChildren(...Array.from({ length: count }, (_, i) => {
+    const box = el('div', undefined, 'take'), mine = d.takes[i] ?? { pick: '', text: '' }
+    box.append(el('b', 'Video ' + (i + 1)))
+    if (i < t.from) { box.append(el('p', 'Đọc đúng bài bạn viết.', 'hint')); return box }
+    const put = (patch) => {
+      while (d.takes.length <= i) d.takes.push({ pick: '', text: '' })
+      d.takes[i] = { ...d.takes[i], ...patch }
+      change()
+    }
+    const pick = el('select'), text = el('input')
+    pick.setAttribute('aria-label', 'Chọn chủ đề cho video ' + (i + 1))
+    // đổi mẫu mà chủ đề đã chọn không có trong danh sách mới thì vẫn hiện ra
+    const list = mine.pick && !t.choices.includes(mine.pick) ? [mine.pick, ...t.choices] : t.choices
+    pick.append(new Option('Chọn chủ đề', ''), ...list.map((c) => new Option(c, c)))
+    pick.value = mine.pick
+    text.type = 'text'
+    text.maxLength = 200
+    text.value = mine.text
+    text.setAttribute('aria-label', 'Ghi chủ đề cho video ' + (i + 1))
+    const tip = () => (text.placeholder = pick.value ? 'Ghi rõ hơn nếu muốn' : 'hoặc tự ghi chủ đề')
+    tip()
+    pick.onchange = () => { tip(); put({ pick: pick.value }) }
+    text.oninput = () => put({ text: text.value })
+    box.append(pick, text)
+    return box
+  }))
+}
+function draw() {
+  const news = d.pick === 'news'
+  const t = opt.templates.find((x) => x.id === d.pick)
+  chips('pick', opt.templates.map((x) => [x.id, x.name]), d.pick, (v) => (d.pick = v))
+  $('pickhint').hidden = !t.hint; $('pickhint').textContent = t.hint
+  if (d.look === 'sample' && !t.mine) d.look = 'auto'
+  chips('look', [['auto', 'Tự chọn'], ['box', 'Hộp chữ'], ['slim', 'Chữ gọn'], ...(t.mine ? [['sample', 'Như mẫu']] : [])], d.look, (v) => (d.look = v))
+  chips('mood', [['auto', 'Tự chọn'], ...opt.moods.map((m) => [m.id, m.name])], d.mood, (v) => (d.mood = v))
+  $('lookbox').hidden = news
+  $('lookhint').textContent = last?.look ?? ''; $('moodhint').textContent = last?.music ?? ''
+  const voices = [['vbee', '1. Vbee'], ...(opt.capcut ? [['capcut', '2. Giọng CapCut']] : [])]
+  chips('voice', voices, d.voice, (v) => (d.voice = v))
+  const noVbee = d.voice === 'vbee' && !opt.vbee
+  $('voicehint').hidden = !noVbee
+  $('voicehint').textContent = 'PC chưa có khoá Vbee. Dán khoá trong Cài đặt của NSV Edit trên PC, hoặc chọn giọng CapCut.'
+  $('vbeebox').hidden = d.voice !== 'vbee' || !opt.vbee
+  const own = d.script === 'own'
+  chips('script', [['ai', 'AI viết'], ['own', 'Tự viết']], d.script, (v) => (d.script = v))
+  $('topicbox').hidden = own; $('ownbox').hidden = !own; $('secbox').hidden = own
+  $('topiclabel').textContent = news ? 'Câu mở đầu' : last?.takes ? 'Chủ đề chung' : 'Chủ đề'
+  $('topic').placeholder = news ? 'VD: Mưa lớn chiều nay làm ngập nhiều tuyến đường ở trung tâm' : 'VD: 3 lỗi khiến đồ chiên bị khô'
+  $('textlabel').textContent = own ? 'Dặn thêm khi dựng (không bắt buộc)' : 'Muốn kịch bản như nào'
+  $('text').placeholder = own ? 'VD: nhịp nhanh, mở đầu bằng cảnh cận sản phẩm' : 'VD: nói gần gũi, mở đầu bằng câu hỏi, 3 ý ngắn, cuối nhắc lưu video'
+  $('newshint').hidden = !news
+  $('factbox').hidden = news || own
+  const sec = d.sec ?? last?.sec ?? 40, count = d.count ?? last?.count ?? 1
+  chips('sec', withNow(opt.secs, sec).map((n) => [n, n + 's']), sec, (v) => (d.sec = v))
+  // dán nhiều bài thì số video theo số bài
+  const how = last?.how ?? 'one'
+  chips('count', (how === 'each' ? [count] : withNow(opt.counts, count)).map((n) => [n, String(n)]), count, (v) => { if (how !== 'each') d.count = v })
+  $('same').hidden = !(own && (how === 'vary' || how === 'same'))
+  chips('same', [[false, 'Mỗi video một bài khác'], [true, 'Cùng đọc bài này']], d.same, (v) => (d.same = v))
+  $('variety').hidden = !last?.variety; $('variety').textContent = last?.variety ?? ''
+  drawTakes(count)
+  $('notes').replaceChildren(...(last?.notes ?? []).map((n) => el('p', n, 'hint warn')))
+  $('go').disabled = busy || !last || last.problems.length > 0
+  $('go').textContent = busy ? 'Đang gửi…' : 'Dựng ' + count + ' video'
+}
+// ───── chọn thư mục source: mở dần từ thư mục PC cho phép ─────
+function showFolder() {
+  $('folder').textContent = d.folder ? d.folderName : 'Chọn thư mục source'
+  $('folder').className = 'field' + (d.folder ? '' : ' empty')
+  $('folder').setAttribute('aria-expanded', String(!$('browse').hidden))
+}
+function useFolder(id, name) { d.folder = id; d.folderName = name; $('browse').hidden = true; showFolder(); change() }
+function row(text, go) { const b = el('button', text, 'row'); b.type = 'button'; b.onclick = go; return b }
+function browseTop() {
+  const box = $('browse')
+  const part = (title, list) => { if (!list.length) return []; const r = el('div', undefined, 'rows'); r.append(...list.map((x) => row(x.name, () => browse(x.id)))); return [el('h3', title), r] }
+  const all = opt.folders
+  box.replaceChildren(...part('Đã dùng gần đây', all.filter((x) => x.recent)), ...part('Thư mục trên PC', all.filter((x) => !x.recent)))
+  if (!all.some((x) => !x.recent)) box.append(el('p', (all.length ? 'Muốn mở thư mục khác' : 'PC chưa cho điện thoại dùng thư mục nào. Muốn chọn source') + ': trên PC, vào NSV Edit → «Điện thoại» → «Thêm thư mục».', 'hint warn'))
+}
+async function browse(id) {
+  const box = $('browse')
+  box.querySelectorAll('button').forEach((b) => (b.disabled = true))
+  try {
+    const f = await api('folder', { id })
+    const back = el('button', '‹ ' + (f.up ? 'Lên một cấp' : 'Danh sách đầu'), 'plain')
+    back.type = 'button'
+    back.onclick = () => (f.up ? browse(f.up) : browseTop())
+    const has = [f.videos && f.videos + ' video', f.images && f.images + ' ảnh'].filter(Boolean).join(', ')
+    const rows = el('div', undefined, 'rows')
+    rows.append(...f.kids.map((k) => row(k.name, () => browse(k.id))))
+    const use = el('button', 'Dùng «' + f.name + '»', 'use')
+    use.type = 'button'
+    use.onclick = () => useFolder(f.id, f.label)
+    box.replaceChildren(back, el('h3', f.name + (has ? ': ' + has : '')), rows, use, el('p', 'App lấy cả file trong các thư mục con.', 'hint'))
+  } catch (e) {
+    browseTop()
+    box.prepend(el('p', e.message, 'hint warn'))
+  }
+}
+/** hỏi PC: độ dài / số video đọc được trong câu lệnh, còn thiếu gì */
+async function check() {
+  const n = ++asked
+  try {
+    const r = await api('check', d)
+    if (n !== asked) return
+    last = r
+    say(r.problems[0] || '')
+  } catch (e) {
+    if (n !== asked) return
+    last = null
+    say(e.message, 'bad')
+  }
+  draw()
+}
+function change() {
+  once = ''
+  // chữ vừa đổi thì kết quả kiểm tra cũ hết hiệu lực, chờ PC trả lời mới cho bấm
+  asked++
+  $('go').disabled = true
+  store.set('nsv.cmd', JSON.stringify(d))
+  draw()
+  $('go').disabled = true
+  clearTimeout(timer)
+  timer = setTimeout(check, 300)
+}
+async function send() {
+  if (busy) return
+  busy = true
+  draw()
+  once = once || Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, '0')).join('')
+  try {
+    await api('send', { ...d, once })
+    d.topic = d.text = d.own = ''; d.sec = null; d.count = null; d.same = false; d.takes = []
+    takesDrawn = ''
+    $('topic').value = $('text').value = $('own').value = ''
+    busy = false
+    change()
+    await jobs()
+    clearTimeout(timer)
+    await check()
+    say('Đã gửi sang PC.', 'good')
+    $('sent').scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })
+  } catch (e) {
+    busy = false
+    draw()
+    say(e.message, 'bad')
+  }
+}
+function jobRow(j) {
+  const box = el('div', undefined, 'job')
+  box.append(el('b', j.text || j.name))
+  if (j.active) {
+    const bar = el('div', undefined, 'bar'), i = el('i')
+    i.style.width = Math.round(j.progress * 100) + '%'
+    bar.append(i)
+    const stop = el('button', 'Huỷ', 'plain')
+    stop.type = 'button'
+    stop.onclick = async () => { stop.disabled = true; try { await api('cancel', { id: j.id }) } catch (e) { say(e.message, 'bad') } jobs() }
+    box.append(bar, el('p', j.message), stop)
+  } else {
+    box.append(el('p', j.capcut.length ? 'Đã có trong CapCut: ' + j.capcut.map((n) => '«' + n + '»').join(', ') : j.message, j.ok ? 'done' : 'bad'))
+    if (j.notes.length) {
+      const more = el('details'), ul = el('ul')
+      more.append(el('summary', j.notes.length + ' điều cần xem lại'), ul)
+      ul.append(...j.notes.map((n) => el('li', n)))
+      box.append(more)
+    }
+  }
+  return box
+}
+let shown = ''
+async function jobs() {
+  try {
+    const list = await api('jobs')
+    if (!opt) return start()
+    pc('Đã nối với ' + opt.pc)
+    const now = JSON.stringify(list)
+    // không vẽ lại khi không đổi, kẻo mục đang mở bị đóng
+    if (now !== shown) { shown = now; $('jobs').replaceChildren(...list.map(jobRow)) }
+    $('sent').hidden = !list.length
+  } catch (e) { pc(e.message, true) }
+}
+async function start() {
+  if (!key) return pc('Điện thoại chưa ghép. Quét mã QR trong cửa sổ «Điện thoại» của NSV Edit trên PC.', true)
+  try {
+    opt = await api('options')
+  } catch (e) { return pc(e.message, true) }
+  pc('Đã nối với ' + opt.pc)
+  // thư mục đã chọn lần trước bị xoá / PC thôi cho phép → chọn lại
+  if (d.folder) { try { d.folderName = (await api('folder', { id: d.folder })).label } catch (e) { if (e.status === 422) d.folder = d.folderName = '' } }
+  if (!opt.templates.some((x) => x.id === d.pick)) d.pick = 'knowledge'
+  if (d.voice === 'capcut' && !opt.capcut) d.voice = null
+  showFolder()
+  $('vbee').replaceChildren(...opt.vbeeVoices.map((v) => new Option(v.name, v.id)))
+  if (opt.vbeeVoices.some((v) => v.id === d.vbee)) $('vbee').value = d.vbee
+  $('topic').value = d.topic; $('own').value = d.own
+  $('text').value = d.text; $('facts').value = d.facts
+  $('factbox').open = Boolean(d.facts)
+  $('form').hidden = $('foot').hidden = false
+  draw()
+  check()
+  jobs()
+}
+$('folder').onclick = () => { const b = $('browse'); b.hidden = !b.hidden; if (!b.hidden) browseTop(); showFolder() }
+$('vbee').onchange = (e) => { d.vbee = e.target.value; change() }
+$('topic').oninput = (e) => { d.topic = e.target.value; change() }
+$('own').oninput = (e) => { d.own = e.target.value; change() }
+$('text').oninput = (e) => { d.text = e.target.value; change() }
+$('facts').oninput = (e) => { d.facts = e.target.value; change() }
+$('go').onclick = send
+setInterval(() => { if (!document.hidden && key) (opt ? jobs() : start()) }, 3000)
+// mở lại trang sau khi tắt màn hình: lấy lại thư mục và mẫu mới thêm trên PC
+document.addEventListener('visibilitychange', () => { if (!document.hidden && !busy) start() })
+start()
+</script>
+</body>
+</html>

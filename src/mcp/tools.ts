@@ -282,7 +282,7 @@ export const TOOLS: ToolDef[] = [
   }),
   tool({
     name: 'nsv_create_videos',
-    title: 'Dựng video theo mẫu Thời sự',
+    title: 'Dựng video theo mẫu (Thời sự · Kiến thức · Beauty)',
     method: 'createVideos',
     schema: CreateArgsSchema,
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
@@ -290,7 +290,7 @@ export const TOOLS: ToolDef[] = [
     docs: {
       name: 'Tên job / tiền tố tên file',
       sourceFolders: 'Thư mục footage (đường dẫn tuyệt đối)',
-      count: 'Số video KHÁC NHAU dựng từ cùng source (cùng lời, khác cảnh)',
+      count: 'Số video KHÁC NHAU dựng từ cùng source. knowledge / beauty để Claude viết: mỗi video một kịch bản, giọng đọc, tít, nhạc riêng. news, hoặc đã tự ghi lời: đặt template.params.vary = true (từ video 2 Claude viết khác) hay tự ghi template.params.scripts; không đặt thì các video chung lời, chỉ khác cảnh',
       aspect: '9:16 dọc (mặc định, TikTok/Reels/Shorts) hoặc 16:9 ngang',
       styleId: 'Phong cách dựng trong app (bỏ trống = mặc định)',
       brandId: 'Bộ nhận diện thương hiệu trong app (bỏ trống = không gắn)',
@@ -300,7 +300,7 @@ export const TOOLS: ToolDef[] = [
       'export.dir': 'Thư mục xuất MP4 (bỏ trống = mặc định của app)',
       'export.thumbnail': '{on:true, note:"kiểu ảnh"} = mỗi bản thêm ảnh thumbnail `_vN_thumb.jpg` cạnh MP4 (Claude chọn khung, AI OpenAI vẽ lại theo ghi chú, app dán tít hook đúng dấu). Không khoá ảnh OpenAI → khung gốc + tít',
       'template.params.hook.text': 'Câu mở đầu do giọng AI đọc — ngắn, giật, tiếng Việt',
-      'template.params.hook.voice': 'Bỏ trống = giọng trong Cài đặt; hoặc dán hookVoice từ nsv_list_voices',
+      'template.params.hook.voice': 'Bỏ trống = giọng trong Cài đặt; hoặc dán hookVoice từ nsv_list_voices; {type:"capcut",voice?:"tên giọng"} = giọng CapCut, app tự bấm tạo (PC phải mở khoá màn hình; giọng dấu ✦ tốn điểm CapCut)',
       'template.params.hook.card': 'Khung tít (look gossip): kicker "auto" = Claude trong app chọn, "" = không nhãn, hoặc tự đặt (VD "CHẤN ĐỘNG"); headline trống = Claude viết; fromHook true = tít đúng y lời hook (đè headline); slot lower|top',
       'template.params.hook.clip': '{mode:"auto"} (mặc định — Claude trong app chọn khoảnh khắc khớp hook) | {mode:"file", path (tuyệt đối, trong thư mục source), from? giây} = cảnh mở đầu chỉ định cho mọi bản',
       'template.params.look': 'gossip (mặc định) = kiểu hóng biến: khung tít nhãn đỏ + hộp trắng chữ đỏ | news = bản tin',
@@ -313,19 +313,34 @@ export const TOOLS: ToolDef[] = [
       'template.params.notes': 'Ghi chú khi dựng (≤ 1000 ký tự) — Claude trong app đọc: nhịp nhanh/chậm, hiệu ứng bắt mắt/tối giản, ghi chú YÊU CẦU chèn / tạo cảnh → tạo cảnh AI (Seedance / ảnh OpenAI nếu đã bật, tốn phí) rồi chèn; không yêu cầu thì không tạo',
       'template.params.durationSec': 'Tổng độ dài mỗi clip (giây). Bắt buộc khi body.form = music; với speech là mục tiêu (mặc định 30)',
       'template.params.body': "{form:'speech'} giọng của mẫu — Claude trong app chọn đoạn lời hay (không thêm chữ AI lên hình) | {form:'music'} chỉ nhạc | {form:'voice', narration} giọng AI đọc tiếp | {form:'voice', narration?, voiceFile} file giọng thu sẵn (đường dẫn tuyệt đối) thay giọng AI | {form:'voice', ai:true} Claude trong app tự viết lời thân (durationSec = mục tiêu)",
-      'template.params.mood': `auto (mặc định — Claude trong app chọn nhạc theo hook) | ${MOOD_DOC}`,
+      'template.params.mood': `auto (mặc định — app chọn theo chuyện trong video và mẫu đã học: tai nạn / cảnh báo → dramatic) | ${MOOD_DOC}`,
       'template.params.musicPath': 'Bài nhạc cụ thể (path từ nsv_list_music); bỏ trống = tự chọn (Claude theo hook)',
       'template.params.texts': '{on, lines} chữ NGƯỜI DÙNG tự ghi, rải đều trong thân, mỗi dòng đúng một lần (app không tự viết chữ thân — chữ AI hay che mặt)',
       'template.params.cta': 'Câu chốt cuối: chữ mạnh + SFX',
+      'template.params.topic': '(knowledge / beauty) Chủ đề video, VD «3 lỗi khiến đồ chiên bị khô»',
+      'template.params.facts': '(knowledge / beauty) Thông tin THẬT người dùng đưa (thông số, công dụng) — nguồn duy nhất cho con số; không có thì bỏ trống, đừng bịa',
+      'template.params.points': '(knowledge / beauty) Các ý [{label?: «Lỗi 1», title: tít ≤ 60 ký tự, say: lời đọc}]; bỏ trống = Claude trong app viết 3–5 ý theo chủ đề + footage. Tự ghi points thì ghi cả hook',
+      'template.params.vary': 'Nhiều video (count > 1): true = video 1 giữ đúng lời đã ghi, từ video 2 Claude trong app viết câu mở đầu, lời, tít khác hẳn (news: chỉ với body voice) | false = mọi video chung một bài',
+      'template.params.topics': 'Nhiều video (count > 1): chủ đề riêng từng video, đúng thứ tự, VD ["Nguyên nhân", "Tính năng", "Lý do nên đổi bình"]; "" = Claude trong app tự chọn góc kể. Dùng khi người dùng nói «video 1 về…, video 2 về…» mà để app viết lời; news: video 1 vẫn mở bằng hook.text',
+      'template.params.scripts': 'Tự ghi lời cho TỪNG video (đặt count = số bài). knowledge / beauty: [{hook, hookTitle?, points: [{title, say}], ending?}]; news: [{hook, headline?, narration}]',
+      'template.params.hookTitle': '(knowledge / beauty) Tít mở đầu trên hình; trống = tự viết',
+      'template.params.ending': '(knowledge / beauty) Lời kết giọng AI đọc',
+      capcut: '{on: true} = dựng xong tự tạo dự án CapCut để người dùng sửa tiếp (Windows). style = mã trong capcutStyles của nsv_status («mẫu của tôi», học từ dự án CapCut của họ) — khi đó template.id = kind của mẫu',
+      'template.params.textLook': "(knowledge / beauty) Chữ trên hình: 'auto' (mặc định — kiến thức dùng hộp) | 'box' tít trong hộp trắng viền đen, phụ đề đỏ viền trắng như Mẫu nhanh | 'slim' tít trắng gọn | 'sample' đúng phông, màu của mẫu đã học",
+      'template.params.transitions': '(knowledge / beauty) true (mặc định) — chuyển cảnh khi sang ý mới; đưa sang CapCut thành chuyển cảnh trong kho CapCut trên máy',
+      'template.params.illustrate': "(knowledge / beauty) Ảnh AI minh hoạ: 'off' (mặc định) | 'missing' ý thiếu cảnh | 'each' mỗi ý một ảnh — TỐN PHÍ, chỉ đặt khi người dùng nói rõ",
+      'template.params.missing': "(knowledge / beauty) Ý không có cảnh khớp: 'card' (mặc định, miễn phí: app vẽ thẻ chữ, thiếu từ hai ý thì lấy cảnh gần nhất) | 'reuse' luôn lấy cảnh gần nhất | 'ai' tạo cảnh AI — TỐN PHÍ, chỉ đặt khi người dùng nói rõ",
     },
     description:
-      'Dựng video mẫu «Thời sự» (template.id = "news") từ thư mục source rồi TỰ XUẤT MP4. Trả jobId ngay; theo dõi bằng nsv_job_status. template.params:\n' +
-      '• hook.text: câu mở đầu giọng AI đọc, 1–2 câu giật ≤ 25 từ. hook.card {kicker, headline?, fromHook?} trống thì Claude trong app viết; fromHook: true = tít ghi y chang lời hook. hook.clip: cảnh mở đầu (auto | file).\n' +
+      'Dựng video từ thư mục source rồi TỰ XUẤT MP4. Trả jobId ngay; theo dõi bằng nsv_job_status.\n' +
+      '■ template.id "knowledge" (chia sẻ kiến thức) | "beauty" (làm đẹp): params {topic, facts?, points?, durationSec?} — app viết kịch bản, ghép cảnh từng ý.\n' +
+      '■ template.id "news" (Thời sự), params:\n' +
+      '• hook.text: câu mở đầu giọng AI đọc, 1–2 câu giật ≤ 25 từ. hook.card {kicker, headline?, fromHook?} trống thì Claude trong app viết. hook.clip: cảnh mở đầu (auto | file).\n' +
       "• body: {form:'speech'} giữ lời nói thật (cần whisper; durationSec = mục tiêu) | {form:'music'} chỉ nhạc, BẮT BUỘC durationSec | {form:'voice', narration} | {form:'voice', ai:true} app tự viết lời thân.\n" +
       '• mood: auto (Claude chọn nhạc theo hook) | dramatic|news|happy|review|daily|calm|epic.\n' +
-      '• newsbox {on:true} = box tin tức cố định suốt video. notes = ghi chú dựng của người dùng, chuyển NGUYÊN VĂN (nhịp, hiệu ứng; chỉ khi ghi chú yêu cầu chèn cảnh app mới tạo cảnh AI).\n' +
+      '• newsbox {on:true} = box tin tức cố định. notes = ghi chú của người dùng, chuyển NGUYÊN VĂN (chỉ khi ghi chú yêu cầu chèn cảnh app mới tạo cảnh AI).\n' +
       "• texts {on, lines} chỉ khi người dùng đưa chữ. cta {on, text ≤ 80, sfx}.\n" +
-      'count = số video khác nhau. Mỗi video một hook → nhiều job cùng batch. VD: {"sourceFolders":["/Users/a/Footage"],"count":2,"template":{"id":"news","params":{"hook":{"text":"…"},"body":{"form":"speech"},"durationSec":30,"newsbox":{"on":true},"cta":{"on":true,"text":"SĂN NGAY TRÊN LIVE"}}}}',
+      'count = số video khác nhau. Mỗi video một hook → nhiều job cùng batch. VD: {"sourceFolders":["/Users/a/Footage"],"count":2,"template":{"id":"news","params":{"hook":{"text":"…"},"body":{"form":"speech"},"durationSec":30}}}',
     format: (r: CreateResult) => [
       text(
         [
@@ -411,6 +426,7 @@ export const SERVER_INSTRUCTIONS = [
   '2. nsv_scan_source với thư mục đó — đọc danh sách file và XEM ảnh contact sheet để hiểu footage. Footage có người nói → thêm withSpeech: true để đọc lời trong clip.',
   '3. Tự viết nội dung tiếng Việt khớp footage: hook mở đầu thật giật (1–2 câu, kiểu kênh hóng biến / săn sao), câu CTA chốt. Không bịa chi tiết không có.',
   '4. nsv_create_videos (template news): có người nói → body.form "speech" (Claude trong app chọn đoạn lời hay, viết tít); không → "music". Để mood "auto" (Claude trong app chọn nhạc theo hook). count = số clip người dùng muốn; muốn mỗi clip một lời hook khác thì gọi nhiều job (count 1) cùng batch {id, name, total, index} để các video không trùng cảnh / lời / nhạc. Tít dài quá khung thì app tự rút gọn.',
+  '   Video chia sẻ kiến thức / mẹo → template "knowledge"; làm đẹp, tóc, da → "beauty": gửi topic + facts (chỉ thông tin người dùng đưa hoặc thấy trên footage), để app viết ý; hoặc tự viết hook + points. missing "ai" tốn phí → chỉ khi người dùng đồng ý.',
   '   Người dùng có ghi chú dựng (nhịp, hiệu ứng, thiếu cảnh…) → đưa nguyên văn vào params.notes; muốn box tin tức cố định → params.newsbox {on:true}; chỉ định cảnh mở đầu → hook.clip {mode:"file", path}.',
   '5. nsv_job_status với waitSec 45, lặp lại tới khi done/error — không cần hỏi lại người dùng giữa chừng.',
   '6. Báo đường dẫn từng file MP4 (+ cảnh báo). Người dùng muốn chỉnh tay → nsv_open_project.',

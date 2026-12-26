@@ -9,7 +9,7 @@ import { createHash } from 'node:crypto'
 import { zodOutputFormat } from '@anthropic-ai/sdk/helpers/zod'
 import { z } from 'zod'
 import { HOOK_SFX, type HookSfx } from '@shared/brain/edl'
-import { foldText, MOODS, MusicMoodSchema, scoreMoods, type LibTrack, type MusicMood } from '@shared/music-mood'
+import { foldText, isTenseMood, moodFit, moodLabel, MOODS, MusicMoodSchema, scoreMoods, type LibTrack, type MusicMood } from '@shared/music-mood'
 import { claudeClient } from '../brain/claude/client'
 import type { BrainCache, BrainClaude } from './editor'
 
@@ -24,6 +24,14 @@ export interface MusicBrief {
   count: number
   /** người dùng chọn sẵn mood (Claude chỉ xếp hạng trong không khí đó) */
   mood?: MusicMood
+  /** (0.10) không đoán được từ hook → mood này (bỏ trống = kịch tính, hợp Thời sự) */
+  fallback?: MusicMood
+  /** (0.13) loại video, VD «Kiến thức»; bỏ trống = Thời sự / hóng biến */
+  kind?: string
+  /** (0.13) không khí đã rõ từ chuyện trong video (tai nạn, cảnh báo) hoặc từ video mẫu người dùng gửi */
+  lean?: { mood: MusicMood; by: 'topic' | 'sample' }
+  /** (0.13) một câu tả video mẫu */
+  vibe?: string
   topic?: string
   /** người dùng để trống tít khung → Claude viết luôn nhãn + tít */
   card?: boolean
@@ -62,15 +70,31 @@ export function shortlist(tracks: LibTrack[], needSec: number, limit = 40): LibT
  * khi bỏ dấu (VD «biến» = «biển», «quà» = «qua»), dùng cụm thay thế.
  */
 const HOOK_CUES: Partial<Record<MusicMood, string[]>> = {
-  dramatic: ['chấn động', 'sốc', 'toang', 'phốt', 'đứng hình', 'bất ngờ', 'sự thật', 'lộ diện', 'lộ clip', 'biến căng', 'hóng biến', 'drama', 'gây bão', 'ngỡ ngàng', 'choáng', 'tranh cãi', 'bức xúc', 'hé lộ'],
+  dramatic: ['chấn động', 'sốc', 'toang', 'phốt', 'đứng hình', 'bất ngờ', 'sự thật', 'lộ diện', 'lộ clip', 'biến căng', 'hóng biến', 'drama', 'gây bão', 'ngỡ ngàng', 'choáng', 'tranh cãi', 'bức xúc', 'hé lộ', 'vụ nổ', 'cháy nổ', 'nổ bình gas', 'vụ cháy', 'hoả hoạn', 'hoang mang', 'tai nạn', 'cảnh báo', 'nguy hiểm', 'thương tâm', 'lừa đảo'],
   happy: ['xả hàng', 'xả kho', 'giá sốc', 'giá rẻ', 'rẻ điêng', 'sale', 'săn sale', 'săn deal', 'deal', 'giảm giá', 'freeship', 'hộp quà', 'quà tặng', 'livestream', 'chốt đơn'],
   calm: ['cảm động', 'xúc động', 'biết ơn', 'tri ân', 'rơi nước mắt', 'nghẹn ngào'],
   epic: ['kỷ lục', 'chính thức ra mắt', 'lịch sử'],
 }
 const FOLDED_CUES = Object.entries(HOOK_CUES).map(([m, ks]) => [m as MusicMood, ks.map((k) => foldText(k))] as const)
 
+/**
+ * (0.13) các bài đưa ra chọn khi không khí đã chốt: kho CapCut + bài người dùng tự gán mood trước, thiếu mới lấy bài của app; chỉ lấy bài
+ * biết chắc cùng phía. `sure` = có bài chắc chắn hợp. Chưa chốt không khí → cả kho như cũ (hàm thuần).
+ */
+export function musicPool(own: LibTrack[], mood: MusicMood | null, need: number): { tracks: LibTrack[]; sure: boolean } {
+  const cc = own.some((t) => t.source === 'capcut')
+  if (!mood) return { tracks: cc ? own.filter((t) => t.source === 'capcut' || t.manual) : own, sure: true }
+  // bài app tự tải về cũng mang cờ «gán tay», nhưng không phải người dùng chọn
+  const first = cc ? own.filter((t) => t.source === 'capcut' || (t.manual && t.source !== 'openverse')) : own
+  const fits = (list: LibTrack[], want: 'yes' | 'maybe'): LibTrack[] => list.filter((t) => moodFit(t, mood) === want)
+  const yes = fits(first, 'yes')
+  if (yes.length >= need) return { tracks: yes, sure: true }
+  const more = [...yes, ...fits(own.filter((t) => !first.includes(t)), 'yes')]
+  return more.length ? { tracks: more, sure: true } : { tracks: fits(first, 'maybe'), sure: false }
+}
+
 /** mood đoán từ lời hook (từ khoá Việt/Anh của kho + từ hay gặp trong hook) — dùng khi không có Claude */
-export function guessMood(text: string): MusicMood {
+export function guessMood(text: string, fallback: MusicMood = 'dramatic'): MusicMood {
   const s = scoreMoods(null, text)
   const f = ` ${foldText(text)} `
   const score = (m: MusicMood): number => {
@@ -78,7 +102,7 @@ export function guessMood(text: string): MusicMood {
     for (const [mm, ks] of FOLDED_CUES) if (mm === m) for (const k of ks) if (f.includes(` ${k} `)) w += 1 + 0.5 * (k.split(' ').length - 1)
     return (s[m] ?? 0) + 0.3 * w
   }
-  let best: MusicMood = 'dramatic'
+  let best: MusicMood = fallback
   for (const m of MusicMoodSchema.options) if (score(m) > score(best) + 0.05) best = m
   return best
 }
@@ -104,12 +128,17 @@ type Reply = z.infer<typeof ReplySchema>
 
 export function musicPrompt(b: MusicBrief, cands: LibTrack[]): string {
   const form = b.bodyForm === 'speech' ? 'thân là LỜI NÓI THẬT của người trong clip — nhạc chỉ làm nền nhỏ dưới lời, không lấn lời' : b.bodyForm === 'music' ? 'thân CHỈ CÓ NHẠC trên hình — nhạc là linh hồn, phải tạo cảm xúc và nhịp cắt' : 'thân là giọng AI đọc tiếp trên nền nhạc'
-  return `Bạn chọn nhạc nền cho video TikTok kiểu thời sự / hóng biến / săn sao (giật tít, drama). Bạn không nghe được nhạc, hãy suy ra từ thông tin đo được.
+  const lean = !b.mood && b.lean
+    ? `\n${b.lean.by === 'topic' ? 'Chuyện trong video là tai nạn / cảnh báo an toàn' : 'Người dùng gửi một video mẫu và muốn giống không khí của nó'} → nhạc phải ${isTenseMood(b.lean.mood) ? `căng, nghiêm túc (${b.lean.mood}, hoặc dramatic / news / epic gần đó). Bỏ hết bài vui, dễ thương, lofi, chill, pop dù nhịp có hợp` : `đúng không khí ${b.lean.mood} (${moodLabel(b.lean.mood)}). Bỏ bài căng, u ám`}.`
+    : ''
+  return `Bạn chọn nhạc nền cho video TikTok ${b.kind ? `kiểu ${b.kind}` : 'kiểu thời sự / hóng biến / săn sao (giật tít, drama)'}. Bạn không nghe được nhạc, hãy suy ra từ thông tin đo được.
 
 Hook (giọng AI đọc): "${b.hook}"${b.headline ? `\nTít: "${b.headline}"` : ''}${b.topic ? `\nNội dung hình: ${b.topic}` : ''}${b.bodyText ? `\nLời thân (trích): "${b.bodyText.slice(0, 600)}"` : ''}${b.notes?.trim() ? `\nGhi chú của người dựng (làm theo nếu nói về nhạc / nhịp / không khí): "${b.notes.trim().slice(0, 500)}"` : ''}
-Video ~${Math.round(b.totalSec)}s, ${b.count} bản (mỗi bản một bài khác nhau nếu được); ${form}.${b.mood ? `\nNgười dùng chọn không khí: ${b.mood} (${MOODS.find((m) => m.id === b.mood)?.label ?? ''}).` : ''}
+Video ~${Math.round(b.totalSec)}s, ${b.count} bản (mỗi bản một bài khác nhau nếu được); ${form}.${b.mood ? `\nNgười dùng chọn không khí: ${b.mood} (${MOODS.find((m) => m.id === b.mood)?.label ?? ''}).` : ''}${lean}${b.vibe?.trim() ? `\nVideo mẫu người dùng muốn giống: "${b.vibe.trim().slice(0, 300)}"` : ''}
 
-Kinh nghiệm các kênh hóng biến:
+Kinh nghiệm:
+- Tai nạn / cháy nổ / cảnh báo an toàn / lừa đảo → căng, nghiêm túc: suspense, tension, investigation, cinematic trailer, underscore trầm; không bao giờ là nhạc vui, lofi, chill.
+- Mẹo hay / kiến thức đời sống / làm đẹp → tươi, hiện đại, nhẹ; không u ám.
 - Bóc phốt / drama / "đứng hình" / sự thật bất ngờ / toang → suspense, tension, mystery, pizzicato lén lút, dark pulse, nhịp tim, trống trầm; BPM vừa, độ sáng thấp, có cao trào.
 - Xả hàng / giá sốc / săn sale / chơi lớn → hype, trap, phonk nhẹ, upbeat; năng lượng cao, sáng.
 - Cảm động / biết ơn / quà tặng ý nghĩa → piano, emotional, cinematic nhẹ.
@@ -129,12 +158,12 @@ ${b.card ? 'Viết luôn kicker (nhãn 1–3 chữ in hoa, VD CHẤN ĐỘNG / T
 
 const keyOf = (b: MusicBrief, cands: LibTrack[], model: string): string =>
   createHash('sha1')
-    .update(JSON.stringify({ v: 2, model, b, c: cands.map((t) => [t.path, t.title, Math.round(t.durationSec), t.mood, t.tags]) }))
+    .update(JSON.stringify({ v: 3, model, b, c: cands.map((t) => [t.path, t.title, Math.round(t.durationSec), t.mood, t.tags]) }))
     .digest('hex')
     .slice(0, 24)
 
 export async function pickMusic(b: MusicBrief, cands: LibTrack[], o: { claude: BrainClaude | null; cache?: BrainCache; signal?: AbortSignal }): Promise<MusicPick & { warning?: string }> {
-  const rules = (warning?: string): MusicPick & { warning?: string } => ({ mood: b.mood ?? guessMood(`${b.hook} ${b.headline ?? ''}`), ranked: [], queries: [], by: 'rules', ...(warning ? { warning } : {}) })
+  const rules = (warning?: string): MusicPick & { warning?: string } => ({ mood: b.mood ?? b.lean?.mood ?? guessMood(`${b.hook} ${b.headline ?? ''}`, b.fallback), ranked: [], queries: [], by: 'rules', ...(warning ? { warning } : {}) })
   if (!o.claude) return rules()
   const key = keyOf(b, cands, o.claude.model)
   let reply = (await o.cache?.get<Reply>(key)) ?? null
@@ -171,7 +200,8 @@ export async function pickMusic(b: MusicBrief, cands: LibTrack[], o: { claude: B
   const kicker = b.card ? reply.kicker.trim().slice(0, 40) : ''
   const headline = b.card ? reply.headline.trim().slice(0, 200) : ''
   return {
-    mood: b.mood ?? reply.mood,
+    // Claude được chọn mood gần đó (tin tức thay kịch tính), không được đổi sang phía ngược lại
+    mood: b.mood ?? (b.lean && isTenseMood(b.lean.mood) !== isTenseMood(reply.mood) ? b.lean.mood : reply.mood),
     ranked,
     queries: reply.queries.map((q) => q.trim()).filter(Boolean).slice(0, 3),
     hookSfx: reply.hookSfx,

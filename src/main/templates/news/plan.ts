@@ -23,7 +23,7 @@ import { wordsIn } from '../../brain/compile/compile'
 import { ttsCandidate } from '../../brain/voice/tts-stage'
 import { PACE_SCALE, type FxLevel, type Pace } from '../directives'
 import type { SpeechSeg } from '../editor'
-import { assignClips, cutGrid, type Assigned, type ClipInfo } from '../grid'
+import { assignClips, cutGrid, noReplay, type Assigned, type ClipInfo } from '../grid'
 
 export const HOOK_LINE = 'hook.l1'
 export const BODY_LINE = 'body.l1'
@@ -95,6 +95,8 @@ export interface NewsPlanInput {
   /** (0.9) lệnh từ ghi chú khi dựng */
   pace?: Pace
   fx?: FxLevel
+  /** (0.10) shot đã chọn sẵn (mẫu theo ý tự chọn cảnh cho từng ý) — có thì không chia lưới / chọn clip nữa */
+  assigned?: Assigned[]
   /** (0.9) cảnh AI chèn vào chỗ thiếu */
   inserts?: PlannedInsert[]
   /** (0.9.4) luật SFX theo nội dung — từ ghi chú khi dựng + Claude chọn theo lời đọc */
@@ -213,11 +215,13 @@ export function planNews(inp: NewsPlanInput): NewsPlan {
   const grid = segs.length ? grid0.filter((g) => g.section !== 'body') : grid0
   const avoid = new Map<string, { from: number; to: number }[]>()
   for (const sg of segs) avoid.set(sg.clipId, [...(avoid.get(sg.clipId) ?? []), { from: sg.in, to: sg.out }])
-  const a0 = assignClips(grid, inp.clips, { seed: inp.seed, mood, used: inp.used, hookUsed: inp.hookUsed, avoid, variant: Math.max(0, inp.variant - 1), ...(inp.forceHook ? { forceHook: inp.forceHook } : {}) })
+  const a0 = inp.assigned ? { assigned: inp.assigned, warnings: [] } : assignClips(grid, inp.clips, { seed: inp.seed, mood, used: inp.used, hookUsed: inp.hookUsed, avoid, variant: Math.max(0, inp.variant - 1), ...(inp.forceHook ? { forceHook: inp.forceHook } : {}) })
   warnings.push(...a0.warnings)
   const inserts = inp.inserts ?? []
   if (segs.length && inserts.some((x) => x.section === 'body')) warnings.push('Thân «Giọng của mẫu» dùng lời thật làm hình — cảnh AI chỉ chèn được ở hook / CTA.')
-  const assigned = inserts.length ? applyInserts(a0.assigned, inserts, t, (m) => warnings.push(m)) : a0.assigned
+  // (0.10) source ít: không chiếu lại đoạn vừa chiếu khi còn chỗ khác
+  const a1 = inp.assigned ? inp.assigned : noReplay(a0.assigned, inp.clips, { shown: avoid }).assigned
+  const assigned = inserts.length ? applyInserts(a1, inserts, t, (m) => warnings.push(m)) : a1
   const fxLevel: FxLevel = inp.fx ?? 'normal'
   const brollOf = (sec: 'hook' | 'body' | 'cta', s0: number): EdlBroll[] =>
     assigned
@@ -229,6 +233,7 @@ export function planNews(inp: NewsPlanInput): NewsPlan {
         dur: Math.max(0.3, r3(a.dur)),
         motion: a.motion,
         ...(a.speed < 0.999 ? { speed: a.speed } : {}),
+        ...(a.transition ? { transitionIn: a.transition } : {}),
         why: a.what.slice(0, 120),
       }))
 

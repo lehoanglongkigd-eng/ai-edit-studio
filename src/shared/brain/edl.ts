@@ -39,9 +39,19 @@ export const GraphicSchema = z.discriminatedUnion('kind', [
    * box tin tức cố định (0.9, Mẫu nhanh): nhãn chữ đỏ nền trắng + hộp trắng bo góc viền đen dày, bóng đỏ lệch không mờ,
    * chữ đỏ in hoa viền trắng 3–4 dòng (tự thu cỡ cho vừa)
    */
-  z.object({ kind: z.literal('newsbox'), kicker: z.string().optional(), headline: z.string() }),
+  z.object({
+    kind: z.literal('newsbox'),
+    kicker: z.string().optional(),
+    headline: z.string(),
+    /** (0.13) hộp nhỏ ≤ 2 dòng cho tít từng ý của mẫu Kiến thức / Beauty */
+    compact: z.boolean().optional(),
+    /** (0.13) 'soft' = tông hồng nâu của Beauty; bỏ trống = đỏ đen như kênh tin */
+    tone: z.enum(['hot', 'soft']).optional(),
+  }),
   /** chữ tóm ý 2 dòng: dòng 1 trắng viền đen, dòng 2 màu chính to hơn (dòng 1 có "|" thì tự tách) */
   z.object({ kind: z.literal('punch'), line1: z.string(), line2: z.string().optional() }),
+  /** (0.10) tít một ý của mẫu Kiến thức / Beauty: nhãn nhỏ («BÍ QUYẾT 1») + tít ≤ 2 dòng, viền đậm cùng tông */
+  z.object({ kind: z.literal('pointcard'), tone: z.enum(['knowledge', 'beauty']), /** tít mở đầu: chữ màu viền trắng cho nổi */ hook: z.boolean().optional(), label: z.string().optional(), title: z.string() }),
 ])
 export type Graphic = z.infer<typeof GraphicSchema>
 export type GraphicKind = Graphic['kind']
@@ -82,6 +92,8 @@ export const EdlBrollSchema = z.object({
   motion: BrollMotionSchema,
   /** tốc độ phát (0.5 = quay chậm 2×) — bỏ trống = 1 */
   speed: z.number().min(0.25).max(1).optional(),
+  /** (0.10) chuyển cảnh vào shot này (Mẫu nhanh đặt ở đầu mỗi ý) */
+  transitionIn: TransitionTypeSchema.optional(),
   why: z.string().optional(),
 })
 export type EdlBroll = z.infer<typeof EdlBrollSchema>
@@ -173,6 +185,8 @@ export const EdlSceneSchema = z.object({
   lengthSec: z.number().positive().max(600).optional(),
   /** false = không phụ đề cho lời của cảnh này (vd. hook đã có tít chạy theo chữ) */
   subtitles: z.boolean().optional(),
+  /** (0.13) phụ đề chỉ hiện từ giây này của cảnh (trước đó hộp tít đang nói thay) */
+  subtitlesFrom: z.number().min(0).optional(),
   broll: z.array(EdlBrollSchema),
   graphics: z.array(EdlGraphicSchema),
   fx: z.array(EdlFxSchema),

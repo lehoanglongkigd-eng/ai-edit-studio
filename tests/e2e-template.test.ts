@@ -15,7 +15,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import type { Project, TextClip } from '@shared/schema/project'
 import type { TtsProvider } from '@shared/schema/settings'
 import { BUILTIN_STYLES } from '@shared/styles/builtins'
-import type { JobState, TemplateJobInput } from '@shared/templates/job'
+import type { JobState, NewsParamsInput, TemplateJobInput } from '@shared/templates/job'
 import type { LibTrack } from '@shared/music-mood'
 import { buildTts } from '../src/main/ai/providers/registry'
 import { transcribeHost } from '../src/main/brain/index/asr-v2'
@@ -193,7 +193,7 @@ describe.skipIf(!run)('E2E Mẫu nhanh Thời sự (NSV_E2E=1)', () => {
     // giữ kết quả trong OUT để xem lại
   })
 
-  const base = (over: Partial<TemplateJobInput['template']['params']>, extra: Partial<TemplateJobInput> = {}): TemplateJobInput => ({
+  const base = (over: Partial<NewsParamsInput>, extra: Partial<TemplateJobInput> = {}): TemplateJobInput => ({
     name: 'Tin nong',
     sourceFolders: [SRC],
     count: 3,

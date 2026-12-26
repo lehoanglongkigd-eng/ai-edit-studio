@@ -7,7 +7,7 @@ import { existsSync } from 'node:fs'
 import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { renameRetry } from '../fs-retry'
 import { basename, dirname, extname, join, relative, resolve, sep } from 'node:path'
-import { MusicMoodSchema, scoreMoods, topMood, type LibTrack, type MusicMood, type TrackLicense } from '@shared/music-mood'
+import { MusicMoodSchema, moodOfName, scoreMoods, topMood, type LibTrack, type MusicMood, type TrackLicense } from '@shared/music-mood'
 import type { AppSettings } from '@shared/schema/settings'
 import { CancelledError, type FfmpegBins } from '../media/ffmpeg'
 import { musicDir } from '../music'
@@ -139,7 +139,7 @@ const inside = (file: string, dir: string): boolean => {
 export async function scanMusicLibrary(
   bins: FfmpegBins,
   folders: string[],
-  opts: { signal?: AbortSignal; onProgress?: (done: number, total: number) => void; concurrency?: number } = {},
+  opts: { signal?: AbortSignal; onProgress?: (done: number, total: number) => void; concurrency?: number; /** (0.10) bài nằm ngoài các thư mục, tên file không nói lên gì (kho CapCut) */ extra?: { file: string; title: string; words: string; uses?: number }[] } = {},
 ): Promise<LibTrack[]> {
   const seen = new Set<string>()
   const files: { file: string; root: string }[] = []
@@ -153,6 +153,12 @@ export async function scanMusicLibrary(
       files.push({ file: key, root: r })
     }
   }
+  const extra = new Map((opts.extra ?? []).map((x) => [resolve(x.file), x]))
+  for (const file of extra.keys()) {
+    if (seen.has(file)) continue
+    seen.add(file)
+    files.push({ file, root: dirname(file) })
+  }
   if (opts.signal?.aborted) throw new CancelledError()
   const overrides = await readMoodOverrides()
   const appDir = resolve(musicDir())
@@ -165,12 +171,14 @@ export async function scanMusicLibrary(
   const one = async ({ file, root }: { file: string; root: string }): Promise<LibTrack | null> => {
     const side = await readSidecar(file)
     const f = await analyzeMusic(bins, file)
-    const title = side?.title?.trim() || side?.license?.title?.trim() || cleanTitle(file)
+    const cc = extra.get(file)
+    const title = cc?.title || side?.title?.trim() || side?.license?.title?.trim() || cleanTitle(file)
     const sub = relative(root, dirname(file))
-    const name = [sub && !sub.startsWith('..') ? sub : '', basename(file, extname(file)), side?.title ?? ''].filter(Boolean).join(' ')
+    // tên bài nói rõ mood thì theo tên, mục trong kho CapCut (VD «Công nghệ») chỉ để đoán khi tên không nói gì
+    const name = cc ? (moodOfName(cc.title) ? cc.title : `${cc.title} ${cc.words}`) : [sub && !sub.startsWith('..') ? sub : '', basename(file, extname(file)), side?.title ?? ''].filter(Boolean).join(' ')
     const scores = scoreMoods(f, name)
     const manual = overrides[file]
-    const source: LibTrack['source'] = side?.source === 'openverse' ? 'openverse' : inside(file, appDir) ? 'library' : 'folder'
+    const source: LibTrack['source'] = cc ? 'capcut' : side?.source === 'openverse' ? 'openverse' : inside(file, appDir) ? 'library' : 'folder'
     return {
       path: file,
       title,
@@ -181,11 +189,13 @@ export async function scanMusicLibrary(
       ...(manual ? { manual: true } : {}),
       source,
       ...(side?.license ? { license: side.license } : {}),
+      ...(cc?.uses ? { uses: cc.uses } : {}),
       naturalEnd: f.naturalEnd,
       energy: f.energy,
       brightness: f.brightness,
       dynamics: f.dynamics,
-      ...(side?.tags?.length ? { tags: side.tags } : {}),
+      // mục trong kho CapCut («Cute», «Vlog»…); mã nội bộ kiểu «search_audio» thì bỏ
+      ...(side?.tags?.length ? { tags: side.tags } : cc?.words && !/^[a-z_]+$/.test(cc.words) ? { tags: [cc.words] } : {}),
     }
   }
 

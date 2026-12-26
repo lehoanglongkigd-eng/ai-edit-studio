@@ -159,7 +159,7 @@ export interface EmotionDef {
 
 export const EMOTIONS: EmotionDef[] = [
   { id: 'news', label: 'Bản tin', hint: 'Rõ, chắc giọng, nhịp hơi nhanh như phát thanh viên' },
-  { id: 'dramatic', label: 'Kịch tích', hint: 'Nhấn nhá, chậm lại ở ý quan trọng, tạo hồi hộp' },
+  { id: 'dramatic', label: 'Kịch tính', hint: 'Nhấn nhá, chậm lại ở ý quan trọng, tạo hồi hộp' },
   { id: 'urgent', label: 'Gấp gáp', hint: 'Nhanh, dồn dập — tin nóng, cảnh báo' },
   { id: 'excited', label: 'Hào hứng', hint: 'Tươi, nhiều năng lượng — khuyến mãi, tin vui' },
   { id: 'warm', label: 'Ấm áp', hint: 'Nhẹ nhàng, gần gũi — kể chuyện, cảm ơn' },
@@ -328,6 +328,8 @@ export function ttsLabel(t: TtsProvider | null | undefined): string {
       return `FPT.AI · ${FPT_VOICES.find((v) => v.value === t.voice)?.label.split(' — ')[0] ?? t.voice}${t.speed ? ` · ${t.speed > 0 ? '+' : ''}${t.speed}` : ''}`
     case 'vbee':
       return `Vbee · ${t.name?.trim() || vnVoiceName(VBEE_VOICES, t.voice) || '(chưa chọn giọng)'}${t.speed !== 1 ? ` · ${t.speed.toFixed(2)}×` : ''}`
+    case 'capcut':
+      return t.voice === '' ? 'Giọng CapCut · bạn tự bấm' : `Giọng CapCut · ${t.voice ?? 'giọng hay dùng'} · tự động`
     case 'viettel':
       return `Viettel AI · ${vnVoiceName(VIETTEL_VOICES, t.voice) || '(chưa chọn giọng)'}${t.speed !== 1 ? ` · ${t.speed.toFixed(1)}×` : ''}`
     case 'elevenlabs':
@@ -341,11 +343,14 @@ export function ttsLabel(t: TtsProvider | null | undefined): string {
  * Giọng này dùng được chưa (đủ key / thông tin)? Trả về lý do nếu chưa.
  * ElevenLabs: model không đọc được tiếng Việt KHÔNG coi là lỗi — lúc đọc câu tiếng Việt tự đổi sang ELEVEN_DEFAULT_MODEL.
  */
+/** số giọng tiếng Việt có sẵn trong máy */
+export const viVoices = (list: { lang: string }[]): number => list.filter((v) => /^vi/i.test(v.lang)).length
+
 export function ttsProblem(t: TtsProvider | null | undefined, keys: TtsKeys, systemVoices = 1): string | null {
-  if (!t || t.type === 'none') return 'Chưa chọn giọng AI.'
+  if (!t || t.type === 'none') return 'Chưa chọn giọng đọc — chọn Vbee hoặc giọng CapCut.'
   switch (t.type) {
     case 'system':
-      return systemVoices > 0 ? null : 'Máy này không có giọng đọc của hệ điều hành.'
+      return systemVoices > 0 ? null : 'Máy này không có giọng đọc tiếng Việt — chọn giọng Vbee hoặc giọng CapCut.'
     case 'fpt':
       return keys.fpt ? null : 'Giọng FPT.AI cần API key — dán ở Cài đặt → Giọng đọc.'
     case 'vbee':
@@ -355,6 +360,7 @@ export function ttsProblem(t: TtsProvider | null | undefined, keys: TtsKeys, sys
     case 'elevenlabs':
       return !t.voiceId ? 'Chọn giọng ElevenLabs (hoặc nhập Voice ID).' : keys.elevenlabs ? null : 'Giọng ElevenLabs cần API key — dán ở Cài đặt → Giọng đọc.'
     case 'openai-compatible':
+    case 'capcut':
       return null
   }
 }
@@ -377,6 +383,8 @@ export function ttsIdentity(t: TtsProvider | null | undefined, systemVoices: { n
       return { engine: 'fpt-tts-v5', voice: t.voice || 'banmai' }
     case 'vbee':
       return { engine: 'vbee-tts', voice: t.voice }
+    case 'capcut':
+      return { engine: 'capcut-tts', voice: 'CapCut' }
     case 'viettel':
       return { engine: 'viettel-tts', voice: t.voice }
     case 'elevenlabs':

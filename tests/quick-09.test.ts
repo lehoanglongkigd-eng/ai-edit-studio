@@ -85,7 +85,7 @@ function params(o: Record<string, unknown> = {}): NewsParams {
         ...o,
       },
     },
-  }).template.params
+  }).template.params as NewsParams
 }
 
 const CARD = { kicker: 'CHẤN ĐỘNG', headline: 'Cháy lớn giữa trung tâm thành phố, hàng trăm người đổ ra đường xem lực lượng chức năng dập lửa', slot: 'lower' as const }

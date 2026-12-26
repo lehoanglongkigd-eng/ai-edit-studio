@@ -280,6 +280,8 @@ export async function systemTts(cfg: { voice: string; rate: number }, bins: Ffmp
   if (!voice) {
     const voices = await listSystemVoices()
     voice = voices.find((v) => v.lang.startsWith('vi'))?.name ?? ''
+    // (0.10) Windows thường chỉ có giọng Anh: đọc tiếng Việt bằng giọng Anh nghe rất tệ → thà báo để người dùng chọn Vbee
+    if (!voice && process.platform === 'win32') throw new Error('Máy này không có giọng đọc tiếng Việt.')
   }
   const once = async (text: string, outBase: string, signal: AbortSignal | undefined, timeoutMs: number): Promise<TtsResult> => {
     const out = `${outBase}.m4a`

@@ -1,5 +1,6 @@
 /**
- * MẪU NHANH ⚡ — chọn kiểu edit (Thời sự / Beauty / Hàng loạt), điền vài ô, app tự dựng + xuất MP4 hàng loạt.
+ * MẪU NHANH ⚡ — chọn kiểu edit (Thời sự / Kiến thức / Beauty), điền vài ô, app tự dựng + xuất MP4 hàng loạt.
+ * Kiến thức · Beauty có form riêng (PointsDialog).
  * Thời sự: Hook (giọng AI + khung tít) → Thân (giọng của mẫu — Claude chọn lời / chỉ nhạc / nhạc + giọng AI)
  * → CTA (chữ chốt + SFX). Nhạc: Claude chọn theo hook (mood «Tự động») hoặc theo mood người dùng chọn.
  */
@@ -15,7 +16,6 @@ import { hookHeadline, KICKER_SUGGESTIONS, TEMPLATE_KINDS, TemplateJobSchema, ty
 import { spreadTexts } from '@shared/templates/spread'
 import { titleFits } from '@shared/templates/title-fit'
 import { notesAskForScenes } from '@shared/templates/notes'
-import { parseWordRules, wordingOn, type Wording } from '@shared/templates/wording'
 import { estimateSpeechSec, sectionTiming, speechTarget } from '@shared/templates/timing'
 import { EMOTIONS, type VoiceEmotion } from '@shared/tts-voices'
 import { api, cleanError, isDesktop } from '../../api'
@@ -23,15 +23,19 @@ import { editor } from '../../store/editor'
 import { useJobs } from '../../store/jobs'
 import { useLibrary } from '../../store/library'
 import { Modal, Segmented, Toggle } from '../ui'
-import { playFile, stopPlayback, useVoiceOptions, VoicePicker } from '../VoicePicker'
+import { playFile, stopPlayback, useVoiceOptions } from '../VoicePicker'
+import { QUICK_KIND_KEY } from './points-form'
+import { VoiceSource } from './VoiceSource'
 import { WhisperSetup } from '../WhisperSetup'
 import { ElevenVoices } from './ElevenVoices'
 import { EstimateBar } from './EstimateBar'
 import { HookPicker } from './HookPicker'
 import { SourceFilter } from './SourceFilter'
+import { PointsDialog } from './PointsDialog'
+import { wordingOf } from './wording-draft'
 import { WordingNotes } from './WordingNotes'
 import { AI_MODAL, AI_TITLE, AI_WIDTH } from '../ai/AiTabs'
-import { aiFootageSources } from '../../lib/ai-sources'
+import { aiFootageSources } from '@shared/ai-sources'
 import { ThumbNote } from '../ThumbNote'
 import { OutputTarget, safeFile } from '../OutputTarget'
 import { BodyFileRow, PerVideoBodies, PerVideoScripts, type PerVideoRow } from './PerVideoScripts'
@@ -115,6 +119,8 @@ interface Draft {
   priceShort: boolean
   priceMask: boolean
   voicePrice: boolean
+  /** (0.10) dựng xong tự tạo dự án CapCut */
+  capcutOn: boolean
   exportOn: boolean
   /** (0.9) thumbnail cho nền tảng khi xuất */
   thumbOn: boolean
@@ -170,6 +176,7 @@ const EMPTY: Draft = {
   priceMask: false,
   // giọng AI hay đọc sai «9k» → mặc định đọc rõ «9 nghìn» (chữ trên màn hình vẫn «9k»)
   voicePrice: true,
+  capcutOn: false,
   exportOn: true,
   thumbOn: false,
   thumbNote: '',
@@ -233,6 +240,7 @@ export function buildJob(d: Draft): TemplateJobInput {
     aspect: d.aspect,
     ...(d.brandId ? { brandId: d.brandId } : {}),
     export: { on: d.exportOn, quality: d.quality, hardware: true, ...(d.outDir ? { dir: d.outDir } : {}), ...(d.exportOn && d.thumbOn ? { thumbnail: { on: true, note: d.thumbNote.trim().slice(0, 500) } } : {}) },
+    ...(d.capcutOn ? { capcut: { on: true } } : {}),
     template: {
       id: 'news',
       params: {
@@ -269,18 +277,6 @@ export function buildJob(d: Draft): TemplateJobInput {
       },
     },
   }
-}
-
-/** (0.9.5) lưu ý chữ & giọng đọc → trường `wording` của job (không bật gì → bỏ trống) */
-function wordingOf(d: Draft): { wording?: Wording } {
-  const w: Wording = {
-    text: parseWordRules(d.wordText).rules,
-    voice: parseWordRules(d.wordVoice).rules,
-    priceShort: d.priceShort,
-    priceMask: d.priceMask,
-    voicePrice: d.voicePrice,
-  }
-  return wordingOn(w) ? { wording: w } : {}
 }
 
 /** đang ở chế độ «mỗi video một hook» */
@@ -329,7 +325,11 @@ function issueText(i: { code: string; message: string; minimum?: unknown; maximu
 }
 
 export function TemplateDialog({ top, onClose }: { top: ReactNode; onClose(): void }) {
-  const [kind, setKind] = useState<'news' | 'beauty' | 'batch'>('news')
+  const [kind, setKind] = useState<(typeof TEMPLATE_KINDS)[number]['id']>(() => {
+    const asked = localStorage.getItem(QUICK_KIND_KEY)
+    return TEMPLATE_KINDS.find((k) => k.id === asked)?.id ?? 'news'
+  })
+  useEffect(() => localStorage.removeItem(QUICK_KIND_KEY), [])
   const [d, setD] = useState<Draft>(loadDraft)
   const set = <K extends keyof Draft>(k: K, v: Draft[K]): void => setD((x) => ({ ...x, [k]: v }))
   const [scan, setScan] = useState<Record<string, { video: number; image: number; sec: number; files: SourceScan['files'] } | 'busy' | string>>({})
@@ -488,6 +488,18 @@ export function TemplateDialog({ top, onClose }: { top: ReactNode; onClose(): vo
   const longHeadline = d.headlineMode === 'manual' && tooLong(d.headline)
   const kickerCustom = d.kicker !== 'auto' && d.kicker !== '' && !(KICKER_SUGGESTIONS as readonly string[]).includes(d.kicker)
 
+  const kinds = (
+    <div className="qt-kinds">
+      {TEMPLATE_KINDS.map((k) => (
+        <button key={k.id} className={`qt-kind ${kind === k.id ? 'on' : ''}`} disabled={!k.ready} onClick={() => setKind(k.id)}>
+          <b>{k.label}</b>
+          <span>{k.hint}</span>
+        </button>
+      ))}
+    </div>
+  )
+  if (kind === 'knowledge' || kind === 'beauty') return <PointsDialog key={kind} kind={kind} top={top} kinds={kinds} onClose={onClose} />
+
   return (
     <Modal
       title={AI_TITLE}
@@ -513,14 +525,7 @@ export function TemplateDialog({ top, onClose }: { top: ReactNode; onClose(): vo
       }
     >
       {top}
-      <div className="qt-kinds">
-        {TEMPLATE_KINDS.map((k) => (
-          <button key={k.id} className={`qt-kind ${kind === k.id ? 'on' : ''}`} disabled={!k.ready} onClick={() => setKind(k.id)}>
-            <b>{k.label}</b>
-            <span>{k.ready ? k.hint : 'Sắp có'}</span>
-          </button>
-        ))}
-      </div>
+      {kinds}
 
       <OutputTarget
         name={d.name}
@@ -737,7 +742,7 @@ export function TemplateDialog({ top, onClose }: { top: ReactNode; onClose(): vo
               </div>
             </div>
           )}
-          <VoicePicker value={d.voice} onChange={(v) => set('voice', v)} options={voiceOptions} sample={(perVideoOn(d) ? d.perVideo[0]?.hook : d.hookText) ?? ''} emotion={d.emotion} settingsLink />
+          <VoiceSource value={d.voice} onChange={(v) => set('voice', v)} options={voiceOptions} sample={(perVideoOn(d) ? d.perVideo[0]?.hook : d.hookText) ?? ''} emotion={d.emotion} />
           {d.voice?.type === 'elevenlabs' && <ElevenVoices value={d.voice} onChange={(v) => set('voice', v)} />}
           <div className="chip-set" style={{ marginTop: 6 }}>
             <span className="hint" style={{ margin: '0 6px 0 0' }}>Cảm xúc</span>
@@ -1016,6 +1021,7 @@ export function TemplateDialog({ top, onClose }: { top: ReactNode; onClose(): vo
               </>
             )}
           </div>
+          <Toggle checked={d.capcutOn} onChange={(v) => set('capcutOn', v)} label="Dựng xong tự đưa sang CapCut" />
           <div className="hint">{d.exportOn ? 'Xuất 2 video cùng lúc bằng phần cứng; dự án vẫn được lưu để mở lại chỉnh hoặc «Sửa bằng lời».' : 'Chỉ lưu dự án — mở từ bảng Job để chỉnh rồi xuất tay.'}</div>
           {d.exportOn && (
             <div style={{ marginTop: 10 }}>

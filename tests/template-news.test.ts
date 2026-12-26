@@ -75,7 +75,7 @@ function params(o: Partial<NewsParams> = {}): NewsParams {
         ...o,
       },
     },
-  }).template.params
+  }).template.params as NewsParams
 }
 
 describe('lưới điểm cắt + chọn clip', () => {

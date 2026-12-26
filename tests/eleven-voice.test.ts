@@ -106,7 +106,7 @@ describe('ElevenLabs: model & cảm xúc', () => {
   })
 
   it('7 cảm xúc có nhãn Việt; thẻ cảm xúc rỗng với auto / trung tính', () => {
-    expect(EMOTIONS.map((e) => e.label)).toEqual(['Bản tin', 'Kịch tích', 'Gấp gáp', 'Hào hứng', 'Ấm áp', 'Nghiêm túc', 'Trung tính'])
+    expect(EMOTIONS.map((e) => e.label)).toEqual(['Bản tin', 'Kịch tính', 'Gấp gáp', 'Hào hứng', 'Ấm áp', 'Nghiêm túc', 'Trung tính'])
     expect(EMOTIONS.map((e) => e.id).sort()).toEqual(VoiceEmotionSchema.options.filter((x) => x !== 'auto').sort())
     expect(emotionTag('excited')).toBe('[excited]')
     expect(emotionTag('auto')).toBe('')

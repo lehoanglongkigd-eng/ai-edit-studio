@@ -9,6 +9,7 @@ import { app, BrowserWindow, dialog, ipcMain, net, shell, type IpcMainInvokeEven
 import { newId } from '@shared/ids'
 import { localStamp } from '@shared/time'
 import {
+  type CapcutRequest,
   IPC,
   type AppInfo,
   type AutoEditRequest,
@@ -85,6 +86,8 @@ import { computeWaveform, detectSceneCuts, kindFromExt, limiter, makeThumbnail, 
 import { inspectVoiceSource, prepareARoll, prepareVoice } from './media/voice-prep'
 import { resourcePath, visionBin } from './resources'
 import { allowPath } from './protocol'
+import { learnFromVideo, sendToCapcut } from './capcut/host'
+import type { CapcutLearnVideoRequest, CapcutLearnVideoResult } from '@shared/capcut-style'
 import { exportProject } from './render/exporter'
 import { detectHw } from './render/hw'
 import { renderSlots, renderTmpDir } from './render/service'
@@ -844,32 +847,48 @@ export function registerIpc(): void {
     return { style: saved, changes: r.changes, usedClaude: r.usedClaude }
   })
   // 0.8 — «Edit theo mẫu»: học từ clip mẫu / câu lệnh (tiến độ + huỷ; kết quả chưa lưu — renderer xem lại rồi lưu)
+  const runSample = async (e: IpcMainInvokeEvent, req: SampleRequest, ctrl: AbortController): Promise<SampleResult> => {
+    const [settings, styles, b] = await Promise.all([loadSettings(), listStyles(), bins()])
+    const base = styles.find((s) => s.id === req.baseStyleId) ?? styles[0]
+    if (!base) throw new Error('Chưa có kiểu edit gốc')
+    for (const f of req.files) allowPath(dirname(f.path))
+    const llm = settings.providers.llm
+    const model = llm.type === 'anthropic' ? llm.model : settings.providers.vision?.type === 'anthropic' ? settings.providers.vision.model : undefined
+    const a = settings.providers.asr
+    const whisper = a.type === 'whisper-cpp' && a.binaryPath && a.modelPath ? { binaryPath: a.binaryPath, modelPath: a.modelPath, language: a.language || 'vi' } : null
+    const tmpDir = join(paths.cache, 'tmp')
+    return analyzeSamples(req, {
+      bins: b,
+      base,
+      apiKey: await getSecret('anthropic'),
+      model,
+      tmpRoot: tmpDir,
+      transcribe: whisper ? (p) => cached('asr2', p, `v1|${whisper.modelPath}`, () => transcribeHost({ bins: b, whisper, asr: null, audioPath: p, sourcePath: p, tmpDir, signal: ctrl.signal })) : null,
+      cacheClaude: (key, make) => cachedByKey('sample-claude', key, make),
+      signal: ctrl.signal,
+      progress: (p) => {
+        if (!e.sender.isDestroyed()) e.sender.send(IPC.sampleProgress, { runId: req.runId, ...p } satisfies SampleProgress)
+      },
+    })
+  }
+  // (0.11) «Học mẫu mới» từ link / file video → mẫu của tôi (lưu luôn, dùng lúc ra lệnh)
+  ipcMain.handle(IPC.capcutLearnVideo, async (e, r: CapcutLearnVideoRequest): Promise<CapcutLearnVideoResult> => {
+    const ctrl = new AbortController()
+    const runId = String(r?.runId ?? '')
+    runs.set(runId, ctrl)
+    try {
+      const req: CapcutLearnVideoRequest = { runId, path: String(r.path), ...(r.title ? { title: String(r.title) } : {}), ...(r.link ? { link: String(r.link) } : {}), name: String(r.name ?? ''), kind: r.kind === 'beauty' ? 'beauty' : 'knowledge' }
+      const res = await runSample(e, { runId, files: [{ path: req.path, own: false, ...(req.link ? { link: req.link } : {}), ...(req.title ? { title: req.title } : {}) }] }, ctrl)
+      return { style: await learnFromVideo(res, req), usedClaude: res.usedClaude, costUsd: res.costUsd, warnings: res.warnings }
+    } finally {
+      runs.delete(runId)
+    }
+  })
   ipcMain.handle(IPC.sampleAnalyze, async (e, req: SampleRequest): Promise<SampleResult> => {
     const ctrl = new AbortController()
     runs.set(req.runId, ctrl)
     try {
-      const [settings, styles, b] = await Promise.all([loadSettings(), listStyles(), bins()])
-      const base = styles.find((s) => s.id === req.baseStyleId) ?? styles[0]
-      if (!base) throw new Error('Chưa có kiểu edit gốc')
-      for (const f of req.files) allowPath(dirname(f.path))
-      const llm = settings.providers.llm
-      const model = llm.type === 'anthropic' ? llm.model : settings.providers.vision?.type === 'anthropic' ? settings.providers.vision.model : undefined
-      const a = settings.providers.asr
-      const whisper = a.type === 'whisper-cpp' && a.binaryPath && a.modelPath ? { binaryPath: a.binaryPath, modelPath: a.modelPath, language: a.language || 'vi' } : null
-      const tmpDir = join(paths.cache, 'tmp')
-      const result = await analyzeSamples(req, {
-        bins: b,
-        base,
-        apiKey: await getSecret('anthropic'),
-        model,
-        tmpRoot: tmpDir,
-        transcribe: whisper ? (p) => cached('asr2', p, `v1|${whisper.modelPath}`, () => transcribeHost({ bins: b, whisper, asr: null, audioPath: p, sourcePath: p, tmpDir, signal: ctrl.signal })) : null,
-        cacheClaude: (key, make) => cachedByKey('sample-claude', key, make),
-        signal: ctrl.signal,
-        progress: (p) => {
-          if (!e.sender.isDestroyed()) e.sender.send(IPC.sampleProgress, { runId: req.runId, ...p } satisfies SampleProgress)
-        },
-      })
+      const result = await runSample(e, req, ctrl)
       // clip «của tôi» tải từ link → chép sang chỗ giữ lâu (thư mục link tạm bị dọn sau 1 ngày) để dùng âm thanh gốc
       for (const src of result.style.sample?.sources ?? []) {
         if (src.kind !== 'link' || !src.own || !src.file || !existsSync(src.file)) continue
@@ -1121,5 +1140,10 @@ export function registerIpc(): void {
     return n
   })
   ipcMain.handle(IPC.mediaAudioFx, async (_e, path: string, fx: AudioFxType) => bakeAudioFx(await bins(), paths.cache, path, fx))
+  // (0.10) dự án → dự án CapCut mới, rồi bật CapCut
+  ipcMain.handle(IPC.capcut, async (_e, req: CapcutRequest) => {
+    const project = req.project ?? ProjectSchema.parse(JSON.parse(await readFile(req.file ?? '', 'utf8')))
+    return sendToCapcut(project, req.file, await bins())
+  })
   ipcMain.handle(IPC.reveal, (_e, p: string) => shell.showItemInFolder(p))
 }

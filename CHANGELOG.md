@@ -3,6 +3,100 @@
 Mỗi lần phát hành, thêm một mục `## [x.y.z] — ngày` ở trên cùng. Nội dung mục đó được đăng làm
 ghi chú phát hành trên GitHub và hiện trong app của người dùng ("Có gì mới").
 
+## [0.15.0] — 2026-12-26
+**Dựng từ 2 video trở lên thì chọn được chủ đề riêng cho từng video: video 1 nguyên nhân, video 2 tính năng, video 3 lý do…**
+
+- **Chủ đề từng video**: chọn số video từ 2 trở lên là hiện mỗi video một hàng. Chọn chủ đề có sẵn (Nguyên nhân, Tính năng, Lý do, Cách xử lý, So sánh, Hiểu lầm hay gặp…), tự ghi, hoặc chọn rồi ghi rõ thêm. AI viết kịch bản video đó theo đúng chủ đề ấy: câu mở đầu, lời đọc, tít, lời kết và cảnh.
+- **Hàng nào để trống** thì AI tự chọn góc kể cho video đó, không trùng với các video đã có chủ đề.
+- **Xem kế hoạch** ghi rõ mỗi video đang theo chủ đề nào, để bạn đọc trước khi dựng.
+- **Bớt thẻ chữ**: chủ đề nào source ít cảnh quay đúng (VD «Nguyên nhân» mà chỉ có cảnh hiện trường) thì app lấy cảnh gần nhất cùng câu chuyện, không để thẻ chữ nối nhau như trình chiếu. Kế hoạch và lưu ý ghi rõ ý nào dùng cảnh gần nhất để bạn thay cảnh nếu muốn. Chỉ thiếu một ý thì vẫn là một thẻ chữ như trước.
+- **Tự viết một bài mà dựng nhiều video**: video 1 đọc đúng bài của bạn, từ video 2 chọn chủ đề để AI viết tiếp. **Thời sự** thì video 1 vẫn mở bằng đúng câu bạn ghi, lời sau đó theo chủ đề bạn chọn.
+- Có ở màn ra lệnh trên PC, trên điện thoại, và trong «Mẫu nhanh» của Kiến thức, Beauty. Claude ra lệnh cũng dùng được.
+
+**Máy đang dùng 0.9.9 trở về trước lên thẳng bản này thì có thêm** (các bản 0.10 đến 0.14 chưa phát hành riêng):
+
+- **Màn hình ra lệnh ở trang chủ**: chọn thư mục source, mẫu, giọng, ghi yêu cầu rồi bấm Dựng.
+- **Ra thẳng dự án CapCut (Windows)**: cảnh, chữ, giọng, nhạc, tiếng động, chuyển cảnh nằm từng lớp riêng, mở ra sửa được. Nhạc và hiệu ứng lấy từ kho CapCut trên máy.
+- **Giọng đọc**: chọn Vbee hoặc giọng CapCut, app tự bấm tạo giọng trong CapCut.
+- **Mẫu Kiến thức, Beauty**, và học mẫu mới từ dự án CapCut của bạn hoặc từ link video TikTok, YouTube.
+- **Mục Kịch bản**: AI viết theo yêu cầu của bạn hoặc bạn tự viết, xem kế hoạch trước khi dựng.
+- **Dựng nhiều video một lượt**: mỗi video một kịch bản, tít, nhạc và cảnh mở đầu riêng.
+- **Ra lệnh từ điện thoại** bằng mã QR, cùng Wi-Fi hoặc 4G (qua Tailscale).
+
+## [0.14.0] — 2026-12-26
+**Dựng 5 video là ra 5 video khác hẳn nhau: mỗi video một kịch bản, bài đọc, tít, nhạc và cảnh mở đầu riêng, không chỉ khác hình.**
+
+- **Mỗi video một kịch bản**: trước đây app viết một bài rồi dùng chung cho cả lượt. Giờ Claude viết đủ số bài, mỗi bài một góc kể (kể chuyện, dấu hiệu nhận biết, so sánh ưu nhược điểm, hiểu lầm hay gặp, hỏi đáp…). Câu mở đầu, lời đọc, tít và lời kết không trùng nhau. Bài nào vẫn na ná bài khác thì app cho viết lại.
+- **Mỗi video một bài đọc**: lời của cả lượt được đưa sang CapCut một lần và bấm tạo một lần, không phải chờ từng video. CapCut bỏ sót câu nào thì app tạo lại đúng câu đó. Đọc 5 bài thì giọng có dấu ✦ (điểm CapCut) và giọng Vbee (phí) tốn nhiều hơn đọc một bài, app nhắc ngay dưới ô «Số video».
+- **Cả lượt một giọng**: 5 video cùng một người đọc là giọng bạn chọn, kể cả câu phải tạo bù. Đổi sang giọng CapCut khác rồi dựng lại cùng kịch bản thì app tạo giọng mới; trước đây app lấy lại giọng cũ.
+- **Nhạc không lặp**: app tìm hết các bài hợp không khí rồi mới dùng lại, và khi phải dùng lại thì lấy đoạn khác nếu bài đủ dài. Kho thiếu nhạc thì app nói rõ chỉ có mấy bài hợp.
+- **Xem kế hoạch** có thẻ «Video 1, Video 2…» để đọc từng bài trước khi dựng, bấm «Sửa 5 kịch bản này» là sửa được cả lượt.
+- **Tự viết nhiều bài một lần**: dán tất cả vào một ô, ngăn nhau bằng dòng «Video 1», «Video 2»… (tối đa 10 bài). Dán một bài mà chọn nhiều video thì video 1 đọc đúng bài của bạn, các video sau được viết khác đi. Muốn tất cả đọc chung một bài thì chọn **«Cùng đọc bài này»**.
+- **Thời sự, Kiến thức, Beauty và mẫu của bạn** đều như vậy, ra lệnh từ PC, điện thoại hay Claude cũng vậy.
+- Dự án CapCut đặt tên theo tít của từng video nên nhìn là biết video nào. Một video hỏng giọng thì các video khác vẫn dựng xong.
+
+## [0.13.0] — 2026-12-26
+**Clip ra đúng cái chất của mẫu: tít trong hộp, phụ đề đỏ viền trắng như «Mẫu nhanh», nhạc kịch tính cho chuyện nóng.**
+
+- **Chữ như «Mẫu nhanh»**: mẫu Kiến thức và mẫu học từ link giờ có tít trong hộp trắng viền đen, nhãn nhỏ phía trên («CẢNH BÁO», «THỰC TRẠNG»…) và phụ đề đỏ viền trắng chạy theo lời. Thích kiểu khác thì chọn ở hàng **«Chữ»**: Hộp chữ, Chữ gọn, Như mẫu.
+- **Trong CapCut chữ vẫn sửa được**, hộp là một ảnh nằm ngay dưới chữ. Sửa tít dài hơn hoặc ngắn hơn nhiều thì kéo lại cỡ hộp cho vừa.
+- **Nhạc đúng không khí**: chuyện tai nạn, cảnh báo thì app chỉ lấy nhạc căng, không còn bốc nhầm nhạc vui hay chill. Có video mẫu thì theo không khí của mẫu. Muốn tự quyết thì chọn ở hàng **«Nhạc»** (Kịch tính, Tin tức, Vui vẻ…) hoặc ghi thẳng trong yêu cầu, ví dụ «nhạc kịch tính».
+- **Kho nhạc CapCut đọc đủ hơn**: nhạc nền dài bạn từng lấy ở mục Hiệu ứng âm thanh (như «Cinema Trailer») giờ cũng được dùng. Kho chưa có bài hợp thì app nói rõ và chỉ cách thêm.
+- **Nhạc không còn lúc quá nhỏ, lúc lấn giọng**: app đo độ to của giọng và của từng bài rồi cân cho nhạc nghe rõ mà vẫn nằm dưới giọng, áp dụng cả trong dự án CapCut.
+- **Tiếng động hợp chuyện nóng**: tiếng đập trầm và lướt mạnh thay cho tiếng nảy, tiếng chuông vui tai.
+- **Mở đầu cắt nhanh theo mẫu** khi video mẫu làm vậy, và mỗi cảnh đổi sang một clip khác. Tên bài nhạc và lý do chọn hiện ngay dưới kết quả.
+- **Phụ đề trong CapCut nảy gọn từng cụm** thay cho hiệu ứng «Khắc laser», đọc kịp lời hơn. Với giọng CapCut, chữ sau dấu phẩy bật đúng lúc giọng nói tiếp, không còn chạy trước.
+- **Phụ đề không còn cắt đôi từ**: «sự cố», «bắt đầu», «chia sẻ» luôn nằm trọn trong một lần hiện, áp dụng cho mọi mẫu.
+- **Mỗi ý đổi clip theo từng cảnh** khi ý đó còn clip khác, không cắt hai lần liền trên cùng một clip.
+- Thư mục source đã đổi tên, chuyển chỗ hoặc chưa cắm ổ đĩa thì app báo ngay lúc bấm Dựng, không còn dựng ra video toàn thẻ chữ.
+
+## [0.12.0] — 2026-12-25
+**Giọng CapCut tự động: app tự mở CapCut, chọn giọng và bấm tạo, bạn không phải bấm gì.**
+
+- **Tự tạo giọng trong CapCut**. Ở mục Giọng đọc, chọn «2. Giọng CapCut» rồi chọn tên giọng (app gợi ý giọng bạn hay dùng). App mở dự án giọng, chọn giọng, bấm «Tạo lời nói», lấy giọng về dựng tiếp rồi trả CapCut về trang chủ. Mất khoảng 20–40 giây, lúc đó máy phải mở khoá màn hình và đừng động vào chuột.
+- **Động vào chuột là app dừng tay**, chờ bạn xong rồi thử lại. CapCut đang mở dự án khác thì app chờ bạn về trang chủ, hoặc rời máy 1 phút.
+- Nên bấm ★ Yêu thích giọng hay dùng trong CapCut để app nhận đúng. Giọng có dấu ✦ **tốn điểm CapCut** mỗi lần tạo, app ghi lại trong kết quả.
+- Muốn tự chọn giọng như cũ: chọn «Tôi tự bấm». App không bấm được thì cũng quay về cách này và nói lý do.
+- **Lời đọc liền mạch hơn**: quãng nghỉ ở dấu phẩy, giữa các câu và giữa mở đầu với nội dung đều ngắn lại. Các câu trong dự án giọng CapCut nằm sát nhau, không còn khoảng trống dài.
+
+## [0.11.1] — 2026-12-25
+**Sửa lỗi «EINVAL… rename» làm hỏng video ngay sau khi AI viết xong kịch bản trên Windows.**
+
+- **Hết lỗi khi AI viết kịch bản và khi bấm «Xem kế hoạch»**. Kịch bản viết xong được nhớ lại, nên bấm Dựng sau khi xem kế hoạch không phải viết lại lần nữa.
+- **Cảnh mở đầu và lời kết đúng chuyện**: trước đây app lấy cảnh bất kỳ trong thư mục, giờ chỉ lấy cảnh hợp với câu đang đọc. Thiếu cảnh thì bù bằng clip gần nội dung nhất.
+- **Tít tối màu học từ video mẫu** tự có viền trắng để đọc được trên cảnh quay.
+- Lời AI viết bám sát độ dài bạn chọn hơn. Chủ đề tai nạn, cảnh báo không còn bị ghép nhạc vui khi AI không chọn được nhạc.
+
+## [0.11.0] — 2026-12-25
+**Học mẫu từ link video, mục Kịch bản riêng, xem kế hoạch trước khi dựng, ảnh AI minh hoạ.**
+
+- **Học mẫu từ link video**: bấm «Học mẫu mới…», dán link TikTok hoặc YouTube (tối đa 3 phút). App học nhịp cắt, chuyển cảnh, kiểu chữ, độ to nhạc và cách kể, rồi dùng cho video của bạn. Không lấy hình, nhạc hay lời của video đó. Video Facebook, Instagram thì tải về máy rồi chọn file. Lần đầu app hỏi trước khi cài công cụ tải video (khoảng 23 MB). Cần kết nối Claude để học đủ; chưa có thì chỉ học được nhịp cắt và độ to nhạc.
+- **Mục Kịch bản**: chọn «AI viết» thì ghi chủ đề và muốn kịch bản như nào; chọn «Tự viết» thì dán bài của bạn hoặc lấy từ file, giọng đọc đúng từng chữ. Trên điện thoại cũng có mục này.
+- **Xem kế hoạch**: app cho xem nó hiểu gì trong từng clip, lời đọc ra sao và mỗi ý dùng cảnh nào, trước khi dựng. Chưa ưng thì bấm «Sửa kịch bản này». Dựng xong vẫn xem lại được.
+- **Ảnh AI minh hoạ** cho Kiến thức, Beauty và mẫu của tôi: vẽ cho chỗ source thiếu cảnh, hoặc mỗi ý một ảnh. Mặc định tắt. Tối đa 6 ảnh mỗi lần bấm Dựng, tính tiền vào tài khoản vẽ ảnh của bạn.
+
+## [0.10.2] — 2026-12-25
+**Ra lệnh từ điện thoại ở mọi nơi, kể cả khi dùng 4G.**
+
+- **Dùng ở ngoài qua Tailscale**: cài Tailscale trên PC và điện thoại, đăng nhập cùng tài khoản. App tự nhận ra và hiện một mã QR cố định dùng được cả Wi-Fi lẫn 4G. Trang ra lệnh không mở công khai ra internet.
+- Không cài Tailscale thì vẫn dùng như cũ khi điện thoại cùng mạng với PC.
+
+## [0.10.1] — 2026-12-25
+**Điện thoại: chọn được source nằm sâu trong nhiều thư mục, mã QR cố định.**
+
+- **Chọn source trên điện thoại**: bấm mở dần từng thư mục, bộ mới sửa nằm trên cùng, thấy số video và ảnh bên trong. Source đã dựng trên PC gần đây tự có sẵn.
+- **Mã QR cố định** theo tên máy: địa chỉ mạng của PC đổi thì mã vẫn dùng được, chỉ đổi khi bạn bấm «Đổi mã». Thêm nút «Lưu ảnh mã» để in ra hoặc cất trong điện thoại.
+
+## [0.10.0] — 2026-12-25
+**App là nơi ra lệnh, CapCut là nơi dựng: chọn source, mẫu, giọng, ghi yêu cầu rồi nhận dự án CapCut mở ra sửa được. Ra lệnh được cả từ điện thoại.**
+
+- **Màn hình ra lệnh ở trang chủ**: chọn thư mục source, mẫu, giọng, ghi yêu cầu và bấm Dựng. App đọc được độ dài và số video ngay trong câu yêu cầu.
+- **Dự án CapCut (Windows)**: video dựng xong nằm sẵn trong CapCut với cảnh, chữ, giọng, nhạc, tiếng động và chuyển cảnh ở từng lớp riêng. Nhạc, hiệu ứng và phông chữ lấy từ kho CapCut đã có trên máy.
+- **Mẫu mới «Kiến thức» và «Beauty»**, bên cạnh «Thời sự».
+- **Mẫu của tôi**: app học nhịp cắt, kiểu chữ, chuyển cảnh và nhạc từ dự án CapCut bạn đã làm, rồi dùng cho video sau.
+- **Giọng đọc**: chọn 1 là Vbee hoặc 2 là giọng CapCut. App không chọn sẵn giọng nào. Giọng CapCut cần bạn chọn giọng trong CapCut, app chờ rồi dựng tiếp.
+- **Ra lệnh từ điện thoại**: bấm «Điện thoại» ở trang chủ, bật lên rồi quét mã QR. Điện thoại phải cùng mạng với PC, PC đang thức và mở NSV Edit. Mặc định tắt.
+
 ## [0.9.9] — 2026-12-18
 **Windows + card NVIDIA: xuất video nhanh hơn, không còn bị đẩy sang mã hoá phần mềm khi GPU giải mã lỗi.**
 

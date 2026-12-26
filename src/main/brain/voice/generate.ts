@@ -64,12 +64,12 @@ async function withDirLock<T>(dir: string, fn: () => Promise<T>): Promise<T> {
 }
 
 /** Ghi một câu vừa tạo vào manifest MỚI NHẤT trên đĩa (lượt tạo khác có thể vừa ghi): thay bản cũ cùng chữ + cùng cách đọc */
-async function commitVoiceItem(dir: string, item: VoiceAiItem, meta: { engine: string; voice: string; cfg?: TtsProvider }): Promise<VoiceAiManifest> {
+async function commitVoiceItem(dir: string, item: VoiceAiItem, meta: { engine: string; voice: string; cfg?: TtsProvider; keepOld?: boolean }): Promise<VoiceAiManifest> {
   return withDirLock(dir, async () => {
     const m = await readVoiceManifest(dir)
     const slot = voiceCacheKey(item)
     // xoá file cũ do app tạo của cùng câu + cùng cách đọc
-    for (const old of m.items) if (voiceCacheKey(old) === slot && old.file !== item.file) await rm(join(dir, old.file), { force: true })
+    if (!meta.keepOld) for (const old of m.items) if (voiceCacheKey(old) === slot && old.file !== item.file) await rm(join(dir, old.file), { force: true })
     m.items = [...m.items.filter((it) => voiceCacheKey(it) !== slot), item]
     m.engine = meta.engine
     m.voice = meta.voice
@@ -80,7 +80,7 @@ async function commitVoiceItem(dir: string, item: VoiceAiItem, meta: { engine: s
 }
 
 /** Độ dài + đoạn có tiếng của file (giải mã 16 kHz, khung 20 ms) */
-export async function speechBounds(bins: FfmpegBins, path: string): Promise<{ durationSec: number; speech: [number, number] }> {
+export async function speechBounds(bins: FfmpegBins, path: string): Promise<{ durationSec: number; speech: [number, number]; /** (0.12) quãng lặng giữa lời, từ 0,16 s */ gaps?: [number, number][]; /** (0.13) cả chỗ nghỉ ngắn, từ 0,08 s: để chốt mốc chữ ở dấu phẩy */ rests?: [number, number][] }> {
   const SR = 16000
   const pcm = await decodePcmMono(bins, path, SR)
   const dur = pcm.length / SR
@@ -103,7 +103,19 @@ export async function speechBounds(bins: FfmpegBins, path: string): Promise<{ du
       break
     }
   if (first < 0 || last < first) return { durationSec: r3(dur), speech: [0, r3(dur)] }
-  return { durationSec: r3(dur), speech: [r3(Math.max(0, first * 0.02 - 0.04)), r3(Math.min(dur, (last + 1) * 0.02 + 0.06))] }
+  // ngưỡng thấp hơn đầu/cuối câu để không cắt vào phụ âm nhẹ
+  const quiet = Math.max(120, peak * 0.03)
+  const rests: [number, number][] = []
+  let from = -1
+  for (let i = first; i <= last; i++) {
+    if (rms[i] < quiet) {
+      if (from < 0) from = i
+    } else if (from >= 0) {
+      if (i - from >= 4) rests.push([r3(from * 0.02), r3(i * 0.02)])
+      from = -1
+    }
+  }
+  return { durationSec: r3(dur), speech: [r3(Math.max(0, first * 0.02 - 0.04)), r3(Math.min(dur, (last + 1) * 0.02 + 0.06))], gaps: rests.filter(([a, b]) => b - a >= 0.159), rests }
 }
 
 const slug = (s: string): string =>
@@ -203,6 +215,8 @@ export interface GenerateVoicesOpts {
   force?: boolean
   /** chỉ dùng lại câu đã có CÙNG giọng (mặc định: dùng lại bất kể giọng) */
   sameVoiceOnly?: boolean
+  /** (0.10) không xoá file giọng cũ của cùng câu — video đã dựng / dự án CapCut còn trỏ tới */
+  keepOld?: boolean
   signal?: AbortSignal
   /** sau mỗi câu: item (null = lỗi / chưa có) */
   onItem?(i: number, total: number, item: VoiceAiItem | null, error?: string): void
@@ -319,7 +333,7 @@ export async function generateVoices(lines: VoiceLineIn[], o: GenerateVoicesOpts
             ...(ln.scene ? { scene: ln.scene } : {}),
             createdAt: new Date().toISOString(),
           }
-          manifest = await commitVoiceItem(o.dir, item, { engine, voice, cfg: o.cfg })
+          manifest = await commitVoiceItem(o.dir, item, { engine, voice, cfg: o.cfg, keepOld: o.keepOld })
           items[i] = item
           created++
         } catch (e) {

@@ -19,10 +19,16 @@ export async function cached<T>(kind: string, src: string, extra: string, make: 
   return cachedByKey(kind, cacheKey(`${src}|${st.size}|${st.mtimeMs}|${extra}`), make)
 }
 
+/**
+ * Tên file của một khoá (0.11.1): khoá kiểu «points:ab12…» có dấu hai chấm, Windows không cho đặt tên file như vậy
+ * (ghi tạm thì lọt vào luồng ẩn của file, đổi tên thì báo EINVAL) → thay mọi ký tự lạ bằng «_».
+ */
+export const cacheFile = (kind: string, key: string): string => join(paths.cache, kind, `${key.replace(/[^a-zA-Z0-9._-]/g, '_')}.json`)
+
 /** Cache theo khoá tự tính (vd. hash của nhiều file + tham số) */
 export async function cachedByKey<T>(kind: string, key: string, make: () => Promise<T>): Promise<T> {
   const dir = join(paths.cache, kind)
-  const f = join(dir, `${key}.json`)
+  const f = cacheFile(kind, key)
   if (existsSync(f)) {
     try {
       return JSON.parse(await readFile(f, 'utf8')) as T
@@ -58,20 +64,24 @@ export async function cachedByKey<T>(kind: string, key: string, make: () => Prom
 /** Đọc cache theo khoá (null nếu chưa có / hỏng) */
 export async function cacheGet<T>(kind: string, key: string): Promise<T | null> {
   try {
-    return JSON.parse(await readFile(join(paths.cache, kind, `${key}.json`), 'utf8')) as T
+    return JSON.parse(await readFile(cacheFile(kind, key), 'utf8')) as T
   } catch {
     return null
   }
 }
 
-/** Ghi cache theo khoá (nguyên tử) */
+/** Ghi cache theo khoá (nguyên tử). Ghi hỏng thì chỉ ghi nhật ký: kết quả đã có trong tay, không được làm hỏng cả job (0.11.1) */
 export async function cacheSet<T>(kind: string, key: string, v: T): Promise<void> {
-  const dir = join(paths.cache, kind)
-  await mkdir(dir, { recursive: true })
-  const f = join(dir, `${key}.json`)
+  const f = cacheFile(kind, key)
   const tmp = `${f}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`
-  await writeFile(tmp, JSON.stringify(v))
-  await renameRetry(tmp, f)
+  try {
+    await mkdir(join(paths.cache, kind), { recursive: true })
+    await writeFile(tmp, JSON.stringify(v))
+    await renameRetry(tmp, f)
+  } catch (e) {
+    console.warn(`[cache] không ghi được ${kind}/${basename(f)}: ${(e as Error).message}`)
+    await rm(tmp, { force: true }).catch(() => undefined)
+  }
 }
 
 /** Khoá cache theo nội dung file (đường dẫn + dung lượng + thời gian sửa) */

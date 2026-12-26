@@ -16,7 +16,8 @@ import { allowPath, handleMediaProtocol, registerMediaScheme } from './protocol'
 import { loadSettings, paths } from './store'
 import { checkForUpdatesFromMenu, initUpdater } from './updater'
 import { closeRender, isRasterWindow } from './render/service'
-import { closeTemplates, initTemplates, jobQueue, registerTemplateIpc, stopJobs, syncControlServer } from './templates/service'
+import { closePhone, registerPhoneIpc, startPhone } from './phone/host'
+import { closeTemplates, initTemplates, jobQueue, phoneDeps, registerTemplateIpc, stopJobs, syncControlServer } from './templates/service'
 import { initCrashGuard, openLogFolder, recoverWindow } from './crash'
 import { writeLog } from './log'
 import { setFfmpegFailHook } from './media/ffmpeg'
@@ -197,6 +198,7 @@ app.whenReady().then(async () => {
   ipcMain.on(IPC.appLogError, (_e, text: unknown) => writeLog('error', `[renderer] ${String(text).slice(0, 4000)}`, true))
   buildMenu()
   registerTemplateIpc()
+  registerPhoneIpc()
   // hàng đợi Mẫu nhanh (khôi phục job dở) + cổng điều khiển cho Claude
   void initTemplates({
     broadcast: (ch, payload) => {
@@ -214,6 +216,7 @@ app.whenReady().then(async () => {
   }).catch((e: Error) => console.error('[templates] khởi động hàng đợi lỗi:', e))
   // cổng cho Claude bật độc lập: hàng đợi hỏng lúc mở app thì lệnh của Claude tự khởi động lại hàng đợi
   void syncControlServer().catch((e: Error) => console.error('[control]', e))
+  void startPhone(phoneDeps((m) => console.log(m))).catch((e: Error) => console.error('[phone]', e))
   if (background) enterBackground()
   else mainWindow = openMainWindow()
   void initUpdater({
@@ -324,6 +327,7 @@ app.on('before-quit', () => {
 app.on('will-quit', () => {
   abortRuns()
   stopJobs()
+  void closePhone()
 })
 
 function jobsBusy(): boolean {

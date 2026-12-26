@@ -57,7 +57,16 @@ export interface DirectInput {
   topic?: string
   /** trần số cảnh AI được tạo */
   maxMissing: number
+  /** (0.14) số video có lời khác nhau trong `bodyText`, mỗi video một dòng «[Video n]» */
+  parts?: number
+  /** (0.14) lời do Claude viết theo ghi chú rồi → phần ghi chú về nội dung lời không phải việc còn sót */
+  scripted?: boolean
 }
+
+/** số ký tự lời thân đưa cho Claude */
+const bodyMax = (inp: DirectInput): number => 1500 * (inp.parts ?? 1)
+/** số chỗ có tiếng hiệu ứng mỗi video */
+const sfxMax = (inp: DirectInput): number => Math.max(2, Math.min(10, Math.round(inp.totalSec / 4)))
 
 /** hệ số độ dài shot theo nhịp */
 export const PACE_SCALE: Record<Pace, number> = { fast: 0.68, normal: 1, slow: 1.35 }
@@ -144,8 +153,9 @@ export function directPrompt(inp: DirectInput): string {
     inp.topic ? `Chủ đề source: ${inp.topic}` : '',
     `Lời hook: ${inp.hook}`,
     inp.headline ? `Tít: ${inp.headline}` : '',
-    `Thân: ${inp.bodyForm === 'music' ? 'chỉ nhạc + B-roll' : inp.bodyForm === 'voice' ? `voice AI đọc: ${inp.bodyText?.slice(0, 1500)}` : `lời nói thật trong clip: ${inp.bodyText?.slice(0, 1500)}`}`,
-    `Tổng ~${Math.round(inp.totalSec)} giây.`,
+    `Thân: ${inp.bodyForm === 'music' ? 'chỉ nhạc + B-roll' : inp.bodyForm === 'voice' ? `voice AI đọc: ${inp.bodyText?.slice(0, bodyMax(inp))}` : `lời nói thật trong clip: ${inp.bodyText?.slice(0, bodyMax(inp))}`}`,
+    (inp.parts ?? 1) > 1 ? `Lượt này dựng ${inp.parts} video khác nhau, lời từng video đánh dấu [Video n] ở trên. Lệnh của bạn dùng chung cho cả ${inp.parts} video.` : '',
+    `${(inp.parts ?? 1) > 1 ? 'Mỗi video' : 'Tổng'} ~${Math.round(inp.totalSec)} giây.`,
     `GHI CHÚ CỦA NGƯỜI DỰNG: ${inp.notes?.trim() || '(không có)'}`,
     '',
     'Clip có sẵn (mã, tên, độ dài, chủ thể | khoảnh khắc đẹp [ghi chú: chữ trên hình, chất lượng, điều đã học từ lần người dùng sửa trước]):',
@@ -161,9 +171,9 @@ export function directPrompt(inp: DirectInput): string {
       ? `- missing: CHỈ những cảnh ghi chú yêu cầu chèn / tạo (đúng chỗ, đúng nội dung ghi chú nói). Không tự thêm cảnh ghi chú không nhắc, kể cả khi lời đọc nói tới thứ không có clip. Tối đa ${inp.maxMissing} cảnh. Mô tả cụ thể để AI tạo video.`
       : '- missing: [] (ghi chú không yêu cầu chèn cảnh → KHÔNG tạo cảnh mới; thiếu hình thì dùng clip có sẵn gần nghĩa nhất).',
     inp.bodyForm !== 'music' || inp.hook
-      ? `- sfx: đọc lời hook${inp.bodyText ? ' + lời thân' : ''}, chọn tối đa ${Math.max(2, Math.min(10, Math.round(inp.totalSec / 4)))} chỗ mà một tiếng hiệu ứng làm rõ NGHĨA (trích nguyên văn 1–3 chữ): nhắc giá / tiền / mua / chốt đơn → cash · giảm giá / sale / % → coin · quà / miễn phí → sparkle · nổ → boom · sốc / chấn động → hit · cháy → whoosh-deep · cảnh báo / nguy hiểm → alarm · lừa đảo / hàng giả / sai → wrong · chính hãng / an toàn → ding · chỉ còn / sắp hết → ticktock · tin nóng / thông báo → notify · camera ghi lại → shutter · lao dốc / giảm mạnh → drop · tăng vọt → riser-short · hồi hộp / sự thật → heartbeat. Ghi chú có nói về SFX thì làm đúng ghi chú; ghi chú «ít hiệu ứng» → chỉ 1–3 chỗ quan trọng nhất (VD giá). Không chọn chữ không có trong lời.`
+      ? `- sfx: đọc lời hook${inp.bodyText ? ' + lời thân' : ''}, chọn tối đa ${sfxMax(inp)} chỗ${(inp.parts ?? 1) > 1 ? ' cho MỖI video' : ''} mà một tiếng hiệu ứng làm rõ NGHĨA (trích nguyên văn 1–3 chữ): nhắc giá / tiền / mua / chốt đơn → cash · giảm giá / sale / % → coin · quà / miễn phí → sparkle · nổ → boom · sốc / chấn động → hit · cháy → whoosh-deep · cảnh báo / nguy hiểm → alarm · lừa đảo / hàng giả / sai → wrong · chính hãng / an toàn → ding · chỉ còn / sắp hết → ticktock · tin nóng / thông báo → notify · camera ghi lại → shutter · lao dốc / giảm mạnh → drop · tăng vọt → riser-short · hồi hộp / sự thật → heartbeat. Ghi chú có nói về SFX thì làm đúng ghi chú; ghi chú «ít hiệu ứng» → chỉ 1–3 chỗ quan trọng nhất (VD giá). Không chọn chữ không có trong lời.`
       : '- sfx: [].',
-    '- todo: liệt kê phần ghi chú còn lại mà các lệnh trên không làm được.',
+    `- todo: liệt kê phần ghi chú còn lại mà các lệnh trên không làm được.${inp.scripted ? ' Lời đọc đã được viết theo ghi chú rồi, nên phần nói về nội dung, giọng văn, bố cục lời thì KHÔNG liệt kê.' : ''}`,
   ]
     .filter(Boolean)
     .join('\n')
@@ -172,7 +182,7 @@ export function directPrompt(inp: DirectInput): string {
 // số 0: chỗ của «số dòng chữ thân AI» (bỏ ở 0.9.6) — giữ để lời đã lưu vẫn dùng lại được
 const keyOf = (inp: DirectInput, model: string): string =>
   `direct2:${createHash('sha1')
-    .update(JSON.stringify([model, inp.hook, inp.headline, inp.notes, inp.bodyForm, inp.bodyText?.slice(0, 1500), Math.round(inp.totalSec), 0, inp.wantHook, inp.maxMissing, inp.topic, ...(inp.avoidHooks?.length ? [inp.avoidHooks.map((h) => `${h.clipId}@${h.from.toFixed(1)}`)] : []), inp.clips.map((c) => [c.id, c.name, c.durationSec, c.subject, c.highlights.length, clipNotes(c)])]))
+    .update(JSON.stringify([model, inp.hook, inp.headline, inp.notes, inp.bodyForm, inp.bodyText?.slice(0, bodyMax(inp)), Math.round(inp.totalSec), 0, inp.wantHook, inp.maxMissing, inp.topic, ...(inp.avoidHooks?.length ? [inp.avoidHooks.map((h) => `${h.clipId}@${h.from.toFixed(1)}`)] : []), ...((inp.parts ?? 1) > 1 ? [inp.parts] : []), ...(inp.scripted ? ['s'] : []), inp.clips.map((c) => [c.id, c.name, c.durationSec, c.subject, c.highlights.length, clipNotes(c)])]))
     .digest('hex')
     .slice(0, 24)}`
 
@@ -192,7 +202,7 @@ export function cleanDirectives(r: Reply, inp: DirectInput): Directives {
   const sfx: SfxRule[] = (r.sfx ?? [])
     .map((x) => ({ words: foldText(x.words).replace(/[^a-z0-9%$ ]/g, ' ').replace(/\s+/g, ' ').trim(), sound: x.sound }))
     .filter((x) => x.words && x.words.split(' ').length <= 3 && said.includes(` ${x.words} `))
-    .slice(0, 12)
+    .slice(0, 12 * (inp.parts ?? 1))
     .map((x) => ({ terms: [x.words], kind: x.sound, fold: true, by: 'claude' as const }))
   return { pace: r.pace, fx: r.fx, ...(hook ? { hook } : {}), missing, sfx, todo: r.todo.map((t) => t.trim()).filter(Boolean).slice(0, 6), by: 'claude' }
 }
@@ -208,7 +218,7 @@ export async function directEdit(inp: DirectInput, o: { claude: BrainClaude | nu
       const msg = await claudeClient(o.claude.apiKey).messages.parse(
         {
           model: o.claude.model,
-          max_tokens: 4000,
+          max_tokens: 4000 + 1000 * ((inp.parts ?? 1) - 1),
           thinking: { type: 'adaptive' },
           output_config: { effort: 'low', format: zodOutputFormat(ReplySchema) },
           messages: [{ role: 'user', content: directPrompt(inp) }],

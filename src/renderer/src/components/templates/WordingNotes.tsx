@@ -4,16 +4,7 @@
  */
 import { Type } from 'lucide-react'
 import { parseWordRules } from '@shared/templates/wording'
-
-export interface WordingDraft {
-  /** mỗi dòng «lời đọc → chữ ghi» */
-  wordText: string
-  /** mỗi dòng «chữ → cách đọc» */
-  wordVoice: string
-  priceShort: boolean
-  priceMask: boolean
-  voicePrice: boolean
-}
+import type { WordingDraft } from './wording-draft'
 
 const QUICK: { key: 'priceShort' | 'priceMask' | 'voicePrice'; label: string; hint: string }[] = [
   { key: 'priceShort', label: 'Giá viết gọn: 9 ngàn đồng → 9k', hint: 'Chữ trên màn hình: «9 ngàn đồng» → «9k», «1 triệu 2» → «1tr2», «1 triệu 290 nghìn» → «1tr290»' },

@@ -77,6 +77,22 @@ export function smallSubStyle(style: EditingStyle, brand: BrandKit | null): Edit
   }
 }
 
+/**
+ * (0.10) PHỤ ĐỀ MẪU KIẾN THỨC / BEAUTY: như kiểu nhỏ gọn nhưng to hơn, viền dày cùng tông với tít từng ý (tím than / nâu
+ * hồng) — đọc rõ cả trên thẻ chữ nền sáng.
+ */
+export function pointSubStyle(style: EditingStyle, brand: BrandKit | null, ink: string): EditingStyle {
+  const s = smallSubStyle(style, brand)
+  const subs = s.text.subtitles
+  return {
+    ...s,
+    text: {
+      ...s.text,
+      subtitles: { ...subs, maxCharsPerLine: 24, style: { ...subs.style, fontWeight: 700, fontSize: 56, maxWidth: 0.78, stroke: { color: ink, width: 6 }, shadow: undefined, highlight: undefined } },
+    },
+  }
+}
+
 /** màu đỏ phụ đề đo từ clip mẫu kênh tin (chữ đỏ in hoa viền trắng) */
 export const SUB_RED = '#E8302D'
 
@@ -121,6 +137,13 @@ export function redSubStyle(style: EditingStyle): EditingStyle {
       },
     },
   }
+}
+
+/** (0.13) phụ đề đi cùng hộp tít của Kiến thức / Beauty: đỏ viền trắng như «Mẫu nhanh», mỗi lần một dòng 2–4 chữ */
+export function boxSubStyle(style: EditingStyle, color: string = SUB_RED): EditingStyle {
+  const s = redSubStyle(style)
+  const subs = s.text.subtitles
+  return { ...s, text: { ...s.text, subtitles: { ...subs, maxLines: 1, style: { ...subs.style, color } } } }
 }
 
 /**

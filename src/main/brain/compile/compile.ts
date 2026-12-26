@@ -33,6 +33,7 @@ import {
   type TextClip,
   type Track,
   type VideoClip,
+  type TransitionType,
 } from '@shared/schema/project'
 import type { EditingStyle } from '@shared/schema/style'
 import { applyCorrections } from '@shared/styles/lessons'
@@ -349,6 +350,13 @@ export function compileEdl(input: CompileInput): CompileResult {
   }
 
   // ───────── 2. B-roll ─────────
+  /** chuyển cảnh của một shot chỉ đặt ở mẩu đầu tiên */
+  const entered = new Set<string>()
+  const enter = (b: EdlBroll, start: number): { transitionIn?: { type: TransitionType; duration: number } } => {
+    if (!b.transitionIn || b.transitionIn === 'none' || start <= 0 || entered.has(b.id)) return {}
+    entered.add(b.id)
+    return { transitionIn: { type: b.transitionIn, duration: sec(0.4) } }
+  }
   const visualFor = (b: EdlBroll, sceneId: string, start: number, dur: number, onMain: boolean): VideoClip | ImageClip | null => {
     const m = media.get(b.src.mediaId)
     const asset = assetOf(b.src.mediaId)
@@ -368,6 +376,7 @@ export function compileEdl(input: CompileInput): CompileResult {
         sceneId,
         kenBurns: motionKenBurns(b.motion === 'none' ? 'kenburns' : b.motion, kbFlip),
         name: `Ảnh SP · ${m.name}`,
+        ...enter(b, start),
         ai: { generated: true, runId, reason: (b.why ? `B-roll: ${b.why}` : `Ảnh sản phẩm ${m.codes.join(', ')}`).slice(0, 200) },
       })
     }
@@ -391,6 +400,7 @@ export function compileEdl(input: CompileInput): CompileResult {
       volume: 0,
       kenBurns: motionKenBurns(b.motion, kbFlip),
       name: `B-roll · ${m.name}`,
+      ...enter(b, start),
       ai: { generated: true, runId, reason: (b.why ? `B-roll: ${b.why}` : `B-roll ${shot?.summary ?? ''}`).slice(0, 200) },
     })
   }
@@ -592,6 +602,7 @@ export function compileEdl(input: CompileInput): CompileResult {
   const subStyle = brand && !subs.lockStyle ? brandTextStyle(subs.style, brand, 'body') : subs.style
   const subPlaced: { start: number; end: number; y0: number; y1: number }[] = []
   const noSubs = new Set(edl.scenes.filter((s) => s.subtitles === false).map((s) => s.sceneId))
+  const subsFrom = new Map(edl.scenes.flatMap((s) => (s.subtitlesFrom ? [[s.sceneId, spanOf(s.sceneId).start + us(s.subtitlesFrom)] as const] : [])))
   if (edl.subtitles.on) {
     for (const ls of lineSpans) {
       if (noSubs.has(ls.sceneId)) continue
@@ -603,6 +614,8 @@ export function compileEdl(input: CompileInput): CompileResult {
       const chunks = chunkNarration(text, subs.maxCharsPerLine, subs.maxLines, subs.wordsPerChunk)
       const timed = steadyChunks(timeChunks(chunks, ls.start, ls.end, ls.words), chunks, ls.start, ls.end)
       for (const ch of timed) {
+        // (0.13) hộp tít còn trên hình → câu này đã nằm trong hộp, chưa hiện phụ đề
+        if (ch.start < (subsFrom.get(ls.sceneId) ?? 0) - sec(0.05)) continue
         const body = balanceLines(subs.style.uppercase ? ch.text.toUpperCase() : ch.text, subs.maxCharsPerLine, subs.maxLines)
         const clip: TextClip = createTextClip(body, ch.start, { kind: 'subtitle', duration: Math.max(1, ch.end - ch.start), sceneId: ls.sceneId, style: cloneDeep(subStyle), ai: { generated: true, runId } })
         const sh = textBlockHeight(body, subs.style.fontSize, subs.style.lineHeight, subs.style.maxWidth, ar)

@@ -15,6 +15,7 @@ import type { Clip, Project, TextClip, Track } from '@shared/schema/project'
 import type { EditingStyle } from '@shared/schema/style'
 import { ensureGradeSpan, insertTrack, isGradeClip, projectGrade, setProjectGrade } from '@shared/timeline/ops'
 import { UsageMeter, setActiveMeter } from './claude/client'
+import { applyStyle } from '../capcut/style'
 import { finishEdit, type FinishDeps } from './finish'
 import { speechFromTakes } from './heuristic/offline-brain'
 import { foldVi } from './script/numbers-vi'
@@ -189,6 +190,8 @@ export async function rebuildFromEdl(input: RebuildInput, deps: FinishDeps): Pro
     { edl: input.edl, ...pick(input.state), style: input.style, brand: input.brand, runId: input.runId, projectName: input.old.name, projectDir: input.projectDir, referencePaths: input.referencePaths, summary: input.summary, model: input.model, costUsd: input.costUsd, startedAt, timings: {}, warnings },
     { ...deps, warn: (m) => (warnings.push(m), deps.warn(m)) },
   )
+  // giữ «mẫu của tôi» khi dựng lại. (0.13) bản đang giữ chữ của app (tít trong hộp) thì không khoác lại kiểu chữ của mẫu
+  if (input.old.capcut) Object.assign(project, applyStyle(project, input.old.capcut.style, { titles: input.edl.template?.id !== 'news', text: input.old.capcut.families.length > 0 }))
   const merged = mergeUserWork(input.old, project)
   project.generation = {
     ...(input.old.generation ?? project.generation!),

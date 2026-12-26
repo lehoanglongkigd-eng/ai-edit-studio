@@ -110,6 +110,7 @@ export function MusicLibrarySection({ s, edit }: { s: AppSettings; edit: Edit })
   const [open, setOpen] = useState(false)
   const folders = s.musicLibrary?.folders ?? []
   const online = s.musicLibrary?.online ?? true
+  const capcut = s.musicLibrary?.capcut ?? true
   const load = (refresh = false): void => {
     setBusy(true)
     void api.musicLib
@@ -118,8 +119,8 @@ export function MusicLibrarySection({ s, edit }: { s: AppSettings; edit: Edit })
       .finally(() => setBusy(false))
   }
   useEffect(() => load(false), [])
-  const setLibSettings = (next: { folders?: string[]; online?: boolean }): void =>
-    edit((x) => void (x.musicLibrary = { folders: next.folders ?? x.musicLibrary?.folders ?? [], online: next.online ?? x.musicLibrary?.online ?? true }))
+  const setLibSettings = (next: { folders?: string[]; online?: boolean; capcut?: boolean }): void =>
+    edit((x) => void (x.musicLibrary = { folders: next.folders ?? x.musicLibrary?.folders ?? [], online: next.online ?? x.musicLibrary?.online ?? true, capcut: next.capcut ?? x.musicLibrary?.capcut ?? true }))
   // thư mục mới thêm chưa có trong lần quét gần nhất
   const dirty = !!lib && folders.some((f) => !lib.folders.includes(f))
   const tracks = useMemo(() => (lib?.tracks ?? []).filter((t) => filter === 'all' || t.mood === filter).sort((a, b) => a.title.localeCompare(b.title)), [lib, filter])
@@ -166,6 +167,9 @@ export function MusicLibrarySection({ s, edit }: { s: AppSettings; edit: Edit })
           {dirty && <span className="hint" style={{ margin: 0 }}>Bấm Lưu rồi «Quét lại» để nạp thư mục mới.</span>}
         </div>
       </Field>
+      <Field label="Kho CapCut">
+        <Toggle checked={capcut} onChange={(v) => setLibSettings({ capcut: v })} label="Dùng nhạc + tiếng động CapCut bạn từng dùng trên máy này (ưu tiên hơn nhạc khác). Muốn thêm bài: cho bài đó vào một dự án CapCut rồi bấm «Quét lại»" />
+      </Field>
       <Field label="Tìm online">
         <Toggle checked={online} onChange={(v) => setLibSettings({ online: v })} label="Mood thiếu bài → tìm nhạc cho phép dùng thương mại (Openverse: CC0 / CC-BY), tải 2 bài vào kho" />
       </Field>
@@ -196,7 +200,7 @@ export function MusicLibrarySection({ s, edit }: { s: AppSettings; edit: Edit })
                     {t.title}
                   </span>
                   <span className="hint" style={{ margin: 0 }}>
-                    {fmtSec(t.durationSec)} · {Math.round(t.bpm)} BPM{t.license ? ` · ${t.license.code.toUpperCase()}` : ''}
+                    {t.source === 'capcut' ? 'CapCut · ' : ''}{fmtSec(t.durationSec)} · {Math.round(t.bpm)} BPM{t.license ? ` · ${t.license.code.toUpperCase()}` : ''}
                     {!autoPickable(t) && ' · không tự chọn'}
                   </span>
                   <select className="input" style={{ width: 120, height: 26, padding: '0 6px' }} value={t.mood} title={t.manual ? 'Bạn đã gán tay' : 'App tự chấm — đổi nếu chưa đúng'} onChange={(e) => void setMood(t, e.target.value as MusicMood)}>

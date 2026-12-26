@@ -1,9 +1,10 @@
 /** Bản xem thử trên trình duyệt (?demo): giả lập job Mẫu nhanh, kho nhạc, kết nối Claude — để thử giao diện */
+import type { CapcutStyle } from '@shared/capcut-style'
 import type { ControlInfo, MusicLibInfo, StudioApi } from '@shared/ipc'
 import { MOODS, type LibTrack, type MusicMood } from '@shared/music-mood'
-import { TemplateJobSchema, type JobState } from '@shared/templates/job'
+import { scriptsIn, TemplateJobSchema, type JobState } from '@shared/templates/job'
 
-export function mockTemplateApis(): Pick<StudioApi, 'jobs' | 'musicLib' | 'control'> {
+export function mockTemplateApis(): Pick<StudioApi, 'jobs' | 'musicLib' | 'control' | 'capcut' | 'phone'> {
   const jobs = new Map<string, JobState>()
   const subs = new Set<(s: JobState) => void>()
   const emit = (s: JobState): void => subs.forEach((cb) => cb(structuredClone(s)))
@@ -34,7 +35,25 @@ export function mockTemplateApis(): Pick<StudioApi, 'jobs' | 'musicLib' | 'contr
     online: true,
     scannedAt: Date.now(),
   })
+  let styles: CapcutStyle[] = []
+  const phone = { on: false, running: false, links: [], folders: [] }
   return {
+    phone: { info: async () => phone, setOn: async () => phone, renew: async () => phone, setFolders: async () => phone },
+    capcut: {
+      drafts: async () => ['Máy sấy tóc', 'Nồi chiên', 'Bình giữ nhiệt'].map((name, i) => ({ name, durationSec: 34 + i * 9, updatedAt: Date.now() - i * 86_400_000 })),
+      styles: async () => styles,
+      learn: async (r) => {
+        const s: CapcutStyle = { id: `cc_demo${styles.length + 1}`, name: r.name || r.drafts[0], kind: r.kind, from: r.drafts, createdAt: new Date().toISOString(), shotSec: 1.6, transPerMin: 4, transitions: [], music: [], musicVolume: 0.25 }
+        styles = [s, ...styles]
+        return s
+      },
+      learnVideo: async (r) => {
+        const s: CapcutStyle = { id: `cc_demo${styles.length + 1}`, name: r.name || r.title || 'Video mẫu', kind: r.kind, from: [r.title ?? 'Video mẫu'], ...(r.link ? { link: r.link } : {}), createdAt: new Date().toISOString(), shotSec: 1.2, transPerMin: 6, transitions: [], music: [], musicVolume: 0.2, guide: ['Mở bằng câu hỏi, cắt nhanh'] }
+        styles = [s, ...styles]
+        return { style: s, usedClaude: true, costUsd: 0.31, warnings: [] }
+      },
+      removeStyle: async (id) => (styles = styles.filter((x) => x.id !== id)),
+    },
     jobs: {
       submit: async (input) => {
         const job = TemplateJobSchema.parse(input)
@@ -60,7 +79,7 @@ export function mockTemplateApis(): Pick<StudioApi, 'jobs' | 'musicLib' | 'contr
           const k = Math.min(cur.variants.length - 1, Math.floor(cur.progress * cur.variants.length))
           cur.variants.forEach((v, i) => (v.status = i < k ? 'done' : i === k ? 'running' : 'queued'))
           cur.stage = cur.progress < 0.2 ? 'source' : 'export'
-          cur.message = cur.progress < 0.2 ? 'Đang hiểu source…' : `Xuất bản ${k + 1}/${cur.variants.length}: ${Math.round(((cur.progress * cur.variants.length) % 1) * 100)}%`
+          cur.message = cur.progress < 0.2 ? 'Đang hiểu source…' : `Xuất video ${k + 1}/${cur.variants.length}: ${Math.round(((cur.progress * cur.variants.length) % 1) * 100)}%`
           if (cur.progress >= 1) {
             cur.status = 'done'
             cur.stage = 'done'
@@ -99,6 +118,44 @@ export function mockTemplateApis(): Pick<StudioApi, 'jobs' | 'musicLib' | 'contr
         { hook: 'Bếp ga cũ trong nhà bạn có thể là quả bom nổ chậm' },
         { hook: 'Người dân đổ xô đi mua bếp điện sau loạt vụ cháy' },
       ],
+      onPreview: () => () => undefined,
+      cancelPreview: async () => undefined,
+      preview: async (_id, input) => {
+        await new Promise((r) => setTimeout(r, 700))
+        const job = TemplateJobSchema.parse(input)
+        const first = {
+          angle: 'Lỗi nhiều người mắc',
+          hook: 'Sấy mãi mà tóc vẫn xẹp?',
+          hookTitle: 'Tóc xẹp vì sấy sai',
+          hookClip: 'a',
+          points: [
+            { label: 'Bước 1', title: 'Sấy ngược chân tóc', say: 'Cúi đầu, sấy ngược từ gốc cho chân tóc phồng lên.', clipIds: ['a'] },
+            { label: 'Bước 2', title: 'Khoá nếp bằng gió mát', say: 'Chuyển sang gió mát mười giây cuối để giữ nếp.', clipIds: [], ...(job.template.id !== 'news' && job.template.params.illustrate !== 'off' ? { image: 'luồng gió mát thổi qua mái tóc bồng' } : {}) },
+          ],
+          ending: 'Lưu lại để mai thử nhé.',
+        }
+        const second = {
+          angle: 'Hiểu lầm hay gặp',
+          hook: 'Sấy càng nóng thì tóc càng nhanh vào nếp?',
+          hookTitle: 'Nóng chưa chắc đẹp',
+          hookClip: 'b',
+          points: [{ label: 'Sự thật', title: 'Nóng quá làm khô tóc', say: 'Giữ máy cách tóc một gang tay và luôn di chuyển.', clipIds: ['b'] }],
+          ending: 'Còn bạn hay sấy ở mức nào?',
+        }
+        return {
+          topic: 'máy sấy tóc, tạo kiểu tại nhà',
+          clips: [
+            { id: 'a', name: 'C0101.MP4', kind: 'video' as const, durationSec: 12.4, what: 'tay cầm máy sấy, sấy từ gốc tóc' },
+            { id: 'b', name: 'C0102.MP4', kind: 'video' as const, durationSec: 8.1, what: 'cận cảnh đầu sấy tạo kiểu' },
+            { id: 'c', name: 'C0103.MP4', kind: 'video' as const, durationSec: 0.8, what: '', skip: 'quá ngắn' },
+          ],
+          script: job.template.id === 'news' ? null : first,
+          ...(job.template.id !== 'news' && scriptsIn(job) > 1 ? { scripts: [first, second].map((x, i) => ({ ...x, ...(job.template.params.topics?.[i] ? { topic: job.template.params.topics[i] } : {}) })) } : {}),
+          sec: 24,
+          costUsd: 0.04,
+          warnings: [],
+        }
+      },
       filterSource: async (folders) => {
         await new Promise((r) => setTimeout(r, 600))
         const f = folders[0] ?? '/source'

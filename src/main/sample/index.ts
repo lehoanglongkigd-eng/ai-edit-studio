@@ -154,7 +154,9 @@ export async function analyzeSamples(req: SampleRequest, d: SampleDeps): Promise
     const name = req.name?.trim() || clips[0]?.facts.name || prompt.split(/[:.,\n]/)[0].trim().slice(0, 40) || 'Mẫu mới'
     const { style, changes } = buildSampleStyle(d.base, { name, prompt, sources, clips, analysis, costUsd, now: new Date().toISOString() })
     say('done', 1, 'Xong')
-    return { style, changes, usedClaude: Boolean(analysis), costUsd, warnings }
+    const sum = (k: 'cuts' | 'dissolves' | 'flashes'): number => clips.reduce((a, c) => a + c.facts[k].length, 0)
+    const counts = { cuts: sum('cuts'), dissolves: sum('dissolves'), flashes: sum('flashes'), sec: clips.reduce((a, c) => a + Math.min(c.facts.durationSec, SAMPLE_MAX_SEC), 0) }
+    return { style, changes, usedClaude: Boolean(analysis), costUsd, warnings, counts }
   } finally {
     await rm(tmp, { recursive: true, force: true }).catch(() => undefined)
   }

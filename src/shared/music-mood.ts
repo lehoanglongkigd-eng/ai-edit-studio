@@ -18,7 +18,7 @@ export interface MoodDef {
 }
 
 export const MOODS: MoodDef[] = [
-  { id: 'dramatic', label: 'Kịch tích', hint: 'căng, dồn dập — tin nóng, bóc phốt, giật tít' },
+  { id: 'dramatic', label: 'Kịch tính', hint: 'căng, dồn dập — tin nóng, bóc phốt, giật tít' },
   { id: 'news', label: 'Tin tức', hint: 'nhịp đều, nghiêm túc — bản tin, thông báo' },
   { id: 'happy', label: 'Vui vẻ', hint: 'tươi, nhịp nhanh — khuyến mãi, sự kiện vui' },
   { id: 'review', label: 'Review', hint: 'nhẹ, hiện đại — giới thiệu, đánh giá sản phẩm' },
@@ -67,6 +67,7 @@ export const MOOD_KEYWORDS: Record<MusicMood, string[]> = {
   dramatic: [
     'dramatic', 'drama', 'epic trailer', 'trailer', 'tension', 'tense', 'suspense', 'suspenseful', 'thriller', 'intense', 'dark', 'action', 'chase',
     'urgent', 'mystery', 'mysterious', 'investigation', 'crime', 'horror', 'danger', 'conflict', 'hybrid trailer', 'countdown',
+    'cinema trailer', 'undercover', 'spy', 'espionage', 'secret agent', 'detective', 'heist', 'pursuit', 'crisis',
     'kịch tính', 'gay cấn', 'căng thẳng', 'hồi hộp', 'bí ẩn', 'nguy hiểm', 'giật gân', 'kinh dị', 'bóc phốt', 'điều tra', 'phá án',
   ],
   news: [
@@ -76,30 +77,66 @@ export const MOOD_KEYWORDS: Record<MusicMood, string[]> = {
   ],
   happy: [
     'happy', 'happiness', 'joy', 'joyful', 'fun', 'funny', 'upbeat', 'cheerful', 'positive', 'summer', 'party', 'sunny', 'ukulele', 'whistle',
-    'whistling', 'celebration', 'dance', 'kids', 'playful', 'bright', 'carefree', 'feel good',
-    'vui', 'vui vẻ', 'vui tươi', 'tươi vui', 'tươi sáng', 'sôi động', 'rộn ràng', 'lễ hội', 'khuyến mãi', 'tết', 'hài hước', 'năng động',
+    'whistling', 'celebration', 'dance', 'kids', 'playful', 'bright', 'carefree', 'feel good', 'cute', 'kawaii', 'puppy', 'funk', 'funky', 'comedy',
+    'tropical', 'energetic', 'holiday', 'christmas', 'new year', 'pop rock', 'disco', 'smiling', 'workout', 'fitness',
+    'vui', 'vui vẻ', 'vui tươi', 'tươi vui', 'tươi sáng', 'sôi động', 'rộn ràng', 'lễ hội', 'khuyến mãi', 'tết', 'hài hước', 'năng động', 'tiệc tùng',
   ],
   review: [
     'review', 'unboxing', 'product', 'tech', 'technology', 'corporate', 'modern', 'minimal', 'commercial', 'advertising', 'advert', 'presentation',
-    'showcase', 'business', 'startup', 'innovation', 'future bass', 'gadget', 'promo',
+    'showcase', 'business', 'startup', 'innovation', 'future bass', 'gadget', 'promo', 'marketing', 'fashion',
     'đánh giá', 'giới thiệu', 'sản phẩm', 'trải nghiệm', 'mở hộp', 'công nghệ', 'quảng cáo', 'thương mại',
   ],
   daily: [
     'vlog', 'daily', 'lofi', 'lo fi', 'chill', 'chillhop', 'chillout', 'acoustic', 'everyday', 'morning', 'coffee', 'cafe', 'walk', 'travel',
-    'lifestyle', 'weekend', 'jazzy', 'hip hop', 'groove', 'routine',
+    'lifestyle', 'weekend', 'jazzy', 'hip hop', 'groove', 'routine', 'sunset', 'cozy', 'lounge', 'jazz', 'vacation', 'vibe', 'lazy', 'city pop',
     'hằng ngày', 'hàng ngày', 'đời thường', 'cà phê', 'buổi sáng', 'một ngày', 'du lịch', 'cuộc sống', 'thường ngày', 'dạo phố',
   ],
   calm: [
-    'calm', 'peaceful', 'relax', 'relaxing', 'ambient', 'soft', 'gentle', 'piano', 'meditation', 'sleep', 'emotional', 'sad', 'slow', 'tender',
-    'nostalgic', 'nostalgia', 'dreamy', 'serene', 'lullaby', 'melancholy', 'reflective', 'healing',
+    'calm', 'peaceful', 'relax', 'relaxing', 'relaxed', 'ambient', 'soft', 'gentle', 'piano', 'meditation', 'sleep', 'emotional', 'sad', 'slow', 'tender',
+    'nostalgic', 'nostalgia', 'dreamy', 'serene', 'lullaby', 'melancholy', 'reflective', 'healing', 'ethereal', 'whisper',
     'nhẹ nhàng', 'êm dịu', 'êm đềm', 'sâu lắng', 'cảm xúc', 'thư giãn', 'buồn', 'tĩnh lặng', 'du dương', 'kể chuyện', 'bình yên', 'chữa lành',
   ],
   epic: [
     'epic', 'heroic', 'hero', 'cinematic', 'orchestral', 'orchestra', 'anthem', 'triumph', 'triumphant', 'victory', 'inspiring', 'inspirational',
-    'motivational', 'motivation', 'powerful', 'glory', 'legend', 'legendary', 'battle', 'majestic', 'uplifting',
+    'motivational', 'motivation', 'powerful', 'glory', 'legend', 'legendary', 'battle', 'majestic', 'uplifting', 'warrior', 'champion', 'conquer',
     'hùng tráng', 'hoành tráng', 'sử thi', 'chiến thắng', 'truyền cảm hứng', 'cao trào', 'ra mắt', 'hào hùng', 'khí thế',
   ],
 }
+
+/** (0.13) tên bài chữ Hán trong kho CapCut (`foldText` bỏ hết chữ Hán nên so riêng) */
+const HAN_KEYWORDS: Record<MusicMood, string[]> = {
+  dramatic: ['紧张', '悬疑', '惊悚', '恐怖', '危机', '诡异', '压迫', '追逐'],
+  epic: ['史诗', '霸气', '热血', '激燃', '震撼', '大气', '战斗'],
+  happy: ['欢快', '开心', '快乐', '可爱', '搞笑', '搞怪', '喜庆', '活力'],
+  daily: ['日常', '轻松', '慵懒', '旅行'],
+  calm: ['治愈', '温柔', '安静', '舒缓', '伤感', '唯美', '钢琴'],
+  review: ['科技', '产品', '商务'],
+  news: ['新闻'],
+}
+
+/** (0.13) người dùng dặn nhạc trong câu lệnh («nhạc kịch tính», «nhạc nền vui tươi»). «Đừng dùng nhạc vui» thì không tính (hàm thuần) */
+export function moodAsked(text: string): MusicMood | null {
+  const t = text.normalize('NFC').toLowerCase()
+  const ASK: [MusicMood, string][] = [
+    ['dramatic', 'kịch tính|kịch tích|căng|hồi hộp|gay cấn|dồn dập|drama|giật gân|cảnh báo'],
+    ['epic', 'hùng tráng|hoành tráng|hào hùng|khí thế'],
+    ['news', 'tin tức|thời sự|bản tin'],
+    ['happy', 'vui(?! lòng)|tươi|sôi động|nhộn|rộn ràng|bắt tai'],
+    ['daily', 'chill|lofi|đời thường'],
+    ['calm', 'nhẹ|êm|du dương|sâu lắng|buồn|cảm xúc'],
+  ]
+  let best: { mood: MusicMood; at: number } | null = null
+  for (const [mood, words] of ASK) {
+    const m = new RegExp(`(?<!\\p{L})nhạc(?!\\p{L})[^.,;!?\\n]{0,24}?(?<!\\p{L})(?:${words})(?!\\p{L})`, 'u').exec(t)
+    if (!m || /(?<!\p{L})(không|đừng|chớ|bớt|tránh|khỏi)(?!\p{L})[^.,;!?\n]{0,16}$/u.test(t.slice(0, m.index)) || /(?<!\p{L})(không|đừng|bớt)(?!\p{L})/u.test(m[0])) continue
+    const at = m.index + m[0].length
+    if (!best || at < best.at) best = { mood, at }
+  }
+  return best?.mood ?? null
+}
+
+/** (0.13) nhóm nhạc căng: ba mood này thay được cho nhau, còn lại là nhóm nhẹ / vui */
+export const isTenseMood = (m: MusicMood): boolean => m === 'dramatic' || m === 'news' || m === 'epic'
 
 /** câu tìm tiếng Anh cho Openverse (thử lần lượt) */
 export const MOOD_QUERIES: Record<MusicMood, string[]> = {
@@ -122,6 +159,62 @@ export function foldText(s: string): string {
     .replace(/đ/g, 'd')
     .replace(/[^a-z0-9]+/g, ' ')
     .trim()
+}
+
+/** chuyện tai nạn / cảnh báo: chỉ cần một cụm mạnh ở câu mở đầu, tít hay chủ đề là biết phải dùng nhạc căng */
+const ALARM = [
+  'vụ nổ', 'cháy nổ', 'nổ bình gas', 'nổ gas', 'rò rỉ gas', 'rò rỉ khí', 'vụ cháy', 'cháy nhà', 'hoả hoạn', 'hỏa hoạn', 'tai nạn', 'thương tâm', 'tử vong', 'thiệt mạng',
+  'chết người', 'nhập viện', 'cấp cứu', 'ngộ độc', 'điện giật', 'bỏng nặng', 'nạn nhân', 'khẩn cấp', 'cảnh báo', 'lừa đảo',
+]
+const ALARM_SOFT = ['nguy hiểm', 'hoang mang', 'hiểm hoạ', 'hiểm họa', 'nguy cơ', 'mất an toàn', 'chủ quan', 'kinh hoàng', 'đáng sợ', 'báo động', 'hậu quả']
+/** chữ có dấu thì so nguyên dấu («cảnh báo» khác «canh bào ngư»); người dùng gõ không dấu thì so không dấu */
+function cues(text: string, list: string[]): number {
+  const t = ` ${text.normalize('NFC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ')} `
+  const bare = /^[\x00-\x7f]*$/.test(t)
+  return list.filter((c) => t.includes(` ${bare ? foldText(c) : c} `)).length
+}
+// ───────── độ to nhạc dưới giọng (0.13) ─────────
+
+/** nhạc còn bấy nhiêu lúc có lời: bản MP4 của app tự hạ chừng 9 dB, dự án CapCut thì app ghi sẵn mức đã hạ cho nghe giống nhau */
+export const DUCK = 0.36
+
+const meanDb = (xs: number[]): number => 10 * Math.log10(xs.reduce((a, n) => a + 10 ** (3 * n - 3), 0) / Math.max(1, xs.length) || 1e-3)
+
+/** độ to thật (LUFS) của đoạn nhạc sẽ phát, suy từ số đo của cả bài (hàm thuần) */
+export function windowLufs(f: Pick<MusicFeatures, 'energy' | 'loudness'>, segments: { in: number; out: number }[]): number {
+  const all = f.energy * 22 - 30
+  const part = segments.flatMap((s) => f.loudness.slice(Math.max(0, Math.floor(s.in)), Math.ceil(s.out)))
+  return part.length ? all + meanDb(part) - meanDb(f.loudness) : all
+}
+
+/**
+ * Âm lượng nhạc sao cho lúc có lời nhạc thấp hơn giọng đúng một khoảng, bài thu to hay nhỏ đều như nhau (hàm thuần): nhạc căng
+ * 10 dB cho thấy rõ không khí, nhạc khác 13 dB (đo trong dự án người dùng tự dựng: 8–19 dB). `under` = khoảng đo ở video mẫu, mẫu để
+ * nhạc quá nhỏ thì vẫn giữ mức trên. Trả mức lúc KHÔNG có lời; lúc có lời nhân thêm DUCK.
+ */
+export function musicVolume(o: { music: number; voice?: number | null; mood: MusicMood; under?: number }): number {
+  const most = isTenseMood(o.mood) ? 10 : 13
+  const under = Math.min(most, Math.max(6, o.under ?? most))
+  const v = 10 ** (((o.voice ?? -17) - under - o.music) / 20)
+  return Math.round((Math.min(DUCK, Math.max(0.04, v)) / DUCK) * 1000) / 1000
+}
+
+/** (0.13) chuyện tai nạn / cảnh báo: `head` = câu mở đầu + tít + chủ đề, `body` = lời các ý (hàm thuần) */
+export function alarming(head: string, body = ''): boolean {
+  const score = (t: string): number => 2 * cues(t, ALARM) + cues(t, ALARM_SOFT)
+  const h = score(head)
+  return h >= 2 || (h >= 1 && score(body) >= 3) || score(body) >= 6
+}
+
+/**
+ * (0.13) không khí nhạc đã rõ thì chốt luôn, không để đoán: người dùng chọn → video mẫu vui / nhẹ (họ muốn giống mẫu) → chuyện tai nạn,
+ * cảnh báo = kịch tính → không khí của mẫu. null = chưa rõ, để Claude (hoặc từ khoá) quyết (hàm thuần).
+ */
+export function moodLean(o: { user?: MusicMood; sample?: MusicMood; head: string; body?: string }): { mood: MusicMood; by: 'user' | 'topic' | 'sample' } | null {
+  if (o.user) return { mood: o.user, by: 'user' }
+  if (o.sample && !isTenseMood(o.sample)) return { mood: o.sample, by: 'sample' }
+  if (alarming(o.head, o.body)) return { mood: 'dramatic', by: 'topic' }
+  return o.sample ? { mood: o.sample, by: 'sample' } : null
 }
 
 const FOLDED_KEYWORDS: Record<MusicMood, { kw: string; w: number }[]> = Object.fromEntries(
@@ -156,18 +249,33 @@ function featureSim(f: MusicFeatures, m: MusicMood): number {
   return Math.exp(-d2)
 }
 
+/** điểm từ khoá 0..1 theo tên; (0.13) nhận cả tên dính số («Trailer01»), số nhiều («Legends») và chữ Hán */
+function moodWords(name: string): Record<MusicMood, number> {
+  const words = foldText(name.replace(/(\p{L})(?=\d)/gu, '$1 ').replace(/(\d)(?=\p{L})/gu, '$1 '))
+  const single = words.replace(/\b([a-z]{3,}[^s\s])s\b/g, '$1')
+  const text = ` ${words}  ${single} `
+  const kw = {} as Record<MusicMood, number>
+  for (const m of MOOD_IDS) {
+    let w = 0
+    for (const k of FOLDED_KEYWORDS[m]) if (text.includes(` ${k.kw} `)) w += k.w
+    for (const k of HAN_KEYWORDS[m]) if (name.includes(k)) w += 1
+    kw[m] = w > 0 ? 1 - Math.exp(-1.5 * w) : 0
+  }
+  return kw
+}
+/** (0.13) tên bài tự nói lên mood nào; null = tên không nói gì */
+export function moodOfName(name: string): MusicMood | null {
+  const kw = moodWords(name)
+  const best = topMood(kw)
+  return kw[best] > 0 ? best : null
+}
+
 /**
  * Điểm hợp mood 0..1. Từ khoá trong tên (tiếng Việt/Anh) quyết định mạnh: mood có từ khoá luôn > 0.5 và luôn hơn mood
  * không có; đặc trưng âm thanh (tempo, năng lượng, độ sáng, biến thiên) định phần còn lại.
  */
 export function scoreMoods(f: MusicFeatures | null, name: string): Record<MusicMood, number> {
-  const text = ` ${foldText(name)} `
-  const kw = {} as Record<MusicMood, number>
-  for (const m of MOOD_IDS) {
-    let w = 0
-    for (const k of FOLDED_KEYWORDS[m]) if (text.includes(` ${k.kw} `)) w += k.w
-    kw[m] = w > 0 ? 1 - Math.exp(-1.5 * w) : 0
-  }
+  const kw = moodWords(name)
   const anyKw = MOOD_IDS.some((m) => kw[m] > 0)
   const feat = {} as Record<MusicMood, number>
   if (f) {
@@ -210,8 +318,11 @@ export interface LibTrack {
   scores: Record<MusicMood, number>
   /** người dùng tự gán mood */
   manual?: boolean
-  source: 'library' | 'folder' | 'openverse'
+  /** 'capcut' = kho CapCut trên máy (0.10) */
+  source: 'library' | 'folder' | 'openverse' | 'capcut'
   license?: TrackLicense
+  /** (0.10) số lần người dùng đã dùng bài này trong CapCut */
+  uses?: number
   naturalEnd: boolean
   energy: number
   /** độ sáng âm (0..1) — để Claude đọc khi chọn nhạc */
@@ -220,6 +331,23 @@ export interface LibTrack {
   dynamics?: number
   /** thể loại / thẻ (Openverse) */
   tags?: string[]
+}
+
+/**
+ * (0.13) bài có cùng phía với không khí `mood` không. Phía căng = kịch tính, tin tức, hùng tráng; còn lại là phía nhẹ / vui.
+ * 'yes' / 'no' = mood gán tay, tên bài hoặc thể loại nói rõ; 'maybe' = không có gì để biết. Không dựa vào số đo: đo trên kho CapCut
+ * thật thì «Cute life», «Vacation Vibe» ra «tin tức», «hùng tráng» vì cùng nhịp và độ to (hàm thuần).
+ */
+export function moodFit(t: Pick<LibTrack, 'title' | 'mood' | 'manual' | 'tags'>, mood: MusicMood): 'yes' | 'maybe' | 'no' {
+  const say = (hard: boolean): 'yes' | 'no' => (hard === isTenseMood(mood) ? 'yes' : 'no')
+  if (t.manual) return say(isTenseMood(t.mood))
+  for (const words of [t.title, (t.tags ?? []).join(' ')]) {
+    const kw = moodWords(words)
+    const side = (want: boolean): number => Math.max(...MOOD_IDS.filter((m) => isTenseMood(m) === want).map((m) => kw[m]))
+    const [hard, soft] = [side(true), side(false)]
+    if (hard !== soft) return say(hard > soft)
+  }
+  return 'maybe'
 }
 
 /** mức hợp của bài với mood + độ dài cần (0 = không hợp) */
@@ -239,7 +367,8 @@ function trackFit(t: LibTrack, mood: MusicMood, needSec: number): number {
   if (dur >= needSec) len = t.naturalEnd ? 1 : 0.88
   else if (t.bpm > 0 && dur >= 8) len = 0.5 + 0.3 * Math.min(1, dur / Math.max(1, needSec)) // lặp theo ô nhịp được
   else len = (0.2 * dur) / Math.max(1, needSec)
-  return 0.65 * m + 0.35 * len
+  // bài người dùng hay dùng thì hợp gu họ hơn (không vượt mức làm lệch mood)
+  return 0.65 * m + 0.35 * len + Math.min(0.16, 0.04 * Math.log2(1 + (t.uses ?? 0)))
 }
 
 /** PRNG nhỏ, tất định theo seed */
@@ -255,20 +384,44 @@ function mulberry32(seed: number): () => number {
 }
 
 /**
- * Chọn bài cho mood: ưu tiên mood gán tay / mood chính, đủ dài (hoặc lặp được), tự kết. Bài trong `exclude` chỉ dùng khi
- * không còn bài nào hợp. Cùng seed → cùng bài; nhiều bài tốt ngang nhau thì seed khác cho bài khác. null = kho thiếu mood.
- */
-/**
  * Bài app được TỰ chọn: không lấy bài CC BY-SA (chia sẻ tương tự) — ghép nhạc vào video là tác phẩm phái sinh, cả video
  * phải chia sẻ theo BY-SA. Bài này vẫn nằm trong kho, người dùng chọn tay (musicPath) được.
  */
 export const autoPickable = (t: Pick<LibTrack, 'license'>): boolean => t.license?.code !== 'by-sa'
 
-export function pickTrack(tracks: LibTrack[], mood: MusicMood, needSec: number, opts: { exclude?: Iterable<string>; seed?: number } = {}): LibTrack | null {
+/**
+ * Chọn bài cho mood: ưu tiên mood gán tay / mood chính, đủ dài (hoặc lặp được), tự kết. Bài trong `exclude` chỉ dùng khi
+ * không còn bài nào hợp. Cùng seed → cùng bài; nhiều bài tốt ngang nhau thì seed khác cho bài khác. null = kho thiếu mood.
+ * `near` (0.13) nhận cả bài cùng phía. (0.14) Bài đúng mood đã dùng hết thì lấy bài cùng phía chưa dùng trước khi lặp lại; phải lặp thì
+ * lấy bài dùng lâu nhất (`exclude` theo thứ tự đã dùng, bài vừa dùng nằm cuối).
+ */
+export function pickTrack(tracks: LibTrack[], mood: MusicMood, needSec: number, opts: { exclude?: Iterable<string>; seed?: number; near?: boolean } = {}): LibTrack | null {
   const excl = new Set(opts.exclude ?? [])
-  const fits = tracks.filter(autoPickable).map((t) => ({ t, s: trackFit(t, mood, needSec) })).filter((x) => x.s > 0)
+  const free = tracks.filter(autoPickable)
+  let fits = free.map((t) => ({ t, s: trackFit(t, mood, needSec) })).filter((x) => x.s > 0)
+  // (0.13) không có bài đúng mood → bài cùng phía gần nhất (VD cần tin tức, kho chỉ có kịch tính), còn hơn là không có nhạc
+  const side = (want: 'yes' | 'maybe' | 'no'): typeof fits =>
+    free.filter((t) => moodFit(t, mood) === want && !fits.some((x) => x.t === t)).map((t) => ({ t, s: 0.2 + 0.6 * (t.scores?.[mood] ?? 0) + 0.2 * Math.min(1, t.durationSec / Math.max(1, needSec)) }))
+  const unused = (list: typeof fits): typeof fits => list.filter((x) => !excl.has(x.t.path))
+  let fresh = unused(fits)
+  if (opts.near) {
+    if (!fresh.length) {
+      const yes = side('yes')
+      fresh = unused(yes)
+      fits = [...fits, ...yes]
+    }
+    for (const want of ['maybe', 'no'] as const) {
+      if (fits.length) break
+      fits = side(want)
+      fresh = unused(fits)
+    }
+    // dùng hết rồi: bài nào phát lâu nhất thì quay lại bài đó
+    if (!fresh.length && fits.length) {
+      const order = [...excl]
+      return [...fits].sort((a, b) => order.indexOf(a.t.path) - order.indexOf(b.t.path))[0].t
+    }
+  }
   if (!fits.length) return null
-  const fresh = fits.filter((x) => !excl.has(x.t.path))
   const pool = (fresh.length ? fresh : fits).sort((a, b) => b.s - a.s || (a.t.path < b.t.path ? -1 : a.t.path > b.t.path ? 1 : 0))
   const floor = pool[0].s - 0.1
   const top = pool.filter((x) => x.s >= floor).slice(0, 6)
@@ -436,12 +589,20 @@ function backtime(f: MusicFeatures, T: number, g: Grid | null, a: number | undef
   return finish('backtime', best.segs, fadeInFor(best.kind, g), tailCutFade(best.e), best.e >= -CUT_OK, T)
 }
 
-/** PEAK: bài đủ dài nhưng bị cắt ở cuối → đặt đoạn sôi nhất ở nửa sau/anchor, vào trên downbeat, fade ~1 ô nhịp */
-function peakWindow(f: MusicFeatures, T: number, g: Grid, a: number | undefined): MusicWindow {
+/**
+ * PEAK: bài đủ dài nhưng bị cắt ở cuối → đặt đoạn sôi nhất ở nửa sau/anchor, vào trên downbeat, fade ~1 ô nhịp; né đoạn `skip`.
+ * (0.14) Không rõ nhịp (`g` null) thì dò từng giây và mở dần, để bài dùng lại vẫn sang được đoạn khác.
+ */
+function peakWindow(f: MusicFeatures, T: number, g: Grid | null, a: number | undefined, skip: Seg[] = []): MusicWindow {
   const maxIn = Math.max(0, f.endSec - T)
   const cands = new Set<number>([0])
-  for (const d of g.downs) if (d <= maxIn + EPS) cands.add(Math.min(d, maxIn))
-  if (a !== undefined) for (const d of g.downs) if (d - a >= -EPS && d - a <= maxIn + EPS) cands.add(clamp(d - a, 0, maxIn))
+  if (g) {
+    for (const d of g.downs) if (d <= maxIn + EPS) cands.add(Math.min(d, maxIn))
+    if (a !== undefined) for (const d of g.downs) if (d - a >= -EPS && d - a <= maxIn + EPS) cands.add(clamp(d - a, 0, maxIn))
+  } else {
+    for (let t = 1; t < maxIn; t++) cands.add(t)
+    cands.add(maxIn)
+  }
   const ps = f.peak.start
   const pe = Math.max(f.peak.end, ps + 1e-3)
   let best: { score: number; segs: Seg[]; kind: StartKind } | null = null
@@ -451,11 +612,12 @@ function peakWindow(f: MusicFeatures, T: number, g: Grid, a: number | undefined)
     const cover = Math.max(0, Math.min(pe, inn + T) - Math.max(ps, inn + T * 0.35)) / (pe - ps)
     const kind = startKind(g, inn)
     let score = late + 0.8 * cover + 0.5 * START_BONUS[kind]
-    if (a !== undefined) score += anchorScore(f, segs, g, a) + 0.3 * meanLoud(f, inn + a, inn + Math.min(T, a + 2 * g.bar))
+    if (a !== undefined) score += (g ? anchorScore(f, segs, g, a) : 0) + 0.3 * meanLoud(f, inn + a, inn + Math.min(T, a + 2 * (g?.bar ?? 2)))
+    score -= 4 * Math.max(0, ...skip.map((s) => (Math.min(s.out, inn + T) - Math.max(s.in, inn)) / T))
     if (!best || score > best.score + 1e-9) best = { score, segs, kind }
   }
   const b = best ?? { segs: [{ in: 0, out: T }], kind: 'zero' as StartKind }
-  return finish('peak', b.segs, fadeInFor(b.kind, g), clamp(g.bar, 1, 3), false, T)
+  return finish('peak', b.segs, fadeInFor(b.kind, g), g ? clamp(g.bar, 1, 3) : 2, false, T)
 }
 
 /** LOOP: bài ngắn hơn video → lặp nguyên ô nhịp (vào/ra trên downbeat); kết tự nhiên nếu được, không thì fade */
@@ -565,13 +727,15 @@ function headWindow(f: MusicFeatures, T: number): MusicWindow {
  *  - peak: đủ dài nhưng bị cắt → đoạn sôi nhất phủ nửa sau/anchor, fade ~1 ô nhịp
  *  - loop: bài ngắn → lặp nguyên ô nhịp trên downbeat
  *  - head: nhịp yếu/không rõ → từ đầu bài
+ * (0.14) `skip` = các đoạn của bài này đã phát ở video khác cùng lượt → lấy đoạn khác nếu bài đủ dài
  */
-export function chooseMusicWindow(f: MusicFeatures, needSec: number, opts: { anchorSec?: number } = {}): MusicWindow {
+export function chooseMusicWindow(f: MusicFeatures, needSec: number, opts: { anchorSec?: number; skip?: { in: number; out: number }[] } = {}): MusicWindow {
   const T = needSec
   if (!(T > 0)) return { mode: 'head', segments: [], fadeInSec: 0, fadeOutSec: 0, endsNaturally: false }
   const a = opts.anchorSec !== undefined && opts.anchorSec > 0.05 && opts.anchorSec < T - 0.05 ? opts.anchorSec : undefined
   const g = gridOf(f)
   if (f.endSec >= T - EPS) {
+    if (opts.skip?.length) return peakWindow(f, T, g, a, opts.skip)
     if (f.naturalEnd && tailLen(f) <= 0.4 * T + 1) {
       const w = backtime(f, T, g, a)
       if (w) return w

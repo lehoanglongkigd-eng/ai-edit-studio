@@ -171,7 +171,7 @@ src/
     timeline/             # factory, ops, keyframes, reflow, render-model, subtitle-ops, beat-ops, transitions, effects
     fonts.ts replicate-models.ts
     styles/               # builtins, learn (thống kê), lessons (few-shot + sửa phụ đề)
-    aspect.ts time.ts text-vi.ts subtitles.ts ipc.ts paths.ts ids.ts
+    aspect.ts time.ts text-vi.ts subtitles.ts vi-words.ts ipc.ts paths.ts ids.ts
   main/                   # Electron main
     index.ts ipc.ts protocol.ts store.ts updater.ts updater-core.ts
     media/                # ffmpeg, probe/thumb/waveform/silence/scene-cut, analyze (đoạn đẹp, beat, khung vision), voice-prep

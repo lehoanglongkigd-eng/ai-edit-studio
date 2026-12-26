@@ -2,7 +2,7 @@
  * Kiểm thử 0.6 — kho nhạc theo mood (phần thuần): chấm mood (từ khoá + đặc trưng), chọn bài, khớp nhạc vào độ dài video.
  */
 import { describe, expect, it } from 'vitest'
-import { autoPickable, chooseMusicWindow, MOOD_KEYWORDS, MOOD_QUERIES, MOODS, pickTrack, scoreMoods, topMood, type LibTrack, type MusicFeatures, type MusicMood, type MusicWindow } from '@shared/music-mood'
+import { autoPickable, chooseMusicWindow, MOOD_KEYWORDS, MOOD_QUERIES, moodAsked, moodFit, moodOfName, MOODS, musicVolume, DUCK, pickTrack, scoreMoods, topMood, windowLufs, type LibTrack, type MusicFeatures, type MusicMood, type MusicWindow } from '@shared/music-mood'
 
 const MOOD_IDS = MOODS.map((m) => m.id)
 
@@ -111,6 +111,13 @@ describe('scoreMoods', () => {
     for (const n of ['Em của ngày hôm qua.mp3', 'Hai đứa trẻ.mp3', 'Tuổi trẻ.mp3']) for (const m of MOOD_IDS) expect(scoreMoods(null, n)[m]).toBeLessThan(0.5)
   })
 
+  // tên thật trong kho CapCut của người dùng: trước đây «Trailer01», «Legends» và chữ Hán không khớp từ khoá nào
+  it('(0.13) tên dính số, số nhiều, chữ Hán', () => {
+    const top = { 'Cinema Trailer01': 'dramatic', '电子世界-Undercover Ops (Underscore version)': 'dramatic', 'How Legends Are Made': 'epic', '狂野热血激燃摇滚  霸气出场': 'epic', '紧张悬疑': 'dramatic', '剧情搞怪诙谐幽默  The Giraffe Comedy': 'happy', Sunset: 'daily', 'Cute life': 'happy', 'Vacation Vibe': 'daily', 'Funk Music02': 'happy', 'Island Vibes': 'daily', 'my cute puppy': 'happy' }
+    for (const [name, mood] of Object.entries(top)) expect([name, moodOfName(name)]).toEqual([name, mood])
+    for (const name of ['Power Up', 'RESOLVED', 'Cleopatras Crown', 'Cat Purring, Pt. 07']) expect([name, moodOfName(name)]).toEqual([name, null])
+  })
+
   it('không từ khoá: đặc trưng định hình mood', () => {
     const happy = feats({ dur: 120, bpm: 126, energy: 0.8, brightness: 0.8, dynamics: 0.2 })
     const calm = feats({ dur: 120, bpm: 68, energy: 0.22, brightness: 0.2, dynamics: 0.35 })
@@ -171,6 +178,24 @@ describe('pickTrack', () => {
     expect([sa, by, tr('/own.mp3', 'epic')].map(autoPickable)).toEqual([false, true, true])
   })
 
+  it('(0.13) cùng phía hay khác phía: gán tay → tên → thể loại; không dựa vào số đo', () => {
+    expect(moodFit(tr('/a', 'news', { title: 'Cute life' }), 'dramatic')).toBe('no')
+    expect(moodFit(tr('/a', 'happy', { title: 'Cinema Trailer01' }), 'news')).toBe('yes')
+    expect(moodFit(tr('/a', 'happy', { title: 'Cinema Trailer01' }), 'happy')).toBe('no')
+    expect(moodFit(tr('/a', 'epic', { title: 'Power Up' }), 'dramatic')).toBe('maybe')
+    expect(moodFit(tr('/a', 'news', { title: 'Tama', tags: ['Cute'] }), 'dramatic')).toBe('no')
+    expect(moodFit(tr('/a', 'dramatic', { title: 'Happy', manual: true }), 'epic')).toBe('yes')
+  })
+
+  it('(0.13) near: thiếu đúng mood thì lấy bài cùng phía, chưa biết rõ, rồi mới tới bài khác phía; không gọi near thì như cũ', () => {
+    const lib = [tr('/vui', 'happy', { title: 'Happy Day' }), tr('/la', 'review', { title: 'RESOLVED' }), tr('/hung', 'epic', { title: 'Legends' })]
+    expect(pickTrack(lib, 'dramatic', 30)).toBeNull()
+    expect(pickTrack(lib, 'dramatic', 30, { near: true })?.path).toBe('/hung')
+    expect(pickTrack(lib.slice(0, 2), 'dramatic', 30, { near: true })?.path).toBe('/la')
+    expect(pickTrack(lib.slice(0, 1), 'dramatic', 30, { near: true })?.path).toBe('/vui')
+    expect(pickTrack([], 'dramatic', 30, { near: true })).toBeNull()
+  })
+
   it('exclude: tránh bài đã dùng, chỉ dùng lại khi hết bài hợp', () => {
     const lib = [tr('/a.mp3', 'happy'), tr('/b.mp3', 'happy'), tr('/c.mp3', 'calm')]
     for (let seed = 0; seed < 12; seed++) expect(pickTrack(lib, 'happy', 30, { seed, exclude: ['/a.mp3'] })?.path).toBe('/b.mp3')
@@ -191,6 +216,17 @@ describe('pickTrack', () => {
     const loopable = tr('/loop.mp3', 'epic', { durationSec: 20, naturalEnd: false })
     const noBeat = tr('/nobeat.mp3', 'epic', { durationSec: 25, bpm: 0, naturalEnd: false })
     for (let seed = 0; seed < 10; seed++) expect(pickTrack([noBeat, loopable], 'epic', 60, { seed })?.path).toBe('/loop.mp3')
+  })
+})
+
+describe('(0.13) dặn nhạc trong câu lệnh', () => {
+  it('nhận «nhạc … kịch tính / vui / nhẹ»; dặn đừng dùng, «vui lòng», chữ không nói về nhạc thì bỏ qua', () => {
+    expect(moodAsked('Nhịp nhanh, nhạc nền kịch tính như phim')).toBe('dramatic')
+    expect(moodAsked('Dùng nhạc vui tươi, chữ to')).toBe('happy')
+    expect(moodAsked('nhạc nhẹ nhàng thôi')).toBe('calm')
+    expect(moodAsked('nhạc kiểu bản tin')).toBe('news')
+    expect(moodAsked('Nhạc hùng tráng hoặc kịch tính')).toBe('epic')
+    for (const t of ['đừng dùng nhạc vui', 'không lấy nhạc buồn', 'nhạc đừng vui quá', 'nhạc vui lòng để nhỏ', 'video vui vẻ, trẻ trung', 'nhạc to hơn, cảnh vui', '']) expect([t, moodAsked(t)]).toEqual([t, null])
   })
 })
 
@@ -300,5 +336,33 @@ describe('chooseMusicWindow', () => {
     expect(w2.mode).toBe('head')
     expectSane(w2, weak, 30)
     expect(chooseMusicWindow(weak, 0).segments).toHaveLength(0)
+  })
+})
+
+describe('(0.13) độ to nhạc dưới giọng', () => {
+  /** nhạc thật sự nghe thấy lúc có lời (LUFS) */
+  const heard = (music: number, v: number): number => music + 20 * Math.log10(v * DUCK)
+  it('bài thu to hay nhỏ đều nằm dưới giọng một khoảng như nhau; nhạc căng rõ hơn nhạc khác', () => {
+    for (const music of [-8, -12, -16]) {
+      expect(heard(music, musicVolume({ music, voice: -17, mood: 'dramatic' }))).toBeCloseTo(-27, 1)
+      expect(heard(music, musicVolume({ music, voice: -17, mood: 'happy' }))).toBeCloseTo(-30, 1)
+    }
+    expect(heard(-10, musicVolume({ music: -10, voice: -21, mood: 'news' }))).toBeCloseTo(-31, 1)
+    // không đo được giọng → coi như giọng thường; bài quá nhỏ cũng không đẩy quá mức gốc
+    expect(musicVolume({ music: -10, mood: 'news' })).toBe(musicVolume({ music: -10, voice: -17, mood: 'news' }))
+    expect(musicVolume({ music: -40, mood: 'news' })).toBe(1)
+  })
+  it('mẫu để nhạc quá nhỏ thì vẫn nghe được; mẫu để nhạc to thì theo mẫu, có giới hạn', () => {
+    const at = (under: number): number => heard(-10, musicVolume({ music: -10, voice: -17, mood: 'dramatic', under })) + 17
+    expect(at(26)).toBeCloseTo(-10, 1)
+    expect(at(8)).toBeCloseTo(-8, 1)
+    expect(at(2)).toBeCloseTo(-6, 1)
+  })
+  it('đoạn được chọn to hay nhỏ hơn cả bài thì tính theo đúng đoạn đó', () => {
+    const f = feats({ dur: 100, energy: 0.8, loud: (s) => (s < 50 ? 0.6 : 1) })
+    const all = 0.8 * 22 - 30
+    expect(windowLufs(f, [{ in: 0, out: 100 }])).toBeCloseTo(all, 5)
+    expect(windowLufs(f, [{ in: 60, out: 80 }]) - windowLufs(f, [{ in: 10, out: 30 }])).toBeCloseTo(12, 1)
+    expect(windowLufs(f, [])).toBeCloseTo(all, 5)
   })
 })

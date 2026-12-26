@@ -44,6 +44,9 @@ export interface CatalogDeps {
   warn?(message: string): void
 }
 
+/** (0.10) thư mục không có video / ảnh nào dùng được — mẫu Kiến thức / Beauty vẫn dựng tiếp bằng thẻ chữ */
+export class EmptySourceError extends Error {}
+
 export interface Catalog {
   folders: string[]
   clips: ClipInfo[]
@@ -133,7 +136,7 @@ export async function buildCatalog(folders: string[], deps: CatalogDeps): Promis
   const roots = [...new Set(folders.map((f) => resolve(f)))]
   const scans = await Promise.all(roots.map((f) => scanMediaFolderDetailed(f).catch((e: Error) => ({ files: [] as string[], ignored: [{ path: f, reason: e.message.split('\n')[0] }] }))))
   const files = [...new Set(scans.flatMap((s) => s.files))].sort(natural)
-  if (!files.length) throw new Error(`Không thấy video/ảnh nào trong ${roots.map((r) => `"${basename(r)}"`).join(', ')}.`)
+  if (!files.length) throw new EmptySourceError(`Không thấy video/ảnh nào trong ${roots.map((r) => `"${basename(r)}"`).join(', ')}.`)
   say(0.02, `${files.length} file trong source`)
   lap('scan')
 
@@ -141,7 +144,7 @@ export async function buildCatalog(folders: string[], deps: CatalogDeps): Promis
   const idx = await buildMediaIndex({ root: roots[0], files, ignored: scans.flatMap((s) => s.ignored), quick: true }, { probe: deps.probe, signal: deps.signal, onProgress: (p, m) => say(0.02 + p * 0.18, m) })
   const visual = idx.media.filter((m) => (m.kind === 'video' && (m.durationSec ?? 0) >= 0.6) || m.kind === 'image').filter((m) => m.role !== 'music' && m.role !== 'sfx' && m.role !== 'voice' && m.role !== 'logo')
   const audio = idx.media.filter((m) => m.kind === 'audio')
-  if (!visual.length) throw new Error('Source không có video/ảnh dùng được (chỉ có âm thanh hoặc file hỏng).')
+  if (!visual.length) throw new EmptySourceError('Source không có video/ảnh dùng được (chỉ có âm thanh hoặc file hỏng).')
   // B-roll tắt tiếng: file "host" vẫn là hình dùng được
   for (const m of visual) if (m.role === 'host' || m.role === 'unknown' || m.role === 'reference') m.role = m.kind === 'image' ? 'product' : 'broll'
   lap('probe')

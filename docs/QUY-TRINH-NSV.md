@@ -207,7 +207,7 @@ Dùng khi có một thư mục clip / ảnh (**không cần kịch bản**) và 
 | Mục | Điền gì |
 |---|---|
 | **Source** | thư mục chứa video / ảnh |
-| **Số video** | 1–20 bản. Mỗi bản chọn clip và cảnh mở đầu khác nhau |
+| **Số video** | 1–20 video. Mỗi video chọn clip, cảnh mở đầu và nhạc khác nhau. Muốn khác cả lời: chọn «Mỗi video một hook», «Mỗi video một lời thân»; còn ở màn ra lệnh và mẫu Kiến thức, Beauty thì mỗi video tự có một kịch bản, giọng đọc và tít riêng. Từ 2 video thì chọn hoặc ghi được chủ đề cho từng video (Nguyên nhân, Tính năng, Lý do…), AI viết đúng theo đó |
 | **Khung hình, thời lượng** | mặc định 9:16; 15 / 20 / 30 / 45 / 60 giây hoặc tuỳ |
 | **Kiểu chữ** | *Hóng biến* (mặc định): khung tít, chữ tóm ý 2 dòng, phụ đề từng cụm chữ · *Bản tin*: tít chạy theo chữ, chữ dạng thanh tên |
 | **Hook** | lời mở đầu, giọng AI đọc. Chọn giọng + cảm xúc (*Tự động* = theo mood nhạc). Kiểu Hóng biến: thêm **nhãn**, **tít** (trống = Claude viết) và vị trí khung Dưới / Trên |

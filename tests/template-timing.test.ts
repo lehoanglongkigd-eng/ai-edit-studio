@@ -11,7 +11,7 @@ describe('sectionTiming', () => {
     const t = sectionTiming({ hookVoiceSec: 3.2, body: { form: 'music', durationSec: 30 }, cta: { on: true, text: 'Theo dõi kênh để xem tiếp' } })
     expect(t.error).toBeUndefined()
     expect(t.total).toBe(30)
-    expect(t.hook.end).toBeCloseTo(3.55, 2)
+    expect(t.hook.end).toBeCloseTo(3.4, 2)
     expect(t.body.start).toBe(t.hook.end)
     expect(t.cta!.end).toBe(30)
     expect(t.cta!.end - t.cta!.start).toBeCloseTo(ctaLength('Theo dõi kênh để xem tiếp'), 2)

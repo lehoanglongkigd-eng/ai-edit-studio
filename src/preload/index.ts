@@ -2,7 +2,7 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import type { JobState } from '@shared/templates/job'
 import { IPC, type EyeProgress, type MusicDownload, type ProxyEvent, type ProgressEvent, type RasterJob, type SampleProgress,
-  type SampleAssetProgress, type SampleLinkProgress, type StudioApi, type UpdateStatus, type WhisperInstallEvent } from '@shared/ipc'
+  type JobPlanProgress, type SampleAssetProgress, type SampleLinkProgress, type StudioApi, type UpdateStatus, type WhisperInstallEvent } from '@shared/ipc'
 
 const inv =
   <A extends unknown[], R>(ch: string) =>
@@ -179,6 +179,7 @@ const api: StudioApi = {
     hwInfo: inv(IPC.hwInfo),
     cancel: inv(IPC.renderCancel),
     onProgress: sub<ProgressEvent>(IPC.renderProgress),
+    capcut: inv(IPC.capcut),
     reveal: inv(IPC.reveal),
   },
   jobs: {
@@ -190,7 +191,23 @@ const api: StudioApi = {
     scanSource: inv(IPC.jobsScanSource),
     readScript: inv(IPC.jobsReadScript),
     filterSource: inv(IPC.jobsFilterSource),
+    preview: inv(IPC.jobsPreview),
+    cancelPreview: inv(IPC.jobsPreviewCancel),
+    onPreview: sub<JobPlanProgress>(IPC.jobsPreviewProgress),
     readText: inv(IPC.jobsReadText),
+  },
+  phone: {
+    info: inv(IPC.phoneInfo),
+    setOn: inv(IPC.phoneSetOn),
+    renew: inv(IPC.phoneRenew),
+    setFolders: inv(IPC.phoneSetFolders),
+  },
+  capcut: {
+    drafts: inv(IPC.capcutDrafts),
+    styles: inv(IPC.capcutStyles),
+    learn: inv(IPC.capcutLearn),
+    learnVideo: inv(IPC.capcutLearnVideo),
+    removeStyle: inv(IPC.capcutStyleRemove),
   },
   musicLib: {
     list: inv(IPC.musicLibList),

@@ -24,7 +24,8 @@ export function estimateSpeechSec(text: string, rate = 4.2): number {
   return Math.round((syllables(t) / rate + commas * 0.22 + Math.max(0, stops - 1) * 0.38 + 0.25) * 100) / 100
 }
 
-export const HOOK_TAIL = 0.35
+/** (0.12) nghỉ giữa hook và lời thân: 0,35 nghe bị hở */
+export const HOOK_TAIL = 0.2
 export const BODY_VOICE_TAIL = 0.6
 /** ngân sau câu nói cuối của mẫu trước khi vào CTA */
 export const SPEECH_TAIL = 0.25

@@ -2,6 +2,8 @@
  * HỢP ĐỒNG IPC giữa Renderer (UI) ↔ Main (Node/FFmpeg/AI).
  * Renderer chỉ gọi qua `window.studio` (contextBridge) — không có quyền Node trực tiếp.
  */
+import type { PhoneInfo } from './phone'
+import type { CapcutDraftInfo, CapcutLearnRequest, CapcutLearnVideoRequest, CapcutLearnVideoResult, CapcutStyle } from './capcut-style'
 import type { AspectRatio, Asset, AudioFxType, AssetEye, AssetKind, AssetMeta, Clip, ColorAdjust, MusicRights, Project, WordTiming } from './schema/project'
 import type { AppSettings, PublicSettings, SecretName, SettingsUpdate, TtsProvider } from './schema/settings'
 import type { AiHealth } from './ai-health'
@@ -15,7 +17,7 @@ import type { ScriptBrief, ScriptDoc } from './brain/script-doc'
 import type { VoiceAiItem } from './brain/voice-ai'
 import type { SourceScan } from './control'
 import type { LibTrack, MusicMood } from './music-mood'
-import type { JobState, TemplateJobInput } from './templates/job'
+import type { JobPlan, JobState, TemplateJobInput } from './templates/job'
 import type { HookScriptItem } from './templates/hook-script'
 import type { ElevenVoice, TtsKeys, VbeeVoice, VoiceEmotion, VoiceRegion } from './tts-voices'
 import type { VoiceTraits } from './voice-match'
@@ -404,6 +406,8 @@ export interface VoiceOptions {
   keys: TtsKeys
   /** giọng trong Cài đặt AI */
   settings: TtsProvider
+  /** (0.12) giọng CapCut hay dùng (theo các dự án trên máy), nhiều nhất đứng đầu */
+  capcut?: string[]
 }
 
 export interface VoiceManifestInfo {
@@ -473,6 +477,23 @@ export interface FootageRequest {
   durationSec: number
   sceneId?: string
   keywords?: string[]
+}
+
+/** (0.10) Mở trong CapCut: dự án đang mở (`project`), hoặc chỉ file dự án trên máy */
+export interface CapcutRequest {
+  project?: Project
+  file: string | null
+}
+export interface CapcutResult {
+  /** tên dự án trong CapCut */
+  name: string
+  folder: string
+  /** thứ không mang sang được / phông thay thế */
+  notes: string[]
+  /** đã bật CapCut lên */
+  opened: boolean
+  /** CapCut vốn đang mở (không bật lại) */
+  running: boolean
 }
 
 /** Chữ được renderer vẽ sẵn thành PNG (đúng font/tiếng Việt) để FFmpeg ghép */
@@ -700,6 +721,14 @@ export interface SampleResult {
   usedClaude: boolean
   costUsd: number
   warnings: string[]
+  /** (0.11) số đo gộp của các clip: điểm cắt, hoà tan, chớp, tổng giây đã xem */
+  counts?: { cuts: number; dissolves: number; flashes: number; sec: number }
+}
+
+export interface JobPlanProgress {
+  runId: string
+  progress: number
+  message: string
 }
 
 /** tải clip mẫu từ link TikTok / YouTube (yt-dlp) — install = người dùng đã đồng ý cài công cụ tải video */
@@ -976,6 +1005,27 @@ export interface StudioApi {
      * Gửi danh sách bỏ vào `excludeFiles` của job.
      */
     filterSource(folders: string[], hook?: string): Promise<SourceFilterItem[]>
+    /** (0.11) xem trước: app hiểu gì trong source, kịch bản, cảnh cho từng ý — chưa dựng */
+    preview(runId: string, job: TemplateJobInput): Promise<JobPlan>
+    cancelPreview(runId: string): Promise<void>
+    onPreview(cb: (p: JobPlanProgress) => void): () => void
+  }
+  /** (0.10) trang ra lệnh cho điện thoại chung Wi-Fi */
+  phone: {
+    info(): Promise<PhoneInfo>
+    setOn(on: boolean): Promise<PhoneInfo>
+    /** đổi mã ghép → mọi điện thoại phải quét lại */
+    renew(): Promise<PhoneInfo>
+    setFolders(list: string[]): Promise<PhoneInfo>
+  }
+  /** (0.10) «mẫu của tôi»: học phong cách từ dự án CapCut trên máy (chỉ đọc) */
+  capcut: {
+    drafts(): Promise<CapcutDraftInfo[]>
+    styles(): Promise<CapcutStyle[]>
+    learn(r: CapcutLearnRequest): Promise<CapcutStyle>
+    /** (0.11) học từ video — tiến độ qua `ai.onSampleProgress`, huỷ bằng `ai.cancelSample` */
+    learnVideo(r: CapcutLearnVideoRequest): Promise<CapcutLearnVideoResult>
+    removeStyle(id: string): Promise<CapcutStyle[]>
   }
   /** Kho nhạc theo mood */
   musicLib: {
@@ -1041,6 +1091,8 @@ export interface StudioApi {
     hwInfo(): Promise<HwInfo>
     cancel(): Promise<void>
     onProgress(cb: (e: ProgressEvent) => void): () => void
+    /** (0.10) ghi dự án thành dự án CapCut mới (sửa được từng lớp) rồi mở CapCut */
+    capcut(req: CapcutRequest): Promise<CapcutResult>
     reveal(path: string): Promise<void>
   }
   /** chỉ có trong cửa sổ vẽ chữ ẩn (?worker=raster) */
@@ -1136,6 +1188,7 @@ export const IPC = {
   rasterJob: 'raster:job',
   rasterDone: 'raster:done',
   rasterReady: 'raster:ready',
+  capcut: 'render:capcut',
   reveal: 'render:reveal',
   libList: 'lib:list',
   libSave: 'lib:save',
@@ -1198,7 +1251,19 @@ export const IPC = {
   jobsScanSource: 'jobs:scan-source',
   jobsReadScript: 'jobs:read-script',
   jobsFilterSource: 'jobs:filter-source',
+  jobsPreview: 'jobs:preview',
+  jobsPreviewCancel: 'jobs:preview-cancel',
+  jobsPreviewProgress: 'jobs:preview-progress',
   jobsReadText: 'jobs:read-text',
+  phoneInfo: 'phone:info',
+  phoneSetOn: 'phone:set-on',
+  phoneRenew: 'phone:renew',
+  phoneSetFolders: 'phone:set-folders',
+  capcutDrafts: 'capcut:drafts',
+  capcutStyles: 'capcut:styles',
+  capcutLearn: 'capcut:learn',
+  capcutLearnVideo: 'capcut:learn-video',
+  capcutStyleRemove: 'capcut:style-remove',
   musicLibList: 'musiclib:list',
   musicLibSetMood: 'musiclib:set-mood',
   musicLibSave: 'musiclib:save',

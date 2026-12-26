@@ -12,6 +12,7 @@ import type { VoiceEmotion } from '@shared/tts-voices'
 import { buildTts, localWhisper, ttsKeys } from '../../ai/providers/registry'
 import { listSystemVoices } from '../../ai/providers/speech'
 import type { TtsClient } from '../../ai/providers/types'
+import { capcutLibrary } from '../../capcut/host'
 import type { FfmpegBins } from '../../media/ffmpeg'
 import { allowPath } from '../../protocol'
 import { loadSettings, paths, secretSnapshot } from '../../store'
@@ -34,7 +35,9 @@ export function ttsMissingReason(cfg: TtsProvider): string {
     case 'openai-compatible':
       return 'Chưa kết nối được dịch vụ giọng đọc — kiểm tra địa chỉ / API key ở Cài đặt AI.'
     case 'system':
-      return 'Không dùng được giọng của máy.'
+      return 'Máy này không có giọng đọc tiếng Việt — chọn giọng Vbee hoặc giọng CapCut.'
+    case 'capcut':
+      return 'Giọng CapCut chỉ dùng khi dựng bằng Mẫu nhanh.'
   }
 }
 
@@ -56,6 +59,7 @@ export function registerVoiceIpc(h: { bins(): Promise<FfmpegBins>; runs: Map<str
       system,
       keys: ttsKeys(secret),
       settings: settings.providers.tts,
+      capcut: (await capcutLibrary()).voices,
     }
   })
 

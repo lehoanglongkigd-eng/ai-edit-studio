@@ -11,13 +11,15 @@ import { basename, dirname, extname, join, resolve } from 'node:path'
 import { app, ipcMain, shell } from 'electron'
 import { APP_NAME } from '@shared/app'
 import type { ControlHandlers, MusicInfo, SourceScan, VoiceInfo } from '@shared/control'
-import { IPC, type ControlInfo, type ElevenListQuery, type ElevenListResult, type MusicLibInfo, type ProbeResult, type VbeeListResult } from '@shared/ipc'
+import { IPC, type ControlInfo, type ElevenListQuery, type ElevenListResult, type JobPlanProgress, type MusicLibInfo, type ProbeResult, type VbeeListResult } from '@shared/ipc'
+import type { CapcutLearnRequest } from '@shared/capcut-style'
+import type { Project } from '@shared/schema/project'
 import type { BrandKit } from '@shared/library'
 import { MOODS, topMood, type LibTrack, type MusicMood } from '@shared/music-mood'
 import { DEFAULT_DIRECTOR, type TtsProvider } from '@shared/schema/settings'
 import type { TranscriptChunk } from '@shared/brain/media-index'
 import type { JobState, TemplateJobInput } from '@shared/templates/job'
-import { ttsLabel, ttsProblem, VBEE_VOICES, vbeeChild, VIETTEL_VOICES, type ElevenVoice, type VbeeVoice, type VnVoice } from '@shared/tts-voices'
+import { ttsLabel, ttsProblem, viVoices, VBEE_VOICES, vbeeChild, VIETTEL_VOICES, type ElevenVoice, type VbeeVoice, type VnVoice } from '@shared/tts-voices'
 import { isSweet, type VoiceTraits } from '@shared/voice-match'
 import { addSharedVoice, listElevenVoices, listSharedVoices } from '../ai/providers/eleven-voices'
 import { aiOnlySources } from '../ai/fill-missing'
@@ -34,6 +36,7 @@ import { cached, cacheGet, cacheSet } from '../cache'
 import { lookUpright, uprightProject, type UprightCheck } from '../media/upright'
 import { visionBin } from '../resources'
 import { buildServerEntry, claudeCodeCommand, claudeDesktopConfigPath, claudeDesktopEntry, installClaudeDesktop, uninstallClaudeDesktop } from '../control/install'
+import type { PhoneDeps } from '../phone/host'
 import { startControlServer, type ControlServer } from '../control/server'
 import { listLibrary } from '../library'
 import { analyzeMotion, motionDecodePlan, type MotionAnalysis } from '../media/analyze'
@@ -53,6 +56,9 @@ import { allowPath } from '../protocol'
 import { videoPreview } from '../render/preview'
 import { exportHeadless } from '../render/service'
 import { ensureSfx } from '../sfx'
+import { capcutAuto, capcutDrafts, capcutLibrary as scanLibrary, capcutStyles, learnCapcutStyle, removeCapcutStyle, sendToCapcut } from '../capcut/host'
+import { EMPTY_LIBRARY, nearSfx, type CapcutLibrary } from '../capcut/library'
+import { capcutTts, VOICE_MARK } from '../capcut/voice'
 import { addRecent, getSecret, listStyles, loadSettings, paths, safeGetPath, secretSnapshot, updateSettings } from '../store'
 import { speechExcerpt } from './editor'
 import { JobQueue, estimateJobSec } from './runner'
@@ -93,13 +99,24 @@ async function outDir(): Promise<string> {
 let lib: MusicLibInfo | null = null
 let libScan: Promise<MusicLibInfo> | null = null
 
+let ccLib: Promise<CapcutLibrary> | null = null
+/** (0.10) kho CapCut trên máy; người dùng tắt trong Cài đặt → rỗng */
+async function capcutLibrary(refresh = false): Promise<CapcutLibrary> {
+  if ((await loadSettings()).musicLibrary?.capcut === false) return EMPTY_LIBRARY
+  if (refresh) ccLib = null
+  ccLib ??= scanLibrary()
+  return ccLib
+}
+
 export async function musicLibrary(refresh = false): Promise<MusicLibInfo> {
   if (!refresh && lib && Date.now() - lib.scannedAt < 10 * 60_000) return lib
   libScan ??= (async () => {
     const settings = await loadSettings()
     const folders = musicLibraryFolders(settings)
     for (const f of folders) allowPath(f)
-    const tracks = await scanMusicLibrary(await bins(), folders)
+    const cc = await capcutLibrary(refresh)
+    for (const d of new Set([...cc.music, ...cc.sfx].map((m) => dirname(m.path)))) allowPath(d)
+    const tracks = await scanMusicLibrary(await bins(), folders, { extra: cc.music.map((m) => ({ file: m.path, title: m.name, words: m.category, uses: m.uses })) })
     lib = { tracks, byMood: moodCounts(tracks), folders, online: settings.musicLibrary?.online ?? true, scannedAt: Date.now() }
     return lib
   })().finally(() => {
@@ -283,6 +300,24 @@ export async function elevenAdd(v: { ownerId: string; id: string; name: string }
 async function jobTts(voice?: TtsProvider): Promise<{ client: TtsClient; cfg: TtsProvider }> {
   const settings = await loadSettings()
   let cfg = voice ?? settings.providers.tts
+  if (cfg.type === 'capcut') {
+    const lib = await capcutLibrary()
+    const client = capcutTts({
+      bins: await bins(),
+      indexFile: join(paths.userData, 'jobs', 'capcut-voice.json'),
+      favorites: lib.voices,
+      // (0.12) tự bấm tạo giọng; voice '' = người dùng muốn tự bấm
+      auto: capcutAuto(cfg.voice ?? lib.voices[0] ?? ''),
+      ...(cfg.voice ? { want: cfg.voice } : {}),
+      create: (p) => bins().then((b) => sendToCapcut(p, null, b, { rawText: true, mark: VOICE_MARK })),
+    })
+    return { client, cfg }
+  }
+  if (cfg.type === 'system' || cfg.type === 'none') {
+    // (0.10) máy không có giọng tiếng Việt → báo để người dùng chọn Vbee / CapCut, không đọc giọng Anh, không tự chọn thay
+    const problem = ttsProblem(cfg, ttsKeys(await secretSnapshot()), viVoices(await listSystemVoices().catch(() => [])))
+    if (problem) throw new Error(problem)
+  }
   if (cfg.type === 'elevenlabs') {
     const el = cfg
     const shared = sharedSeen.get(el.voiceId)
@@ -495,7 +530,7 @@ async function startQueue(h: TemplateHooks): Promise<JobQueue> {
       online: onlineMusic,
       search: (queries, needSec, mood, signal) => onlineMusic(mood, needSec, signal, queries),
     },
-    sfx: async (id) => ensureSfx(await bins(), id),
+    sfx: async (id) => nearSfx((await capcutLibrary()).sfx, id)?.path ?? ensureSfx(await bins(), id),
     style: async (id) => {
       const styles = await listStyles()
       return styles.find((s) => s.id === id) ?? styles.find((s) => s.id === 'style_news_explainer') ?? styles[0]
@@ -523,6 +558,8 @@ async function startQueue(h: TemplateHooks): Promise<JobQueue> {
       return { path: res.path, warnings: res.warnings, redrawn: res.redrawn, ...(res.imageUsd != null ? { imageUsd: res.imageUsd } : {}), ...(res.imageTokens ? { imageTokens: res.imageTokens } : {}) }
     },
     addRecent,
+    capcutStyle: async (id) => (await capcutStyles()).find((s) => s.id === id) ?? null,
+    ...(process.platform === 'win32' ? { capcut: async (project: Project, file: string) => sendToCapcut(project, file, await bins()) } : {}),
     // clip quay nghiêng (máy ghi sai hướng) → xoay thẳng trên timeline; kiểm tra có cache theo file, chỉ trên macOS
     upright: async (project, projectDir) => {
       const bin = visionBin()
@@ -551,8 +588,18 @@ async function startQueue(h: TemplateHooks): Promise<JobQueue> {
   return queue
 }
 
+/** (0.10) đường nhận lệnh từ điện thoại */
+export const phoneDeps = (log?: (m: string) => void): PhoneDeps => ({ submit, list: async (n) => (await q()).list(n), cancel: async (id) => (await q()).cancel(id), log })
+
+/** (0.13) thư mục đổi tên / chuyển chỗ / ổ đĩa chưa cắm: báo ngay lúc bấm, đừng lặng lẽ dựng ra video toàn thẻ chữ */
+function checkFolders(job: TemplateJobInput): void {
+  const all = Array.isArray(job?.sourceFolders) ? job.sourceFolders : []
+  if (all.length && !all.some((f) => existsSync(f))) throw new Error(`Không thấy thư mục source ${all.map((f) => `«${f}»`).join(', ')}. Có thể đã đổi tên, chuyển chỗ hoặc ổ đĩa chưa cắm. Bạn chọn lại thư mục nhé.`)
+}
+
 async function submit(input: TemplateJobInput): Promise<JobState> {
   hooks?.touch?.()
+  checkFolders(input)
   return (await q()).submit(input)
 }
 
@@ -562,8 +609,8 @@ const handlers: ControlHandlers = {
   async status() {
     const [settings, secret, info] = await Promise.all([loadSettings(), secretSnapshot(), musicLibrary().catch(() => null)])
     const tts = settings.providers.tts
-    const system = tts.type === 'system' ? await listSystemVoices().catch(() => []) : []
-    const problem = ttsProblem(tts, ttsKeys(secret), system.length || 1)
+    const vi = tts.type === 'system' ? viVoices(await listSystemVoices().catch(() => [])) : 1
+    const problem = ttsProblem(tts, ttsKeys(secret), vi)
     return {
       app: APP_NAME,
       version: app.getVersion(),
@@ -571,6 +618,7 @@ const handlers: ControlHandlers = {
       speech: settings.providers.asr.type === 'whisper-cpp' && !!settings.providers.asr.binaryPath && !!settings.providers.asr.modelPath,
       tts: { engine: tts.type, voice: ttsLabel(tts), ok: !problem, ...(problem ? { problem } : {}) },
       music: { tracks: info?.tracks.length ?? 0, byMood: info?.byMood ?? (Object.fromEntries(MOODS.map((m) => [m.id, 0])) as Record<MusicMood, number>), online: settings.musicLibrary?.online ?? true },
+      capcutStyles: (await capcutStyles().catch(() => [])).map((x) => ({ id: x.id, name: x.name, kind: x.kind })),
       jobs: (await q()).busy,
       outDir: await outDir(),
     }
@@ -715,6 +763,19 @@ export function registerTemplateIpc(): void {
     if (!fs.length) return []
     return (await q()).filterSource(fs, typeof hook === 'string' ? hook : undefined)
   })
+  const previews = new Map<string, AbortController>()
+  ipcMain.handle(IPC.jobsPreview, async (e, runId: string, job: TemplateJobInput) => {
+    checkFolders(job)
+    const ctrl = new AbortController()
+    const id = String(runId)
+    previews.set(id, ctrl)
+    try {
+      return await (await q()).preview(job, { signal: ctrl.signal, say: (progress, message) => void (e.sender.isDestroyed() || e.sender.send(IPC.jobsPreviewProgress, { runId: id, progress, message } satisfies JobPlanProgress)) })
+    } finally {
+      previews.delete(id)
+    }
+  })
+  ipcMain.handle(IPC.jobsPreviewCancel, (_e, runId: string) => void previews.get(String(runId))?.abort())
   ipcMain.handle(IPC.voiceElevenList, (_e, q: ElevenListQuery) => elevenList(q ?? {}))
   ipcMain.handle(IPC.voiceVbeeList, (_e, q?: { refresh?: boolean }) => vbeeList(q ?? {}))
   ipcMain.handle(IPC.voiceDemo, (_e, url: string) => voiceDemo(String(url)))
@@ -751,6 +812,12 @@ export function registerTemplateIpc(): void {
       lib.byMood = moodCounts(lib.tracks)
     }
   })
+  ipcMain.handle(IPC.capcutDrafts, () => capcutDrafts())
+  ipcMain.handle(IPC.capcutStyles, () => capcutStyles())
+  ipcMain.handle(IPC.capcutLearn, (_e, r: CapcutLearnRequest) =>
+    learnCapcutStyle({ drafts: (Array.isArray(r?.drafts) ? r.drafts : []).map(String), name: String(r?.name ?? ''), kind: r?.kind === 'beauty' ? 'beauty' : 'knowledge' }),
+  )
+  ipcMain.handle(IPC.capcutStyleRemove, (_e, id: string) => removeCapcutStyle(String(id)))
   ipcMain.handle(IPC.controlInfo, () => controlInfo())
   ipcMain.handle(IPC.controlSetEnabled, async (_e, on: boolean) => {
     await updateSettings({ settings: { ...(await loadSettings()), control: { enabled: !!on } } })

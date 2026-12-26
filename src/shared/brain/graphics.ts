@@ -13,6 +13,7 @@ import { createTextClip, defaultTextStyle } from '../timeline/factory'
 import { formatVnd } from '../timeline/render-model'
 import type { Graphic } from './edl'
 import { commonSafe } from '../safe-zones'
+import { balanceLines } from '../subtitles'
 import { NO_STROKE } from './text-presets'
 
 export { formatVnd }
@@ -127,8 +128,13 @@ function style(ar: AspectRatio, kind: TextKind, patch: Partial<TextStyle>): Text
   return out
 }
 
+/** (0.10) màu viền chữ của mẫu Kiến thức (tím than) / Beauty (nâu hồng) — đủ tương phản trên cả nền sáng */
+export const POINT_INK = { knowledge: '#2A2438', beauty: '#4A2630' } as const
+
 /** màu cố định của box tin tức (theo mẫu kênh tin nóng — không đổi theo Brand kit để giữ đúng kiểu) */
 export const NEWSBOX = { red: '#E3121B', ink: '#111111', paper: '#FFFFFF' } as const
+/** (0.13) cùng kiểu hộp, tông dịu cho Beauty */
+export const NEWSBOX_SOFT = { red: '#B4475C', ink: '#4A2630', paper: '#FFFFFF' } as const
 
 /**
  * Vị trí «Dưới» của box tin tức khung dọc — đúng chỗ người dùng đã kéo tay và chốt (0.9.1): tâm hộp tít 0,751 chiều cao,
@@ -145,6 +151,18 @@ export function fitNewsbox(text: string, ar: AspectRatio, maxLines = 4): { fontS
   // biên an toàn 4%: ước lượng hụt → bộ vẽ xuống thêm dòng → hộp cao hơn dự tính → nhãn đè chữ dòng đầu
   const innerW = ((v ? 0.8 : 0.56) * (v ? 1080 : 1920) - 2 * (v ? 34 : 30)) * 0.96
   return fitText(text, innerW, v ? 92 : 80, v ? 46 : 40, maxLines)
+}
+
+/**
+ * (0.13) hộp nhỏ cho tít từng ý: to nhất mà ≤ 2 dòng (dọc 66 → 44). Suýt vừa một dòng thì thu nhẹ cho gọn một dòng: tính hai
+ * dòng mà vẽ thật chỉ một thì hộp thấp đi, nhãn hở khỏi mép hộp (Montserrat đen thật rộng hơn ước lượng 1–7%).
+ */
+export function fitPointBox(text: string, ar: AspectRatio): { fontSize: number; lines: number } {
+  const v = ar === '9:16'
+  const big = v ? 66 : 60
+  const innerW = ((v ? 0.8 : 0.56) * (v ? 1080 : 1920) - 2 * 26) * 0.96
+  const one = fitText(text, innerW, big, big - 6, 1)
+  return one.lines === 1 ? one : fitText(text, innerW, big, v ? 44 : 40, 2)
 }
 
 /**
@@ -301,6 +319,8 @@ export function graphicLabel(g: Graphic): string {
       return `Box tin tức${g.kicker ? ` ${g.kicker.trim()}` : ''} "${short(g.headline)}"`
     case 'punch':
       return `Chữ "${short([g.line1, g.line2].filter(Boolean).join(' / '))}"`
+    case 'pointcard':
+      return `Ý${g.label ? ` ${g.label.trim()}` : ''} "${short(g.title)}"`
   }
 }
 
@@ -585,46 +605,50 @@ export function buildGraphic(g: Graphic, ctx: GraphicContext): TextClip[] {
       const headline = g.headline.trim()
       const kicker = g.kicker?.trim()
       const v = ar === '9:16'
-      const fit = fitNewsbox(headline, ar)
-      const pad = v ? 34 : 30
+      // (0.13) `compact` = hộp nhỏ của từng ý: cùng kiểu, nét và bóng mảnh theo cỡ chữ
+      const small = g.compact === true
+      const C = g.tone === 'soft' ? NEWSBOX_SOFT : NEWSBOX
+      const fit = small ? fitPointBox(headline, ar) : fitNewsbox(headline, ar)
+      const pad = small ? 26 : v ? 34 : 30
       const head = style(ar, 'caption', {
         fontFamily: L.head,
         fontWeight: 900,
         fontSize: fit.fontSize,
-        lineHeight: 1.1,
+        // hộp nhỏ: dòng thưa hơn chút cho nhãn đè mép trên không chạm dấu của dòng đầu
+        lineHeight: small ? 1.2 : 1.1,
         uppercase: true,
         align: 'center',
-        color: NEWSBOX.red,
-        stroke: { color: NEWSBOX.paper, width: 3 },
+        color: C.red,
+        stroke: { color: C.paper, width: small ? 2 : 3 },
         shadow: undefined,
         maxWidth: v ? 0.8 : 0.56,
         // khoá đúng số dòng đã dàn: chữ vẽ thật dài hơn ước lượng thì thu cỡ, hộp không cao thêm → nhãn không đè chữ
         maxLines: fit.lines,
-        background: { color: NEWSBOX.paper, padding: pad, radius: 28, border: { color: NEWSBOX.ink, width: 8 }, shadow: { color: NEWSBOX.red, blur: 0, offsetX: 14, offsetY: 14 } },
+        background: { color: C.paper, padding: pad, radius: small ? 22 : 28, border: { color: C.ink, width: small ? 6 : 8 }, shadow: { color: C.red, blur: 0, offsetX: small ? 10 : 14, offsetY: small ? 10 : 14 } },
       })
       const kick = style(ar, 'caption', {
         fontFamily: L.head,
         fontWeight: 900,
-        fontSize: v ? 50 : 42,
+        fontSize: small ? 38 : v ? 50 : 42,
         lineHeight: 1.05,
         uppercase: true,
         letterSpacing: 1,
         align: 'center',
-        color: NEWSBOX.red,
+        color: C.red,
         stroke: NO_STROKE,
         shadow: undefined,
         maxWidth: v ? 0.64 : 0.44,
-        background: { color: NEWSBOX.paper, padding: 14, radius: 14, border: { color: NEWSBOX.ink, width: 5 }, shadow: { color: NEWSBOX.red, blur: 0, offsetX: 7, offsetY: 7 } },
+        background: { color: C.paper, padding: small ? 11 : 14, radius: small ? 12 : 14, border: { color: C.ink, width: small ? 4 : 5 }, shadow: { color: C.red, blur: 0, offsetX: small ? 5 : 7, offsetY: small ? 5 : 7 } },
       })
-      const hH = fit.fontSize * 1.1 * fit.lines + pad * 2 + 8
+      const hH = fit.fontSize * (small ? 1.2 : 1.1) * fit.lines + pad * 2 + (small ? 6 : 8)
       const kH = kicker ? blockH(kick) : 0
-      const overlap = kicker ? Math.round(Math.min(kH * 0.45, pad * 0.8)) : 0
+      const overlap = kicker ? Math.round(Math.min(kH * 0.45, pad * (small ? 0.6 : 0.8))) : 0
       // tâm cả cụm theo ô, rồi kéo vào khung an toàn chung (TikTok / Shorts / Reels / FB cùng không che)
       const safe = commonSafe(ar)
       const total = dy(ar, kH - overlap + hH + 14)
       const top0 = Math.min(Math.max(y0 - total / 2, safe.y + 0.005), safe.y + safe.h - total - 0.005)
       // «Dưới» khung dọc: chỗ cố định người dùng đã chốt, nhãn nổi trên mép hộp
-      const fixed = v && ctx.slot === 'lower'
+      const fixed = v && ctx.slot === 'lower' && !small
       const headY = fixed ? NEWSBOX_LOWER.head : top0 + dy(ar, kH - overlap + hH / 2)
       const kickY = fixed ? headY - dy(ar, hH / 2 + NEWSBOX_LOWER.kickAbovePx) : top0 + dy(ar, kH / 2)
       // hộp trước, nhãn sau → nhãn vẽ đè lên viền hộp
@@ -661,6 +685,47 @@ export function buildGraphic(g: Graphic, ctx: GraphicContext): TextClip[] {
       const rows = [{ key: 'l1' as const, text: l1 }, ...(l2 ? [{ key: 'l2' as const, text: l2 }] : [])].filter((r) => r.text)
       const ys = stack(ar, y0, rows.map((r) => blockH(st[r.key], estLines(ar, r.text, st[r.key]))), 4)
       rows.forEach((r, i) => parts.push({ text: r.text, kind: 'title', style: st[r.key], y: ys[i], delay: r.key === 'l2' ? sec(0.15) : 0, animIn: POP() }))
+      break
+    }
+    case 'pointcard': {
+      // (0.10) theo kiểu chữ người dùng hay dựng trong CapCut: gọn, đậm, ở phía trên. Tít mở đầu + nhãn màu thương hiệu viền
+      // trắng; tít từng ý trắng, viền mảnh (Kiến thức) mảnh hơn nữa (Beauty) để không chìm trên nền sáng
+      const v = ar === '9:16'
+      const beauty = g.tone === 'beauty'
+      const ink = POINT_INK[g.tone]
+      const title = g.title.trim()
+      const label = g.label?.trim()
+      const innerW = (v ? 0.86 * 1080 : 0.62 * 1920) * 0.92
+      const hot = ctx.brand?.primary ?? (beauty ? '#C2475F' : '#EC1D1D')
+      const fit = fitText(title, innerW, v ? (g.hook ? 92 : 80) : 76, v ? 54 : 48, 2)
+      const shown = fit.lines > 1 ? balanceLines(title, Math.max(8, Math.ceil(title.length * 0.6)), 2) : title
+      const st = {
+        label: style(ar, 'caption', {
+          fontFamily: L.head,
+          fontWeight: beauty ? 800 : L.headW,
+          fontSize: beauty ? 44 : 62,
+          lineHeight: 1.1,
+          uppercase: true,
+          color: beauty ? L.onPrimary : hot,
+          stroke: beauty ? NO_STROKE : { color: '#FFFFFF', width: 8 },
+          shadow: beauty ? undefined : SOFT_SHADOW,
+          ...(beauty ? { background: { color: ctx.brand?.primary ?? '#D4848F', padding: 16, radius: 40 } } : {}),
+        }),
+        title: style(ar, 'title', {
+          fontFamily: L.head,
+          fontWeight: beauty ? 800 : L.headW,
+          fontSize: fit.fontSize,
+          lineHeight: 1.12,
+          maxLines: Math.max(1, Math.min(3, fit.lines)),
+          uppercase: !beauty,
+          color: g.hook ? hot : '#FFFFFF',
+          stroke: g.hook ? { color: '#FFFFFF', width: 9 } : { color: ink, width: beauty ? 5 : 6 },
+          shadow: SOFT_SHADOW,
+        }),
+      }
+      const rows = [...(label ? [{ key: 'label' as const, text: label }] : []), { key: 'title' as const, text: shown }]
+      const ys = stack(ar, y0, rows.map((r) => blockH(st[r.key], r.key === 'title' ? fit.lines : 1)), beauty ? 18 : 6)
+      rows.forEach((r, i) => parts.push({ text: r.text, kind: r.key === 'title' ? 'title' : 'caption', style: st[r.key], y: ys[i], delay: r.key === 'title' && label ? sec(0.1) : 0, animIn: POP() }))
       break
     }
     case 'endcard': {

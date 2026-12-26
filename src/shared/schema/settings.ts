@@ -41,6 +41,8 @@ export const TtsProviderSchema = z.discriminatedUnion('type', [
   }),
   /** Viettel AI TTS — 16 giọng Việt (hn-phuongtrang, hcm-diemmy…); speed 0.8..1.2 */
   z.object({ type: z.literal('viettel'), voice: z.string(), speed: z.number().min(0.8).max(1.2) }),
+  /** (0.10) giọng của CapCut, app lấy file về (chỉ dùng ở Mẫu nhanh). (0.12) voice = tên giọng để app tự bấm; bỏ trống = giọng hay dùng nhất; '' = người dùng tự bấm trong CapCut */
+  z.object({ type: z.literal('capcut'), voice: z.string().max(80).optional() }),
 ])
 
 /** AI thị giác: mô tả nội dung media để khớp hình theo ngữ nghĩa */
@@ -141,7 +143,14 @@ export const AppSettingsSchema = z.object({
     })
     .optional(),
   /** Kho nhạc theo mood (Mẫu nhanh): thư mục nhạc thêm ngoài kho của app; online = mood thiếu bài thì tìm nhạc cho phép dùng thương mại */
-  musicLibrary: z.object({ folders: z.array(z.string()), online: z.boolean() }).optional(),
+  musicLibrary: z
+    .object({
+      folders: z.array(z.string()),
+      online: z.boolean(),
+      /** (0.10) dùng nhạc + tiếng động trong kho CapCut trên máy (mặc định bật) */
+      capcut: z.boolean().optional(),
+    })
+    .optional(),
   /** Cổng cho Claude (MCP): cho phép Claude Desktop / Claude Code ra lệnh dựng video */
   control: z.object({ enabled: z.boolean() }).optional(),
   /** Mẫu nhanh: thư mục xuất video mặc định (bỏ trống = ~/Movies/NSV Edit) */
