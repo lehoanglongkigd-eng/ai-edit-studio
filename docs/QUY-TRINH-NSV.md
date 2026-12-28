@@ -20,8 +20,8 @@ Muốn đọc lời trước thì bấm **Xem kịch bản**. Sửa được t�
 
 | Dạng | Hợp với | Bạn cần đưa |
 |---|---|---|
-| **Đọc lời** | chia sẻ kiến thức, tin nóng, giới thiệu sản phẩm | thư mục clip, chủ đề (hoặc bài tự viết), giọng đọc |
-| **Nhạc và chữ** | clip beauty quay đẹp, không cần nói | thư mục clip, video giới thiệu gì (hoặc tự ghi từng dòng chữ) |
+| **Có giọng đọc** | chia sẻ kiến thức, tin nóng, giới thiệu sản phẩm | thư mục clip, chủ đề (hoặc bài tự viết), giọng đọc |
+| **Chỉ nhạc và chữ** | clip beauty quay đẹp, không cần nói (video ra KHÔNG có giọng đọc) | thư mục clip, video giới thiệu gì (hoặc tự ghi từng dòng chữ) |
 | **Cắt livestream** | lấy nội dung từ phiên live, buổi quay dài có người nói | file video live, muốn lấy đoạn nói về gì (để trống thì app tự chọn) |
 
 ### Nhiều video một lượt

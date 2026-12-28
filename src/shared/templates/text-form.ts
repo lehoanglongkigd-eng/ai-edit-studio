@@ -13,6 +13,9 @@ export const LINES_MAX = 12
 /** nhạc ngân thêm sau câu cuối */
 export const TEXT_TAIL = 0.8
 
+/** ép nhanh nhất chừng này phần thời gian thường, nhanh hơn nữa là đọc không kịp */
+const SQUEEZE = 0.85
+
 const words = (s: string): number => s.split(/\s+/).filter(Boolean).length
 const clamp = (v: number, a: number, b: number): number => Math.max(a, Math.min(b, v))
 
@@ -30,7 +33,7 @@ export const textSec = (s: { hook: string; points: { label?: string; title: stri
 export function textSpans(lines: string[], o: { sec?: number; beats?: number[]; downbeats?: number[] } = {}): { spans: Span[]; total: number } {
   const r3 = (v: number): number => Math.round(v * 1000) / 1000
   const need = lines.map(lineSec)
-  const k = o.sec ? clamp((o.sec - TEXT_TAIL) / need.reduce((a, b) => a + b, 0), 0.85, 1.6) : 1
+  const k = o.sec ? clamp((o.sec - TEXT_TAIL) / need.reduce((a, b) => a + b, 0), SQUEEZE, 1.6) : 1
   const starts = [0]
   let want = 0
   need.slice(0, -1).forEach((n) => {
@@ -53,8 +56,18 @@ export function textTiming(lines: string[], o: Parameters<typeof textSpans>[1] =
   return { spans, hook: spans[0], body: { start: spans[0].end, end: total }, cta: null, total, narration: null, warnings: [] }
 }
 
-/** video dài `sec` giây thì nên có mấy câu ở giữa (câu trung bình 6 chữ) */
-export const linesIn = (sec: number): number => Math.round(clamp((sec - TEXT_TAIL - lineSec('a b c d e f g') * 2) / lineSec('a b c d e f'), 2, LINES_MAX))
+/** (0.17.1) câu Claude viết thường dài chừng này chữ; bản trước tính 6 chữ nên video đặt 20 giây ra 26 */
+const USUAL = 7
+const USUAL_SEC = 0.9 + 0.32 * USUAL
+/** video dài `sec` giây thì nên có mấy câu ở giữa */
+export const linesIn = (sec: number): number => Math.round(clamp((sec - TEXT_TAIL) / USUAL_SEC - 2, 2, LINES_MAX))
+/** (0.17.1) cả bài nên dài chừng mấy chữ, kể cả câu mở đầu và câu kết */
+export function wordsFor(sec: number): number {
+  const n = linesIn(sec) + 2
+  return Math.round(clamp((sec - TEXT_TAIL - 0.9 * n) / 0.32, 5 * n, 8 * n))
+}
+/** (0.17.1) ép nhanh nhất có thể mà vẫn dài quá số giây đã đặt → phải viết gọn lại */
+export const tooLong = (s: Parameters<typeof textSec>[0], sec: number): boolean => (textSec(s) - TEXT_TAIL) * SQUEEZE + TEXT_TAIL > sec * 1.08
 
 /** câu quá dài → tách ở dấu câu gần giữa nhất, không có thì ở chỗ hết từ */
 export function splitLine(text: string, max = LINE_MAX): string[] {

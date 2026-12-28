@@ -15,6 +15,9 @@ export const SECS = [20, 30, 40, 60, 90]
 /** (0.17) các độ dài chọn nhanh; video chỉ có nhạc và chữ thường ngắn hơn */
 export const secsOf = (form: VideoForm): number[] => (form === 'text' ? [15, 20, 30, 40, 60] : SECS)
 
+/** độ dài khi người dùng không đặt: dạng chỉ có chữ thường ngắn hơn */
+export const USUAL_SEC: Record<VideoForm, number> = { voice: 40, text: 20, live: 40 }
+
 export interface CommandDraft {
   folders: string[]
   /** 'knowledge' | 'beauty' | 'news' hoặc mã «mẫu của tôi» (cc_…) */
@@ -102,6 +105,21 @@ export function withPick(d: CommandDraft, pick: string, styles: CapcutStyle[]): 
   return { ...d, pick, mode: form(pick) ?? (form(d.pick) === d.mode ? 'voice' : d.mode), stickers: d.stickers === stick(d.pick) ? stick(pick) : d.stickers }
 }
 
+/**
+ * (0.17.1) đang để dạng chỉ nhạc và chữ mà lời dặn lại nói tới giọng đọc («chữ gas đọc thành ga», «giọng nữ miền Nam»): phải hỏi lại, đừng lẳng lặng
+ * dựng ra clip không giọng. «giọng văn», «giọng điệu» là cách viết nên không tính; «không cần giọng đọc» cũng không
+ */
+const VOICE_WORDS = /giọng (?:đọc|nói|nam|nữ|miền|bắc|trung|trẻ|trầm|ấm|người|capcut|vbee)|lồng tiếng|thuyết minh|phát âm|voice|đọc (?:thành|là|chậm|nhanh|rõ|to|diễn cảm)/i
+const NO_VOICE = /(?:không|khỏi|đừng|bỏ|tắt)\s+(?:cần |có |dùng |thêm |lấy |phải )*(?:giọng|lồng tiếng|thuyết minh|voice|ai đọc|đọc)/i
+export function wantsVoice(d: CommandDraft, to: CommandTarget): boolean {
+  if (d.mode !== 'text' || to.kind === 'news' || writerOf(d) === 'own') return false
+  const said = `${d.topic}\n${d.text}`.normalize('NFC')
+  return VOICE_WORDS.test(said) && !NO_VOICE.test(said)
+}
+
+/** (0.17.1) lấy lại lượt chỉ có nhạc và chữ để dựng cho có giọng đọc: đang ở độ dài quen của dạng chữ thì về độ dài quen của dạng có giọng */
+export const withVoice = (d: CommandDraft): CommandDraft => ({ ...d, mode: 'voice', sec: d.sec === USUAL_SEC.text ? null : d.sec })
+
 /** (0.17) ai viết phần lời, phần chữ: cắt livestream thì luôn là AI chọn, dù ô «Tự viết» đang bật ở dạng khác */
 export const writerOf = (d: CommandDraft): CommandDraft['script'] => (d.mode === 'live' ? 'ai' : d.script)
 
@@ -129,7 +147,7 @@ export function sizeOf(d: CommandDraft, kind: CommandTarget['kind']): { sec: num
   const mine = writerOf(d) === 'own'
   const text = d.mode === 'text' && kind !== 'news'
   const said = readCommand(mine ? d.text : kind === 'news' ? (d.topic.trim() ? d.text : '') : `${d.topic}\n${d.text}`)
-  const usual = text ? 20 : 40
+  const usual = USUAL_SEC[kind === 'news' ? 'voice' : d.mode]
   if (mine) {
     const own = ownScripts(d)
     return { sec: own.length ? Math.min(120, Math.max(15, Math.max(...own.map((s) => (text ? textSec(s) : scriptSec(s, d.voice)))))) : (d.sec ?? usual), count: own.length > 1 ? own.length : (d.count ?? said.count ?? 1) }

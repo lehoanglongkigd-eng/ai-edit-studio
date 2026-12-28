@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react'
 import type { CoverLook } from '@shared/command'
 import { formOfJob, type JobState } from '@shared/templates/job'
 import { jobHead, leftCount, needCopy, stepAt, stepNames, videoAt, videoLine, videoPart, videoTitle } from '@shared/templates/progress'
+import { FORM_SAY, VOICE_SAY } from '@shared/templates/say'
 import { api, cleanError } from '../../api'
 import { editor } from '../../store/editor'
 import { isActive } from '../../store/jobs'
@@ -66,7 +67,7 @@ function Need({ job }: { job: JobState }) {
   )
 }
 
-export function JobSheet({ job, cover, files, onNew, onAgain, onEdit }: { job: JobState; /** kiểu chữ của lệnh này */ cover: CoverLook; /** source đã quét, dùng khi app chưa kịp xem source */ files: SourceFile[]; /** soạn lượt khác */ onNew(): void; /** dựng lại đúng lệnh này */ onAgain(): Promise<void>; /** lấy lệnh ra sửa; bỏ trống = lệnh không lấy lại được */ onEdit?(): void }) {
+export function JobSheet({ job, cover, files, onNew, onAgain, onEdit, onVoice }: { job: JobState; /** kiểu chữ của lệnh này */ cover: CoverLook; /** source đã quét, dùng khi app chưa kịp xem source */ files: SourceFile[]; /** soạn lượt khác */ onNew(): void; /** dựng lại đúng lệnh này */ onAgain(): Promise<void>; /** lấy lệnh ra sửa; bỏ trống = lệnh không lấy lại được */ onEdit?(): void; /** (0.17.1) lượt không có giọng: lấy lệnh ra cho có giọng đọc */ onVoice?(): void }) {
   const [open, setOpen] = useState<number | null>(null)
   const [sending, setSending] = useState(false)
   const act = isActive(job)
@@ -101,6 +102,16 @@ export function JobSheet({ job, cover, files, onNew, onAgain, onEdit }: { job: J
         </div>
       </header>
       <div className="body">
+        {form === 'text' && (
+          <p className="quiet">
+            {FORM_SAY.text.quiet}
+            {!act && onVoice && (
+              <button type="button" className="link" onClick={onVoice}>
+                {VOICE_SAY.again}
+              </button>
+            )}
+          </p>
+        )}
         {job.need && <Need job={job} />}
         {act && (
           <ol className="steps" aria-label="Các bước">
@@ -141,7 +152,7 @@ export function JobSheet({ job, cover, files, onNew, onAgain, onEdit }: { job: J
                     <b>{title}</b>
                     {more && (
                       <button type="button" className="link" aria-expanded={open === i} onClick={toggle}>
-                        {open === i ? 'Gấp lại' : 'Đọc lời'}
+                        {open === i ? 'Gấp lại' : form === 'text' ? 'Đọc chữ' : 'Đọc lời'}
                       </button>
                     )}
                   </div>

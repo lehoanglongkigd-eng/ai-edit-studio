@@ -585,6 +585,13 @@ export function compileEdl(input: CompileInput): CompileResult {
     }
   }
   main.clips.sort((x, y) => x.start - y.start)
+  // (0.17.1) tiếng ngân dài ở câu cuối (chuông, tiếng nện) kéo cả video dài hơn hình nên đuôi video đen → tiếng cũng hết đúng lúc hết hình, nhỏ dần
+  sfxTrack.clips = sfxTrack.clips.filter((c) => total - c.start >= sec(0.05))
+  for (const c of sfxTrack.clips) {
+    if (c.type !== 'audio' || clipEnd(c) <= total) continue
+    c.duration = total - c.start
+    c.fadeOut = Math.min(sec(0.35), Math.round(c.duration / 2))
+  }
 
   // ───────── 4. Mặt người theo thời gian (để chữ né mặt) ─────────
   const assetById = new Map(project.assets.map((a) => [a.id, a]))

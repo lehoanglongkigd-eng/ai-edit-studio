@@ -363,6 +363,17 @@ describe('ghi chú khi dựng', () => {
     expect(cleanDirectives(reply as Parameters<typeof cleanDirectives>[0], inp({ wantHook: false })).hook).toBeUndefined()
   })
 
+  it('(0.17.1) «chưa tự làm được» chỉ còn việc thật: lời đã viết đúng chữ, hay chuyện nội bộ của app thì không báo', () => {
+    const todo = ["Đọc chữ 'gas' thành 'ga' trong voice AI (kiểm tra phát âm)", 'Ghi chú «kịch tính và gây cấn» không có nhịp cụ thể nên giữ normal; muốn mạnh hơn thì chỉnh pace/fx tay', 'Đổi phông chữ']
+    const r = { ...reply, todo } as Parameters<typeof cleanDirectives>[0]
+    const said = { bodyForm: 'voice' as const, bodyText: 'Rò rỉ ga trong bếp kín là rất nguy hiểm', scripted: true }
+    expect(cleanDirectives(r, inp(said)).todo).toEqual(['Đổi phông chữ'])
+    // lời còn chữ đó, hoặc lời do người dùng tự viết, thì vẫn phải nhắc
+    expect(cleanDirectives(r, inp({ ...said, bodyText: 'Bình gas mini nổ' })).todo).toHaveLength(2)
+    expect(cleanDirectives(r, inp({ ...said, scripted: undefined })).todo).toHaveLength(2)
+    expect(directPrompt(inp(said))).toMatch(/coi như xong, KHÔNG liệt kê/)
+  })
+
   it('(0.9.4) cảnh AI (tốn phí) CHỈ khi ghi chú yêu cầu chèn / tạo cảnh — Claude tự đề xuất cũng bỏ', () => {
     const r = reply as Parameters<typeof cleanDirectives>[0]
     // ghi chú thử thật: lời đọc nói «nổ bình ga», không có clip nổ, ghi chú không nhắc chèn cảnh → không tạo

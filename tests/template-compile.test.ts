@@ -112,6 +112,24 @@ describe('trình dựng — trường EDL của Mẫu nhanh', () => {
     expect(byName('cine-hit').start).toBe(ctaStart)
   })
 
+  it('(0.17.1) tiếng ngân dài ở câu cuối hết đúng lúc hết hình, nhỏ dần: đuôi video không đen', async () => {
+    const w = await makeWorld()
+    const sfx = new Map([
+      ['hit', sfxAsset('hit', 0.6)],
+      ['riser', sfxAsset('riser', 2)],
+      // chuông thật trong kho CapCut ngân tới sáu giây, câu chốt chỉ còn ba giây
+      ['cine-hit', sfxAsset('cine-hit', 6)],
+    ])
+    const r = compileEdl({ edl: templateEdl(), spec: w.spec, index: w.index, style: w.style, runId: 't', projectName: 'T', sfx })
+    const clips = r.project.tracks.find((t) => t.role === 'sfx')!.clips as AudioClip[]
+    const bell = clips.find((c) => c.assetId === sfx.get('cine-hit')!.id)!
+    expect(S(clipEnd(bell))).toBeCloseTo(27, 3)
+    expect(bell.fadeOut).toBeGreaterThan(200_000)
+    expect(S(Math.max(...r.project.tracks.flatMap((t) => t.clips.map(clipEnd))))).toBeCloseTo(27, 1)
+    // tiếng nào vốn đã gọn trong video thì để nguyên
+    expect(clips.find((c) => c.assetId === sfx.get('hit')!.id)).toMatchObject({ duration: 600_000, fadeOut: 0 })
+  })
+
   it('nhạc: vào giữa bài (in), mức tuyệt đối + keyframe theo đoạn, kết đúng cuối video', async () => {
     const w = await makeWorld()
     const r = compileEdl({ edl: templateEdl(), spec: w.spec, index: w.index, style: w.style, runId: 't', projectName: 'T' })

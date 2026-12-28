@@ -15,4 +15,5 @@ export type SfxLevel = z.infer<typeof SfxLevelSchema>
 /** cắt livestream mà không ghi muốn lấy đoạn nào */
 export const LIVE_TOPIC = 'Những đoạn đáng xem nhất'
 
-export const FORM_LABEL: Record<VideoForm, string> = { voice: 'Đọc lời', text: 'Nhạc và chữ', live: 'Cắt livestream' }
+/** (0.17.1) tên phải nói ngay có giọng đọc hay không: «Đọc lời» và «Nhạc và chữ» từng làm người dùng chọn nhầm dạng không giọng */
+export const FORM_LABEL: Record<VideoForm, string> = { voice: 'Có giọng đọc', text: 'Chỉ nhạc và chữ', live: 'Cắt livestream' }

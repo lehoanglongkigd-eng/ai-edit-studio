@@ -2,7 +2,7 @@
 import { tmpdir } from 'node:os'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { CapcutStyle } from '@shared/capcut-style'
-import { buildCommand, commandGaps, commandMinutes, coverOf, draftOfJob, draftTitle, emptyCommand, scriptKey, targetOf, vibeHints, voiceCost, type CommandDraft } from '@shared/command'
+import { buildCommand, commandGaps, commandMinutes, coverOf, draftOfJob, draftTitle, emptyCommand, scriptKey, targetOf, vibeHints, voiceCost, wantsVoice, withVoice, type CommandDraft } from '@shared/command'
 import { TemplateJobSchema, type JobState, type JobVariant, type TemplateJobInput } from '@shared/templates/job'
 import { aboutMinutes, doneLine, jobHead, jobTitle, leftSec, needCopy, needFar, reviewNotes, sizeOfJob, sizeSec, stepAt, stepNames, videoAt, videoLine, videoPart, videoShort, videoTitle } from '@shared/templates/progress'
 import { jobShot, sourceFiles, spread, threeOf, type SourceFile } from '@shared/templates/shots'
@@ -210,6 +210,26 @@ describe('soạn lệnh', () => {
     expect(commandGaps(draft({ script: 'own', own: '' }), knowledge)[0].at).toBe('own')
     expect(commandGaps(draft({ text: 'x'.repeat(1001) }), knowledge)[0].at).toBe('text')
     expect(commandGaps(draft({}), knowledge)).toEqual([])
+  })
+  it('(0.17.1) dạng không giọng mà lời dặn nói tới giọng đọc thì phải hỏi lại', () => {
+    const ask = (text: string, over: Partial<CommandDraft> = {}): boolean => {
+      const d = draft({ mode: 'text', text, ...over })
+      return wantsVoice(d, targetOf(d.pick, [], d.mode))
+    }
+    // câu thật của người dùng: dặn cách đọc mà clip ra không có giọng
+    expect(ask('thời sự, chia sẻ, phân tích, chữ gas đọc thành chữ ga bình thường, kịch tính')).toBe(true)
+    for (const x of ['giọng nữ miền Nam', 'lồng tiếng vui vui', 'cho voice trầm', 'đọc chậm thôi', 'thêm giọng đọc']) expect(ask(x), x).toBe(true)
+    for (const x of ['', 'giọng văn hài hước', 'giọng điệu nhẹ nhàng', 'không cần giọng đọc', 'không có voice', 'chữ to, dễ đọc', 'người xem đọc kịp']) expect(ask(x), x).toBe(false)
+    // đang có giọng, hoặc tự viết từng dòng chữ, thì khỏi hỏi
+    expect(ask('đọc chậm thôi', { mode: 'voice' })).toBe(false)
+    expect(ask('đọc chậm thôi', { script: 'own', own: 'Một\nHai' })).toBe(false)
+  })
+  it('(0.17.1) lượt không giọng lấy lại cho có giọng: giữ nguyên lệnh, độ dài về mức quen của dạng có giọng', () => {
+    const quiet = draftOfJob(TemplateJobSchema.parse(buildCommand(draft({ mode: 'text', voice: null, sec: null }), knowledge, { capcut: true })))!
+    expect(quiet).toMatchObject({ mode: 'text', sec: 20 })
+    expect(withVoice(quiet)).toMatchObject({ mode: 'voice', sec: null, topic: 'Bình gas mini nổ vì đâu', folders: ['D:\\quay'] })
+    expect(withVoice({ ...quiet, sec: 30 }).sec).toBe(30)
+    expect(commandGaps(withVoice(quiet), knowledge).map((x) => x.at)).toEqual(['voice'])
   })
   it('«Tự chọn» đang là gì', () => {
     expect(vibeHints(draft({ topic: 'Nhiều vụ nổ bình gas gần đây' }), knowledge)).toMatchObject({ lookNow: 'box', moodNow: 'kịch tính', kicker: 'CẢNH BÁO' })

@@ -5,7 +5,7 @@ import { SfxLevelSchema, VideoFormSchema, type VideoForm } from './templates/for
 import { MoodChoiceSchema, TextLookSchema, type PointKind } from './templates/job'
 import { OWN_MAX, OWN_SCRIPTS } from './templates/own-script'
 import type { VideoAt } from './templates/progress'
-import type { FORM_SAY } from './templates/say'
+import type { FORM_SAY, VOICE_SAY } from './templates/say'
 import { TAKE_TEXT_MAX } from './templates/takes'
 
 /** lệnh điện thoại gửi: chỉ mã thư mục PC đã cho phép, không bao giờ là đường dẫn */
@@ -68,6 +68,8 @@ export interface PhoneOptions {
   templates: { id: string; name: string; note: string; mine: boolean; kind: PointKind | 'news'; say: string; cover: CoverLook; form?: VideoForm; stickers?: boolean }[]
   /** (0.17) ba dạng video: tên, độ dài chọn nhanh, lời mời ở từng ô (shared/templates/say.ts) */
   forms: ({ id: VideoForm; label: string; secs: number[] } & (typeof FORM_SAY)[VideoForm])[]
+  /** (0.17.1) câu hỏi lại khi dạng không giọng mà lời dặn nói tới giọng đọc, chữ trên hai nút */
+  voiceSay: typeof VOICE_SAY
   news: { ask: string; hint: string }
   facts: { ask: string; hint: string }
   /** (0.17) tên các lựa chọn, y như trên PC */
@@ -126,6 +128,8 @@ export interface PhoneCheck {
   variety: string
   /** (0.15) chọn chủ đề từng video: từ video nào (0 = video 1), có sẵn những chủ đề gì; null = lệnh này không chọn được */
   takes: { from: number; choices: string[] } | null
+  /** (0.17.1) dạng không giọng mà lời dặn nói tới giọng đọc */
+  wantsVoice: boolean
   /** chỗ còn thiếu, kèm tên ô để đưa người dùng tới đó */
   problems: { at: GapAt | 'claude' | 'ear'; say: string }[]
   /** điều nên biết trước khi bấm (cần mở khoá màn hình, tốn phí cảnh AI…) */
@@ -152,6 +156,8 @@ export interface PhoneJob {
   pics: string
   /** lấy lại lệnh này để sửa được */
   reuse: boolean
+  /** (0.17.1) câu nhắc lượt này không có giọng đọc; rỗng = có giọng */
+  quiet: string
   /** mới xong gần đây: mở trang ra là thấy ngay kết quả */
   fresh: boolean
   /** dự án đã có trong CapCut */

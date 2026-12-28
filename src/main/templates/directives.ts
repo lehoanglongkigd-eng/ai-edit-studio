@@ -114,7 +114,7 @@ const ReplySchema = z.object({
       }),
     )
     .describe('tiếng hiệu ứng hợp NGHĨA lời đọc — đặt đúng chữ'),
-  todo: z.array(z.string()).describe('phần ghi chú không làm được bằng các lệnh trên (ngắn, tiếng Việt)'),
+  todo: z.array(z.string()).describe('việc ghi chú yêu cầu mà người dựng còn phải tự tay làm; thường là rỗng'),
 })
 type Reply = z.infer<typeof ReplySchema>
 
@@ -173,7 +173,7 @@ export function directPrompt(inp: DirectInput): string {
     inp.bodyForm !== 'music' || inp.hook
       ? `- sfx: đọc lời hook${inp.bodyText ? ' + lời thân' : ''}, chọn tối đa ${sfxMax(inp)} chỗ${(inp.parts ?? 1) > 1 ? ' cho MỖI video' : ''} mà một tiếng hiệu ứng làm rõ NGHĨA (trích nguyên văn 1–3 chữ): nhắc giá / tiền / mua / chốt đơn → cash · giảm giá / sale / % → coin · quà / miễn phí → sparkle · nổ → boom · sốc / chấn động → hit · cháy → whoosh-deep · cảnh báo / nguy hiểm → alarm · lừa đảo / hàng giả / sai → wrong · chính hãng / an toàn → ding · chỉ còn / sắp hết → ticktock · tin nóng / thông báo → notify · camera ghi lại → shutter · lao dốc / giảm mạnh → drop · tăng vọt → riser-short · hồi hộp / sự thật → heartbeat · làm đúng / xong → success · lột xác / khác hẳn → magic · khoe thành quả → tada · nâng cấp → level-up · nhắn tin / bình luận → message · tìm kiếm → typing · bấm nút → click · serum / dưỡng ẩm → water-drop · sấy / gió → wind. Ghi chú có nói về SFX thì làm đúng ghi chú; ghi chú «ít hiệu ứng» → chỉ 1–3 chỗ quan trọng nhất (VD giá). Không chọn chữ không có trong lời.`
       : '- sfx: [].',
-    `- todo: liệt kê phần ghi chú còn lại mà các lệnh trên không làm được.${inp.scripted ? ' Lời đọc đã được viết theo ghi chú rồi, nên phần nói về nội dung, giọng văn, bố cục lời thì KHÔNG liệt kê.' : ''}`,
+    `- todo: CHỈ ghi việc ghi chú yêu cầu mà các lệnh trên không làm được và người dựng còn phải tự tay làm trong CapCut. Mỗi dòng một việc, lời thường cho người không rành kỹ thuật: không nhắc tên lệnh (pace, fx, normal…), không ghi mã clip. Không khí, cảm xúc, mức kịch tính thì nhạc và tiếng động đã lo, KHÔNG liệt kê. Không còn việc gì thì trả [].${inp.scripted ? ' Lời và chữ đã được viết theo ghi chú rồi, nên phần nói về nội dung, giọng văn, bố cục, chữ này đọc hay viết thành chữ kia (VD «gas» thành «ga») thì coi như xong, KHÔNG liệt kê.' : ''}`,
   ]
     .filter(Boolean)
     .join('\n')
@@ -181,10 +181,20 @@ export function directPrompt(inp: DirectInput): string {
 
 // số 0: chỗ của «số dòng chữ thân AI» (bỏ ở 0.9.6) — giữ để lời đã lưu vẫn dùng lại được
 const keyOf = (inp: DirectInput, model: string): string =>
-  `direct2:${createHash('sha1')
+  `direct3:${createHash('sha1')
     .update(JSON.stringify([model, inp.hook, inp.headline, inp.notes, inp.bodyForm, inp.bodyText?.slice(0, bodyMax(inp)), Math.round(inp.totalSec), 0, inp.wantHook, inp.maxMissing, inp.topic, ...(inp.avoidHooks?.length ? [inp.avoidHooks.map((h) => `${h.clipId}@${h.from.toFixed(1)}`)] : []), ...((inp.parts ?? 1) > 1 ? [inp.parts] : []), ...(inp.scripted ? ['s'] : []), inp.clips.map((c) => [c.id, c.name, c.durationSec, c.subject, c.highlights.length, clipNotes(c)])]))
     .digest('hex')
     .slice(0, 24)}`
+
+/**
+ * (0.17.1) dòng «chưa tự làm được» mà thật ra không còn việc gì: nhắc tên lệnh trong app («để fx normal»), hoặc dặn đọc chữ này thành chữ kia mà lời Claude
+ * viết đã không còn chữ đó. `said` = lời đã bỏ dấu, có khoảng trắng hai đầu
+ */
+function settled(todo: string, said: string, scripted: boolean): boolean {
+  if (/\b(?:pace|fx|sfx|normal|todo|missing)\b/i.test(todo)) return true
+  const from = scripted ? /[«"'‘“]([^»"'’”]{1,30})[»"'’”][^«"'‘“]{0,30}thành\b/.exec(todo.normalize('NFC'))?.[1] : undefined
+  return Boolean(from) && !said.includes(` ${foldText(from!).replace(/[^a-z0-9%$ ]/g, ' ').replace(/\s+/g, ' ').trim()} `)
+}
 
 /** làm sạch câu trả lời: clip lạ → bỏ, kẹp giây, cắt số cảnh / số dòng (hàm thuần) */
 export function cleanDirectives(r: Reply, inp: DirectInput): Directives {
@@ -204,7 +214,8 @@ export function cleanDirectives(r: Reply, inp: DirectInput): Directives {
     .filter((x) => x.words && x.words.split(' ').length <= 3 && said.includes(` ${x.words} `))
     .slice(0, 12 * (inp.parts ?? 1))
     .map((x) => ({ terms: [x.words], kind: x.sound, fold: true, by: 'claude' as const }))
-  return { pace: r.pace, fx: r.fx, ...(hook ? { hook } : {}), missing, sfx, todo: r.todo.map((t) => t.trim()).filter(Boolean).slice(0, 6), by: 'claude' }
+  const todo = r.todo.map((t) => t.trim()).filter((t) => t && !settled(t, said, Boolean(inp.scripted))).slice(0, 6)
+  return { pace: r.pace, fx: r.fx, ...(hook ? { hook } : {}), missing, sfx, todo, by: 'claude' }
 }
 
 export async function directEdit(inp: DirectInput, o: { claude: BrainClaude | null; cache?: BrainCache; signal?: AbortSignal; warn?(m: string): void }): Promise<Directives> {

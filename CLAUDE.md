@@ -73,7 +73,7 @@ Claude Code tự đọc file này mỗi khi mở dự án, trên Mac hay Windows
 ## Phát hành bản mới
 
 1. Nâng phiên bản ở ba chỗ: `package.json` (dòng `"version"`) và `package-lock.json` (hai dòng `"version"` ở đầu file).
-2. Thêm mục `## [x.y.z] — YYYY-MM-DD` ở đầu `CHANGELOG.md`. Nội dung mục này thành ghi chú phát hành trên GitHub và hiện trong app («Có gì mới»). Viết cho người dùng đọc, bằng tiếng Việt.
+2. Thêm mục `## [x.y.z] — YYYY-MM-DD` ở đầu `CHANGELOG.md`. Nội dung mục này hiện trong app («Có gì mới»). Viết cho người dùng đọc, bằng tiếng Việt, mỗi dòng một ý ngắn. Trang tải trên GitHub KHÔNG lấy nội dung này mà lấy đoạn mô tả giữa hai dòng đánh dấu trong `README.md`: chủ dự án dặn (28/12/2026) chỉ ghi tên app, phát triển bởi MAICOLONK, các tính năng, đơn giản, tiếng Việt và tiếng Anh. Muốn thay mô tả của bản đã đăng thì đẩy tag phụ `vX.Y.Z-notes`.
 3. Chạy `npm run typecheck` và toàn bộ test, phải qua hết.
 4. Commit, rồi gắn tag `vX.Y.Z` vào commit đó và đẩy cả commit lẫn tag.
    - Trên Mac đã làm bằng GitHub Desktop: History → chuột phải commit trên cùng → Create Tag… → gõ tag → Create Tag → Push origin.
@@ -104,6 +104,8 @@ Claude Code tự đọc file này mỗi khi mở dự án, trên Mac hay Windows
 
 ## Trạng thái (28/12/2026)
 
-- Bản đã phát hành trên GitHub: **0.17.0** (tên CUKCUK, giao diện ba tấm, nhạc và chữ, cắt livestream, nhãn dán, ảnh bìa). Bản 0.16.0 chỉ dùng thử trên một máy, không phát hành: các máy khác đi thẳng từ 0.15.0 lên 0.17.0.
+- Bản đã phát hành trên GitHub: **0.17.1** (tên dạng nói rõ có giọng đọc hay không, hết đuôi đen, video chỉ nhạc và chữ sát độ dài đã đặt). 0.17.0 là bản đổi tên CUKCUK: giao diện ba tấm, chỉ nhạc và chữ, cắt livestream, nhãn dán, ảnh bìa. Bản 0.16.0 chỉ dùng thử trên một máy, không phát hành: các máy khác đi thẳng từ 0.15.0 lên 0.17.0.
 - Mã nguồn đầy đủ của 0.16.0 (còn timeline và các công cụ cũ): `release/0.16.0/ma-nguon-0.16.0.zip`, chỉ có trên máy của chủ dự án.
-- Chưa thử trên CapCut thật ở 0.17: nhãn dán, ảnh bìa, cắt livestream, cách bấm giọng mới. Chưa thử với Claude thật: học mẫu, chọn đoạn livestream, chọn khung làm ảnh bìa.
+- Đã chạy thật ở 0.17.0 trên máy chủ dự án (28/12/2026): tự cập nhật qua GitHub, app tự bấm tạo giọng CapCut, nhãn dán và ảnh bìa vào dự án.
+- Chưa thử trên CapCut thật: cắt livestream. Chưa thử với Claude thật: học mẫu, chọn đoạn livestream, viết gọn chữ khi bài quá dài (0.17.1).
+- README là trang giới thiệu cho người dùng, ngắn, hai ngôn ngữ Việt và Anh, sửa bên này thì sửa cả bên kia. Phần cho người sửa mã nằm ở `docs/PHAT-TRIEN.md`.

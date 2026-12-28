@@ -1,5 +1,6 @@
 import { spawn, spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -16,7 +17,10 @@ import {
   plainNotes,
   releaseAssetUrl,
 } from '../src/main/updater-core'
-import { mergeMacUpdateInfo, releaseNotesFor } from '../scripts/prepare-release.mjs'
+import { introFrom, mergeMacUpdateInfo, plainChanges, releaseNotesFor, releasePage, withNotes } from '../scripts/prepare-release.mjs'
+
+/** đúng thư viện electron-updater dùng để đọc latest.yml */
+const { load } = createRequire(import.meta.url)('js-yaml') as { load(s: string): unknown }
 
 describe('tự cập nhật — đọc cấu hình & link tải', () => {
   it('đọc app-update.yml GitHub và generic', () => {
@@ -74,6 +78,38 @@ releaseDate: '2026-12-02T01:00:00.000Z'
     expect(releaseNotesFor(cl, '0.3.1')).toBe('- Tự cập nhật\n- Sửa lỗi')
     expect(releaseNotesFor(cl, '0.3.0')).toBe('- Beat-sync')
     expect(releaseNotesFor(cl, '0.3')).toBeNull()
+  })
+
+  it('(0.17.1) trang tải lấy đúng đoạn mô tả trong README: tên app, MAICOLONK phát triển, tính năng, hai ngôn ngữ, ngắn gọn', () => {
+    const readme = readFileSync(join(__dirname, '../README.md'), 'utf8')
+    const intro = introFrom(readme)!
+    expect(intro.startsWith('**CUKCUK** là app ra lệnh cho CapCut dựng video ngắn, phát triển bởi **MAICOLONK**.')).toBe(true)
+    expect(intro).toContain('**CUKCUK** is an app that builds short videos for you in CapCut, developed by **MAICOLONK**.')
+    const [vi, en] = intro.split('\n---\n').map((x) => x.split('\n').filter((l) => l.startsWith('- ')))
+    // hai bên nói cùng một chuyện, mỗi tính năng một dòng ngắn
+    expect(vi.length).toBe(en.length)
+    expect(vi.length).toBeLessThanOrEqual(8)
+    for (const l of [...vi, ...en]) expect(l.length, l).toBeLessThanOrEqual(82)
+    expect(intro).not.toMatch(/<!--|<p|<img|\]\((?!https)/)
+    expect(introFrom(readme.replaceAll('\n', '\r\n'))).toBe(intro)
+    expect(introFrom('# Không có đoạn đánh dấu')).toBeNull()
+    expect(releasePage('Mô tả', 'v0.17.1', 'chu/kho')).toBe("Mô tả\n\n[Có gì mới / What's new](https://github.com/chu/kho/blob/v0.17.1/CHANGELOG.md)\n")
+    expect(releasePage('Mô tả', 'v0.17.1', undefined)).toBe('Mô tả\n')
+  })
+
+  it('(0.17.1) «Có gì mới» của app nằm trong latest.yml: chữ trơn, app cũ đọc được, phần tải về không đổi', () => {
+    const news = plainChanges('**Nói rõ `giọng`.**\n\n- Tên dạng mới: «Có giọng đọc»\n- Xem [cách dùng](docs/x.md)\n')
+    expect(news).toBe('Nói rõ giọng.\n\n• Tên dạng mới: «Có giọng đọc»\n• Xem cách dùng')
+    const yml = withNotes(arm.replaceAll('\n', '\r\n'), news)
+    const { releaseNotes, ...rest } = load(yml) as Record<string, unknown>
+    expect(releaseNotes).toBe(news)
+    expect(rest).toEqual(load(arm))
+    expect(plainNotes(releaseNotes as string)).toBe(news)
+    expect(withNotes(yml, 'khác')).toBe(yml)
+    // đúng ghi chú của bản đang có trong mã
+    const version = (JSON.parse(readFileSync(join(__dirname, '../package.json'), 'utf8')) as { version: string }).version
+    const real = plainChanges(releaseNotesFor(readFileSync(join(__dirname, '../CHANGELOG.md'), 'utf8'), version)!)
+    expect((load(withNotes(mergeMacUpdateInfo([arm, x64]), real)) as { releaseNotes: string }).releaseNotes).toBe(real)
   })
 })
 

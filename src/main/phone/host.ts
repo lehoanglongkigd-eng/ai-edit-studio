@@ -6,7 +6,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:pat
 import { app, ipcMain } from 'electron'
 import { aiFootageSources, aiImageSource, canHear } from '@shared/ai-sources'
 import { LEARN_LINK, styleLine, type CapcutStyle } from '@shared/capcut-style'
-import { buildCommand, commandGaps, commandMinutes, COUNTS, coverOf, draftOfJob, draftTitle, emptyCommand, FROM_CAPCUT, needsClaude, roughDraft, secsOf, sizeOf, takesFrom, targetOf, varietyOf, varietyText, vibeHints, voiceCost, type CommandDraft, type CommandTarget, type CoverLook } from '@shared/command'
+import { buildCommand, commandGaps, commandMinutes, COUNTS, coverOf, draftOfJob, draftTitle, emptyCommand, FROM_CAPCUT, needsClaude, roughDraft, secsOf, sizeOf, takesFrom, targetOf, varietyOf, varietyText, vibeHints, voiceCost, wantsVoice, withVoice, type CommandDraft, type CommandTarget, type CoverLook } from '@shared/command'
 import { MOODS } from '@shared/music-mood'
 import { IPC } from '@shared/ipc'
 import { PhoneCommandSchema, type PhoneCheck, type PhoneCommand, type PhoneFolder, type PhoneInfo, type PhoneJob, type PhoneLesson, type PhoneOptions, type PhoneSource } from '@shared/phone'
@@ -16,7 +16,7 @@ import { AI_IMAGE_MAX, formOfJob, type JobState, type TemplateJobInput } from '@
 import { notesAskForScenes } from '@shared/templates/notes'
 import { jobHead, jobTitle, lengthText, needFar, reviewNotes, stepAt, stepNames, videoAt, videoPart, videoShort, videoTitle } from '@shared/templates/progress'
 import { jobShot, planFiles, scriptAt, spread, type Shot, type SourceFile } from '@shared/templates/shots'
-import { FACTS_SAY, FORM_SAY, IMAGE_NAME, LOOK_NAME, NEWS_SAY, READY, SFX_NAME } from '@shared/templates/say'
+import { FACTS_SAY, FORM_SAY, IMAGE_NAME, LOOK_NAME, NEWS_SAY, READY, SFX_NAME, VOICE_SAY } from '@shared/templates/say'
 import { TOPIC_CHOICES } from '@shared/templates/takes'
 import { defaultTts, ttsLabel, VBEE_VOICES } from '@shared/tts-voices'
 import { capcutLibrary, capcutStyles } from '../capcut/host'
@@ -255,6 +255,7 @@ export function jobForPhone(j: JobState, styles: CapcutStyle[] = [], now = Date.
     cover: coverOut(coverOf(d, targetOf(d.pick, styles, d.mode))),
     pics: createHash('sha1').update(JSON.stringify(shots)).digest('hex').slice(0, 12),
     reuse: !act && Boolean(draftOfJob(j.job, styles)),
+    quiet: FORM_SAY[formOfJob(j.job)].quiet,
     fresh: now - (j.finishedAt ?? 0) < 3 * 3600_000,
     capcut: j.variants.flatMap((v) => (v.capcut ? [v.capcut.name] : [])),
     notes: act ? [] : reviewNotes(j).slice(0, 8).map(noPath),
@@ -298,6 +299,7 @@ const handlers: PhoneHandlers = {
         return { ...x, kind: to.kind, cover: coverOut(coverOf({ ...emptyCommand(), pick: x.id, topic: x.say }, to)) }
       }),
       forms: (['voice', 'text', 'live'] as const).map((id) => ({ id, label: FORM_LABEL[id], secs: secsOf(id), ...FORM_SAY[id] })),
+      voiceSay: VOICE_SAY,
       news: NEWS_SAY,
       facts: FACTS_SAY,
       names: { look: LOOK_NAME, sfx: SFX_NAME, images: IMAGE_NAME },
@@ -346,6 +348,7 @@ const handlers: PhoneHandlers = {
       how: varietyOf(d, to.kind),
       variety: varietyText(d, to.kind, claude),
       takes: from === null ? null : { from, choices: TOPIC_CHOICES[to.kind] },
+      wantsVoice: wantsVoice(d, to),
       problems: problemsOf(d, to, s),
       notes: [
         ...(mode === 'voice' && d.voice?.type === 'capcut' && d.voice.voice !== '' ? ['App tự bấm tạo giọng trong CapCut, nên máy tính phải đang mở khoá màn hình.'] : []),
@@ -391,10 +394,11 @@ const handlers: PhoneHandlers = {
   },
   again: async (id) => ((await mine()).some((j) => j.id === id) ? deps!.retryVoice(id) : false),
   cancel: async (id) => ((await mine()).some((j) => j.id === id) ? deps!.cancel(id) : false),
-  async draft(id) {
+  async draft(id, voice) {
     const [list, styles, from] = await Promise.all([mine(), styleList(), roots()])
     const j = list.find((x) => x.id === id)
-    const d = j && draftOfJob(j.job, styles)
+    const old = j && draftOfJob(j.job, styles)
+    const d = old && voice ? withVoice(old) : old
     if (!d) throw new PhoneError('Không lấy lại được lệnh này.')
     const path = d.folders[0] ?? ''
     const root = from.find((r) => path && inside(r.path, path))

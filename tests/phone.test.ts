@@ -327,7 +327,7 @@ describe('điện thoại ra lệnh', () => {
     // mẫu đã học đứng trước ba mẫu có sẵn, kèm kiểu chữ để vẽ hình đại diện
     expect(o.templates.map((x: { id: string }) => x.id)).toEqual(['cc_1', 'knowledge', 'beauty', 'news'])
     expect(o.templates[0]).toMatchObject({ name: 'Mẫu link', say: 'Mẫu link', note: expect.stringContaining('2 giây một cảnh'), mine: true, kind: 'knowledge', cover: { sample: { size: 15 } } })
-    expect(o.forms.map((x: { id: string; label: string }) => [x.id, x.label])).toEqual([['voice', 'Đọc lời'], ['text', 'Nhạc và chữ'], ['live', 'Cắt livestream']])
+    expect(o.forms.map((x: { id: string; label: string }) => [x.id, x.label])).toEqual([['voice', 'Có giọng đọc'], ['text', 'Chỉ nhạc và chữ'], ['live', 'Cắt livestream']])
     const c = (await call('/api/check', { body: cmd({ pick: 'cc_1', look: 'sample' }) })).body
     expect(c.cover).toMatchObject({ look: 'sample', sample: { size: 15, color: '#ffffff' } })
     expect(JSON.stringify([o, c])).not.toContain('Fonts')
@@ -360,6 +360,15 @@ describe('điện thoại ra lệnh', () => {
     const text = (await call('/api/check', { body: cmd({ mode: 'text', voice: null }) })).body
     expect(text).toMatchObject({ mode: 'text', problems: [] })
     expect(text.notes.join()).not.toContain('CapCut')
+    // (0.17.1) dạng không giọng mà lời dặn nói tới giọng đọc thì trang hỏi lại, không lẳng lặng dựng
+    expect(text.wantsVoice).toBe(false)
+    expect((await call('/api/check', { body: cmd({ mode: 'text', voice: null, text: 'chữ gas đọc thành ga' }) })).body.wantsVoice).toBe(true)
+    // dựng rồi mới thấy không có giọng: lấy lại đúng lệnh đó cho có giọng đọc
+    const quiet = (await call('/api/send', { body: cmd({ mode: 'text', voice: null, once: 'khong-giong-1' }) })).body
+    expect(quiet.quiet).toMatch(/không có giọng đọc/)
+    expect((await call('/api/draft', { body: { id: quiet.id } })).body.command).toMatchObject({ mode: 'text' })
+    expect((await call('/api/draft', { body: { id: quiet.id, voice: true } })).body.command).toMatchObject({ mode: 'voice' })
+    jobs.shift()
     // Thời sự có giọng đọc thì dùng khung bản tin; bỏ giọng thì vẫn dựng được
     expect((await call('/api/check', { body: cmd({ pick: 'news', mode: 'text', voice: null }) })).body).toMatchObject({ news: false, mode: 'text', problems: [] })
     expect((await call('/api/check', { body: cmd({ pick: 'news' }) })).body).toMatchObject({ news: true, mode: 'voice' })

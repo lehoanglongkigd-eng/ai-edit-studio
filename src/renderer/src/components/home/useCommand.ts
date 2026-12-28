@@ -2,7 +2,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { aiImageSource, canHear } from '@shared/ai-sources'
 import type { CapcutStyle } from '@shared/capcut-style'
-import { buildCommand, commandGaps, commandMinutes, coverOf, draftOfJob, needsClaude, ownScripts, scriptKey, sizeOf, takesFrom, targetOf, varietyOf, vibeHints, voiceCost, withPick, type CommandDraft, type CommandTarget, type GapAt } from '@shared/command'
+import { buildCommand, commandGaps, commandMinutes, coverOf, draftOfJob, needsClaude, ownScripts, scriptKey, sizeOf, takesFrom, targetOf, varietyOf, vibeHints, voiceCost, wantsVoice, withPick, withVoice, type CommandDraft, type CommandTarget, type GapAt } from '@shared/command'
 import type { PublicSettings } from '@shared/schema/settings'
 import { formOfJob, type JobPlan, type TemplateJob, type TemplateJobInput } from '@shared/templates/job'
 import type { VideoForm } from '@shared/templates/form'
@@ -220,12 +220,16 @@ export function useCommand(platform: string) {
       if (list.length) setD((x) => ({ ...x, script: 'own', own: x.mode === 'text' && to.kind !== 'news' ? linesText(list) : scriptsText(list) }))
     },
     kept,
-    /** «Dùng lại lệnh»: false = lượt đó dùng thứ ô soạn không có */
-    reuse: (job: TemplateJob): boolean => {
-      const old = draftOfJob(job, styles ?? [])
-      if (!old) return false
+    /** đang để dạng không giọng mà lời dặn nói tới giọng đọc */
+    wantsVoice: wantsVoice(d, to),
+    /** «Dùng lại lệnh»: false = lượt đó dùng thứ ô soạn không có. (0.17.1) `voice` = lượt cũ chỉ có nhạc và chữ, lần này cho có giọng đọc */
+    reuse: (job: TemplateJob, voice = false): boolean => {
+      const back = draftOfJob(job, styles ?? [])
+      if (!back) return false
+      // lượt không giọng thì không ghi giọng nào: giữ giọng đang chọn
+      const old = { ...back, voice: back.voice ?? d.voice }
       if (typed(d) && JSON.stringify(old) !== JSON.stringify(d)) setKept(kept ?? d)
-      setD(old)
+      setD(voice ? withVoice(old) : old)
       setAsk(null)
       return true
     },

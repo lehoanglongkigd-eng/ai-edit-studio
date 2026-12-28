@@ -96,8 +96,8 @@ main { flex:1; display:flex; flex-direction:column; padding:4px var(--edge) 22px
 .seg button { flex:1; min-height:44px; padding:0 12px; border:0; border-radius:12px; background:none; color:var(--soft); font-weight:600; white-space:nowrap }
 .seg button[aria-pressed=true] { background:var(--wine); color:var(--cream) }
 .seg.num button { flex:none; min-width:46px; padding:0 }
-.forms { display:grid; grid-template-columns:minmax(0,.8fr) minmax(0,1.03fr) minmax(0,1.17fr); gap:7px }
-.forms button { display:flex; flex-direction:column; align-items:center; gap:7px; min-height:80px; padding:13px 2px 11px; border:0; border-radius:16px; background:var(--sand); color:var(--soft); font-size:14px; font-weight:600; line-height:1.25; letter-spacing:-.01em }
+.forms { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:7px }
+.forms button { display:flex; flex-direction:column; align-items:center; gap:7px; min-height:80px; padding:13px 2px 11px; border:0; border-radius:16px; background:var(--sand); color:var(--soft); font-size:14px; font-weight:600; line-height:1.25; letter-spacing:-.01em; text-wrap:balance }
 .forms .i { width:27px; height:27px; stroke-width:1.9 }
 .forms button[aria-pressed=true] { background:var(--wine); color:var(--cream) }
 .forms button[aria-pressed=true] .i { color:var(--peach) }
@@ -190,7 +190,9 @@ select { appearance:none; -webkit-appearance:none; padding:0 32px 0 13px; backgr
 .row.ask { background:var(--amber-paper) }
 .row.ask > select { box-shadow:none }
 .row.ask > * { color:var(--amber-ink) }
-#factgo { align-self:flex-start }
+#factgo, #modego { align-self:flex-start }
+#quiet { flex-wrap:wrap; justify-content:flex-start; gap:2px 12px }
+#quiet .link { white-space:nowrap }
 #moresay { overflow:hidden; font-weight:400; font-size:14.5px; text-overflow:ellipsis; white-space:nowrap }
 #morego > span { color:var(--wine); font-weight:600 }
 #more { display:grid; gap:1.5px }
@@ -319,6 +321,7 @@ dialog[open] { display:flex; flex-direction:column }
       <h2 id="t-video">Video</h2>
       <div class="forms" id="mode" role="group" aria-label="Dạng video"></div>
       <p class="note" id="modesay"></p>
+      <button type="button" class="link" id="modego" hidden></button>
       <div class="seg" id="script" role="group" aria-label="Ai viết"></div>
       <div class="field" id="topicbox"><label id="topicname" for="topic"></label><textarea id="topic" rows="2" maxlength="400"></textarea></div>
       <div class="field" id="ownbox" hidden><label id="ownname" for="own"></label><textarea class="tall" id="own" maxlength="25000"></textarea></div>
@@ -352,6 +355,7 @@ dialog[open] { display:flex; flex-direction:column }
     <div><h1 id="title" tabindex="-1"></h1><p id="about"></p></div>
     <div class="amber" id="wait" role="alert" hidden><div><b id="waithead"></b><p id="waitsay"></p></div><button type="button" id="again"></button></div>
     <div class="grid" id="grid"></div>
+    <div class="line" id="quiet" hidden><span class="note"></span><button type="button" class="link"></button></div>
     <p class="note" id="covers" hidden>Chạm vào hình để xem và lưu ảnh bìa về điện thoại.</p>
     <div class="steps" id="steps"><div aria-hidden="true"></div><span></span></div>
     <section id="made" hidden><h3>Tên dự án trong CapCut</h3><ul class="names"></ul></section>
@@ -819,7 +823,12 @@ function drawCompose() {
 
   // dạng video, ai viết
   seg('mode', opt.forms.map((x) => [x.id, x.label, 'i-' + x.id]), d.mode, (v) => { change({ mode: v }); fillText() })
-  put($('modesay'), f.about)
+  // chọn dạng không giọng mà lời dặn lại nói tới giọng đọc thì hỏi lại
+  const mute = d.mode === 'text' && Boolean(last?.wantsVoice)
+  put($('modesay'), mute ? opt.voiceSay.ask : f.about)
+  $('modesay').classList.toggle('need', mute)
+  $('modego').hidden = !mute
+  put($('modego'), opt.voiceSay.go)
   $('script').hidden = live
   seg('script', [['ai', 'AI viết'], ['own', 'Tôi tự viết']], d.script, (v) => { change({ script: v }); fillText() })
   $('topicbox').hidden = own
@@ -1010,6 +1019,11 @@ function drawTrack(j) {
     grid[i].say.className = v.state === 'voice' && !j.need ? 'wait' : v.state
   })
   $('covers').hidden = j.active || !j.videos.some((v) => v.cover)
+  $('quiet').hidden = !j.quiet
+  put($('quiet').firstElementChild, j.quiet)
+  put($('quiet').lastElementChild, opt.voiceSay.again)
+  $('quiet').lastElementChild.hidden = !j.reuse
+  $('quiet').lastElementChild.onclick = () => void reuse(j, true)
 
   $('steps').hidden = j.ok
   const stuck = !j.active || Boolean(j.need)
@@ -1048,10 +1062,13 @@ async function openCover(id, i, title) {
     put($('viewsay'), 'Nhấn giữ vào ảnh rồi chọn lưu ảnh.')
   } catch (e) { put($('viewsay'), e.message) }
 }
-async function reuse(j) {
+/** `voice` = lượt chỉ có nhạc và chữ, lần này cho có giọng đọc */
+async function reuse(j, voice) {
   try {
-    const r = await api('draft', { id: j.id })
-    if (typed(d) && !kept && !alike(d, { ...BLANK, ...r.command })) { kept = d; store.set('kept', JSON.stringify(kept)) }
+    const r = await api('draft', { id: j.id, voice })
+    // lượt không giọng thì không ghi giọng nào: giữ giọng đang chọn
+    if (!r.command.voice) Object.assign(r.command, { voice: d.voice, vbee: d.vbee, capcut: d.capcut })
+    if (typed(d) && !kept && !alike(d, { ...BLANK, ...r.command, ...(voice ? { mode: 'text' } : {}) })) { kept = d; store.set('kept', JSON.stringify(kept)) }
     view = 'compose'
     swap({ ...r.command, folderName: r.folderName })
     compose()
@@ -1089,7 +1106,7 @@ function drawFoot(j) {
   $('go').hidden = track
   $('go').disabled = busy
   put($('go'), busy ? 'Đang gửi…' : 'Dựng ' + countNow() + ' video')
-  put($('say'), track ? '' : fail || (gap ? gap.say : last ? [last.minutes && 'Mất ' + last.minutes + '.', last.cost].filter(Boolean).join(' ') : ''))
+  put($('say'), track ? '' : fail || (gap ? gap.say : last ? [last.minutes && 'Mất ' + last.minutes + '.', opt.forms.find((x) => x.id === last.mode)?.quiet, last.cost].filter(Boolean).join(' ') : ''))
   $('say').className = !track && (fail || gap) ? 'need' : ''
 }
 /** còn thiếu thì đưa tới đúng ô đó */
@@ -1170,6 +1187,7 @@ async function tick() {
 }
 
 $('offgo').onclick = () => { put($('pc'), 'Đang nối…'); void start() }
+$('modego').onclick = () => { change({ mode: 'voice' }); fillText() }
 $('keptgo').onclick = () => { const x = kept; kept = null; store.set('kept', null); swap(x); toast('Đã lấy lại lệnh soạn dở.') }
 $('srcnone').onclick = $('srcgo').onclick = openFolders
 $('foldup').onclick = () => up?.()

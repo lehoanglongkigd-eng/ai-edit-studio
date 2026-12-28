@@ -282,7 +282,7 @@ export const TOOLS: ToolDef[] = [
   }),
   tool({
     name: 'nsv_create_videos',
-    title: 'Dựng video (đọc lời, nhạc và chữ, cắt livestream)',
+    title: 'Dựng video (có giọng đọc, chỉ nhạc và chữ, cắt livestream)',
     method: 'createVideos',
     schema: CreateArgsSchema,
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },

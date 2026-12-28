@@ -18,14 +18,14 @@ import { shortTitle } from '@shared/templates/own-script'
 import { riskyClaims, strayNumbers } from '@shared/templates/claims'
 import type { Point, PointKind, PointsParams } from '@shared/templates/job'
 import { hasTopics, topicBrief } from '@shared/templates/takes'
-import { LINES_MAX } from '@shared/templates/text-form'
+import { LINES_MAX, textSec, tooLong } from '@shared/templates/text-form'
 import { ctaLength, QUIET_TAIL, speechPace, syllables } from '@shared/templates/timing'
 import { noteByVideo, writeApart, type Spoken } from '@shared/templates/variety'
 import { claudeClient } from '../../brain/claude/client'
 import type { BrainCache, BrainClaude } from '../editor'
 import type { ClipInfo } from '../grid'
 import { narrationWords } from '../narration'
-import { asReply, LineSetSchema, LinesSchema, linesPrompt } from './lines'
+import { applyCut, asReply, CutSchema, cutPrompt, LineSetSchema, LinesSchema, linesPrompt } from './lines'
 
 export { shortTitle }
 
@@ -354,6 +354,23 @@ export async function fitLength<T extends Reply>(kind: PointKind, p: PointsParam
   return out
 }
 
+/** (0.17.1) như `fitLength` nhưng cho bài chỉ có chữ: bài nào ép nhanh nhất vẫn dài quá số giây đã đặt thì viết gọn lại, một lượt cho mọi bài */
+export async function fitLines<T extends Reply>(p: PointsParams, list: T[], o: WriteOptions & { claude: BrainClaude }): Promise<T[]> {
+  const off = list.flatMap((r, i) => (r.points.length > 2 && tooLong(r, p.durationSec) ? [i] : []))
+  if (!off.length) return list
+  const got = await ask('linecut', CutSchema, cutPrompt(p, off.map((i) => list[i])), 2000 + 800 * off.length, o).catch((e: Error) => {
+    if (o.signal?.aborted) throw e
+    return null
+  })
+  const out = [...list]
+  const away = (r: Reply): number => Math.abs(textSec(r) - p.durationSec)
+  off.forEach((i, k) => {
+    const next = applyCut(p, list[i], got?.scripts?.[k])
+    if (next && away(next) < away(list[i])) out[i] = { ...list[i], ...next }
+  })
+  return out
+}
+
 /** câu trả lời của Claude → kịch bản: phần người dùng tự ghi giữ nguyên chữ, mã clip đổi về clip thật, soi số bịa (hàm thuần) */
 function scriptOf(kind: PointKind, p: PointsParams, reply: Reply, { idOf, usable }: Coded, known: string[] = []): { script: PointsScript; lacks: string[] } {
   const own = p.points.length > 0
@@ -403,11 +420,12 @@ function scriptOf(kind: PointKind, p: PointsParams, reply: Reply, { idOf, usable
   return { script, lacks: own ? [] : reply.missingInfo.map((x) => x.trim()).filter(Boolean) }
 }
 
-/** một lượt viết: `set` = nhiều bài khác nhau, không có = một bài. Video đọc lời thì đã cho vừa số giây đã đặt */
+/** một lượt viết: `set` = nhiều bài khác nhau, không có = một bài. Bài đã cho vừa số giây đã đặt */
 async function compose(kind: PointKind, p: PointsParams, c: Coded, topic: string, o: WriteOptions & { claude: BrainClaude }, set?: SetAsk): Promise<(Reply & { angle?: string })[]> {
   if (p.form === 'text') {
     const prompt = linesPrompt(kind, p, c.coded, topic, o.guide, set)
-    return set ? (await ask('lineset', LineSetSchema, prompt, 3000 + 2400 * set.at.length, o)).scripts.slice(0, set.at.length).map(asReply) : [asReply(await ask('lines', LinesSchema, prompt, 5000, o))]
+    const list = set ? (await ask('lineset', LineSetSchema, prompt, 3000 + 2400 * set.at.length, o)).scripts.slice(0, set.at.length).map(asReply) : [asReply(await ask('lines', LinesSchema, prompt, 5000, o))]
+    return p.points.length ? list : fitLines(p, list, o)
   }
   const prompt = pointsPrompt(kind, p, c.coded, topic, o.guide, set)
   if (set) return fitLength(kind, p, (await ask('pointset', SetSchema, prompt, 4000 + 3200 * set.at.length, o)).scripts.slice(0, set.at.length), c, o)

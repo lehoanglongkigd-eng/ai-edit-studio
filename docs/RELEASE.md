@@ -6,7 +6,7 @@ Tài liệu cho người duy trì ứng dụng. Mục tiêu: sửa xong → ngư
 
 ```
 Bạn sửa mã ──► tăng phiên bản + tag v… ──► GitHub Actions build Mac (Apple Silicon + Intel) & Windows
-                                          └─► tạo GitHub Release (bộ cài + latest*.yml + ghi chú)
+                                          └─► tạo GitHub Release (bộ cài + latest*.yml + mô tả app)
 App người dùng (mở app / 6 giờ một lần) ──► thấy bản mới ──► Windows: tải ngầm → "Khởi động lại để cập nhật"
                                                          └─► Mac chưa ký số: nút "Tải bản mới" → cài đè DMG
 ```
@@ -53,7 +53,8 @@ Chỉ khi muốn **gửi bản mới cho người dùng** mới làm mục "Mỗ
    ```
 
 2. Ghi thay đổi vào đầu [CHANGELOG.md](../CHANGELOG.md), dạng `## [0.4.1] — 2026-12-20` kèm các gạch đầu dòng.
-   Nội dung này hiện trong app của người dùng ở mục "Có gì mới".
+   Nội dung này hiện trong app của người dùng ở mục "Có gì mới". Trang tải trên GitHub thì lấy đoạn mô tả giữa hai dòng đánh dấu trong
+   [README.md](../README.md); muốn thay mô tả của bản đã đăng thì sửa README, commit, rồi đẩy tag phụ `v0.4.1-notes` (lần sau `-notes2`…).
 3. Tăng phiên bản và gắn tag — chọn **một** trong hai cách:
 
    **Cách A — chỉ bấm chuột (GitHub Desktop):**

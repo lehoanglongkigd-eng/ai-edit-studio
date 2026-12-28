@@ -34,8 +34,8 @@ export interface PhoneHandlers {
   /** (0.16) cho app làm tiếp khi đang chờ người dùng ở bước giọng CapCut */
   again(id: string): Promise<boolean>
   cancel(id: string): Promise<boolean>
-  /** (0.16) «Dùng lại lệnh»: lượt cũ → lệnh để sửa */
-  draft(id: string): Promise<{ command: PhoneCommand; folderName: string }>
+  /** (0.16) «Dùng lại lệnh»: lượt cũ → lệnh để sửa. (0.17.1) `voice` = lượt chỉ có nhạc và chữ, lần này cho có giọng đọc */
+  draft(id: string, voice?: boolean): Promise<{ command: PhoneCommand; folderName: string }>
   /** (0.16) học mẫu từ link TikTok / YouTube; `lesson` = đang tới đâu */
   learn(link: string): Promise<PhoneLesson>
   lesson(): Promise<PhoneLesson | null>
@@ -152,14 +152,14 @@ export async function startPhoneServer(o: { ports: number[]; bind?: string; /** 
     if (what === 'GET /api/lesson') return json(res, 200, await h.lesson())
     if (what === 'GET /api/samples') return json(res, 200, await h.samples())
     /** việc chỉ cần một hai con số hay cái tên */
-    const small: Record<string, (b: { id: string; count: number; link: string }) => Promise<unknown>> = {
+    const small: Record<string, (b: { id: string; count: number; link: string; voice: boolean }) => Promise<unknown>> = {
       'POST /api/folder': (b) => h.folder(b.id),
       'POST /api/source': (b) => h.source(b.id, b.count),
       'POST /api/pics': (b) => h.pics(b.id),
       'POST /api/cover': (b) => h.cover(b.id, b.count),
       'POST /api/again': async (b) => ({ ok: await h.again(b.id) }),
       'POST /api/cancel': async (b) => ({ ok: await h.cancel(b.id) }),
-      'POST /api/draft': (b) => h.draft(b.id),
+      'POST /api/draft': (b) => h.draft(b.id, b.voice),
       'POST /api/learn': (b) => h.learn(b.link),
     }
     const go = Object.hasOwn(small, what) ? small[what] : undefined
@@ -177,7 +177,7 @@ export async function startPhoneServer(o: { ports: number[]; bind?: string; /** 
     }
     if (go) {
       const b = (typeof body === 'object' && body ? body : {}) as Record<string, unknown>
-      return json(res, 200, await go({ id: String(b.id ?? ''), count: Math.min(10, Math.max(1, Math.round(Number(b.count)) || 1)), link: String(b.link ?? '').slice(0, 500) }))
+      return json(res, 200, await go({ id: String(b.id ?? ''), count: Math.min(10, Math.max(1, Math.round(Number(b.count)) || 1)), link: String(b.link ?? '').slice(0, 500), voice: b.voice === true }))
     }
     const parsed = (path === '/api/send' ? PhoneSendSchema : PhoneCommandSchema).safeParse(body)
     if (!parsed.success) return json(res, 400, { error: 'Có ô chưa hợp lệ hoặc quá dài.' })

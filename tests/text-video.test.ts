@@ -11,7 +11,7 @@ import { sfxDef } from '@shared/sfx'
 import { BUILTIN_STYLES } from '@shared/styles/builtins'
 import { TemplateJobSchema, type PointsParams, type PointsParamsInput } from '@shared/templates/job'
 import { placeSounds, sfxAmount, type SoundSpot } from '@shared/templates/sfx-plan'
-import { linesIn, lineSec, LINES_MAX, textSec, textSpans, textTiming } from '@shared/templates/text-form'
+import { linesIn, lineSec, LINES_MAX, textSec, textSpans, textTiming, tooLong, wordsFor } from '@shared/templates/text-form'
 import { clipEnd, projectDuration } from '@shared/timeline/ops'
 import { UsageMeter } from '../src/main/brain/claude/client'
 import { compileEdl } from '../src/main/brain/compile/compile'
@@ -24,14 +24,14 @@ import { writePoints, writeScripts } from '../src/main/templates/points/script'
 import { supplyPoints } from '../src/main/templates/points/supply'
 import { planText, textLines, type TextPlanInput } from '../src/main/templates/points/text'
 
-const reply = vi.hoisted(() => ({ value: null as unknown, prompts: [] as string[] }))
+const reply = vi.hoisted(() => ({ value: null as unknown, next: [] as unknown[], prompts: [] as string[] }))
 vi.mock('../src/main/brain/claude/client', async (orig) => ({
   ...(await orig<typeof import('../src/main/brain/claude/client')>()),
   claudeClient: () => ({
     messages: {
       parse: async (q: { messages: { content: string }[] }) => {
         reply.prompts.push(q.messages[0].content)
-        return { model: 'claude-test', usage: { input_tokens: 1, output_tokens: 1 }, stop_reason: 'end_turn', parsed_output: reply.value }
+        return { model: 'claude-test', usage: { input_tokens: 1, output_tokens: 1 }, stop_reason: 'end_turn', parsed_output: reply.next.length ? reply.next.shift() : reply.value }
       },
     },
   }),
@@ -65,9 +65,17 @@ describe('mốc từng câu chữ', () => {
   it('số câu viết cho số giây đã đặt thì dựng ra đúng chừng ấy giây', () => {
     for (const sec of [15, 20, 30, 40]) {
       const n = linesIn(sec)
-      const total = textSec({ hook: 'a b c d e f g', points: Array.from({ length: n }, () => ({ title: 'a b c d e f' })), ending: 'a b c d e f g' })
+      const total = textSec({ hook: 'a b c d e f g', points: Array.from({ length: n }, () => ({ title: 'a b c d e f g' })), ending: 'a b c d e f g' })
       if (n < LINES_MAX) expect(Math.abs(total - sec)).toBeLessThanOrEqual(2)
+      // cả bài chừng ấy chữ thì mỗi câu vẫn ngắn, liếc là đọc xong
+      expect(wordsFor(sec) / (n + 2)).toBeGreaterThanOrEqual(5)
+      expect(wordsFor(sec) / (n + 2)).toBeLessThanOrEqual(8)
     }
+  })
+  it('(0.17.1) bài thật từng ra 26 giây khi đặt 20 thì bị coi là dài quá; bài vừa thì không', () => {
+    const real = { hook: 'Lại thêm một vụ nổ bình ga', points: ['Lửa bùng lên giữa phố chỉ trong tích tắc', 'Nhà sập, xe hư, người bị thương', 'Bếp ga hở van là nguy cơ ngay trong bếp', 'Bếp từ không dùng ga, không có lửa trần', 'Đặt nồi, bấm nút là nấu được ngay', 'Nhược điểm là cần nồi đáy nhiễm từ'].map((title) => ({ title })), ending: 'Đổi sang bếp từ Magic cho cả nhà yên tâm' }
+    expect(textSpans([real.hook, ...real.points.map((x) => x.title), real.ending], { sec: 20 }).total).toBeGreaterThan(24)
+    expect([tooLong(real, 20), tooLong(real, 30)]).toEqual([true, false])
   })
 })
 
@@ -249,6 +257,21 @@ describe('Claude viết chữ', () => {
       ['Bước 2', 'Kẹp từng lọn nhỏ thôi', 'Kẹp từng lọn nhỏ thôi', 'kẹp tóc'],
       ['', 'Để nguội rồi mới chải…', 'Để nguội rồi mới chải…', 'chải tóc'],
     ])
+  })
+  it('(0.17.1) viết dài quá số giây đã đặt thì viết gọn lại một lần, câu mới giữ cảnh của câu gốc', async () => {
+    const long = ['Buổi sáng nào tóc cũng xẹp lép dính vào da', 'Mình thử uốn phần đuôi trước khi đi làm', 'Kẹp từng lọn nhỏ thôi đừng tham lọn to', 'Để nguội hẳn rồi mới chải nhẹ từ dưới', 'Xịt một lớp mỏng giữ nếp cho cả ngày', 'Chiều soi gương tóc vẫn còn phồng nguyên']
+    const cut = { scripts: [{ hook: 'Tóc xẹp mỗi sáng?', lines: [{ from: 2, text: 'Uốn đuôi trước khi đi làm' }, { from: 3, text: 'Kẹp từng lọn nhỏ' }, { from: 4, text: 'Để nguội rồi chải' }, { from: 9, text: 'Câu không có thật' }], ending: 'Tối nay thử nhé' }] }
+    reply.prompts.length = 0
+    reply.next = [answer('Vì sao tóc bạn cứ xẹp lép mỗi sáng thức dậy?', long), cut]
+    const s = await writePoints('beauty', params({ durationSec: 20 }), CLIPS, '', { claude: claude() })
+    expect(reply.prompts).toHaveLength(2)
+    expect(reply.prompts[1]).toContain(`ĐÚNG ${linesIn(20)} câu ở giữa`)
+    expect(s.points.map((x) => [x.title, x.clipIds.join()])).toEqual([['Uốn đuôi trước khi đi làm', 'kẹp tóc'], ['Kẹp từng lọn nhỏ', 'chải tóc'], ['Để nguội rồi chải', 'tóc phồng']])
+    expect([s.hook, s.hookTitle, s.ending]).toEqual(['Tóc xẹp mỗi sáng?', 'Tóc xẹp mỗi sáng?', 'Tối nay thử nhé'])
+    // trả lời không dùng được thì giữ bài đang có, không hỏng cả lượt
+    reply.next = [answer('Vì sao tóc bạn cứ xẹp lép mỗi sáng thức dậy?', long), { scripts: [] }]
+    expect((await writePoints('beauty', params({ durationSec: 20 }), CLIPS, '', { claude: claude() })).points).toHaveLength(6)
+    reply.next = []
   })
   it('câu viết lố dài thì tách đôi, vẫn đúng cảnh; soi chữ quá mức như thường', async () => {
     reply.value = answer('Tóc dày lên dứt điểm', ['Uốn phần đuôi trước rồi mới tới phần chân tóc, làm chậm thôi để tóc giữ nếp lâu hơn cả ngày'])

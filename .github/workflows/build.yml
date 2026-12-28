@@ -6,6 +6,7 @@
 #   Bản Mac xong sau thì tự thêm vào đúng bản phát hành đó.
 #   Làm lại riêng một phần thì đẩy tag phụ, đừng xoá tag chính (xoá là GitHub gỡ bản đã đăng):
 #     v0.3.1-win → chỉ Windows; v0.3.1-mac (lần sau -mac2, -mac3…) → chỉ Mac, thêm vào bản phát hành v0.3.1
+#     v0.3.1-notes (lần sau -notes2…) → không build, chỉ thay mô tả trên trang tải của v0.3.1 bằng đoạn mô tả trong README
 # Chạy tay (workflow_dispatch) chỉ build để thử, không phát hành.
 name: build
 
@@ -25,7 +26,7 @@ env:
 
 jobs:
   windows:
-    if: ${{ !contains(github.ref_name, '-mac') }}
+    if: ${{ !contains(github.ref_name, '-mac') && !contains(github.ref_name, '-notes') }}
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -58,7 +59,7 @@ jobs:
             release/*/latest*.yml
 
   mac:
-    if: ${{ !contains(github.ref_name, '-win') }}
+    if: ${{ !contains(github.ref_name, '-win') && !contains(github.ref_name, '-notes') }}
     strategy:
       fail-fast: true
       matrix:
@@ -66,11 +67,12 @@ jobs:
           # Apple Silicon (arm64): máy Mac chip Apple của GitHub hay thiếu (job xếp hàng ~15 phút rồi bị huỷ)
           # → build CHÉO trên máy Intel: FFmpeg / ffprobe / Mắt Thần lấy bản arm64, kiểm tra kiến trúc trước khi phát hành.
           # Kiểm thử đầy đủ chạy ở job Intel (cùng mã nguồn).
-          - os: macos-15-intel
+          # (0.17.1) macos-15-intel hết máy hai lần liền nên đổi sang macos-26-intel (cũng Intel, cũng miễn phí cho kho công khai)
+          - os: macos-26-intel
             target: --mac --arm64
             cross: arm64
             name: mac-arm64
-          - os: macos-15-intel # Intel (x64)
+          - os: macos-26-intel # Intel (x64)
             target: --mac --x64
             name: mac-x64
     runs-on: ${{ matrix.os }}
@@ -125,6 +127,23 @@ jobs:
             release/*/*.zip
             release/*/*.blockmap
             release/*/latest*.yml
+
+  # (0.17.1) Sửa mô tả của một bản đã đăng, không build gì
+  notes:
+    if: ${{ startsWith(github.ref, 'refs/tags/v') && contains(github.ref_name, '-notes') }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Thay mô tả trên trang tải
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_TOKEN || github.token }}
+        run: |
+          TAG="${GITHUB_REF_NAME%%-*}"
+          node scripts/prepare-release.mjs --notes "$TAG"
+          gh release edit "$TAG" --repo "$UPDATE_REPO" --notes-file release-notes.md
 
   publish-windows:
     needs: windows

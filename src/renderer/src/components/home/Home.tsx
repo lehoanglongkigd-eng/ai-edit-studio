@@ -58,6 +58,10 @@ export function Home({ platform }: { platform: string }) {
                   c.reuse(job.job)
                   show(null)
                 },
+                onVoice: () => {
+                  c.reuse(job.job, true)
+                  show(null)
+                },
               }
             : {})}
         />

@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 
 import { COUNTS, draftTitle, varietyText } from '@shared/command'
 import { FORM_LABEL, type VideoForm } from '@shared/templates/form'
 import { OWN_MAX } from '@shared/templates/own-script'
-import { FACTS_SAY, FORM_SAY, NEWS_SAY } from '@shared/templates/say'
+import { FACTS_SAY, FORM_SAY, NEWS_SAY, VOICE_SAY } from '@shared/templates/say'
 import { setTake, TAKE_TEXT_MAX, TOPIC_CHOICES } from '@shared/templates/takes'
 import { editor } from '../../store/editor'
 import { WhisperSetup } from '../WhisperSetup'
@@ -138,7 +138,7 @@ export function VideoSheet({ c }: { c: Command }) {
 
   // giọng CapCut thì chỗ chọn giọng đã nói rõ, ở đây chỉ nhắc dịch vụ tính tiền
   const cost = d.voice?.type === 'capcut' ? '' : c.cost
-  const status = gap ? gap.say : c.noEar ? 'Cài phần nghe lời nói ở trên rồi mới dựng được.' : c.noClaude ? 'Chưa kết nối Claude nên AI chưa làm được phần này.' : [c.minutes && `Mất ${c.minutes}.`, varietyText(d, to.kind, c.hasClaude), cost].filter(Boolean).join(' ')
+  const status = gap ? gap.say : c.noEar ? 'Cài phần nghe lời nói ở trên rồi mới dựng được.' : c.noClaude ? 'Chưa kết nối Claude nên AI chưa làm được phần này.' : [c.minutes && `Mất ${c.minutes}.`, say.quiet, varietyText(d, to.kind, c.hasClaude), cost].filter(Boolean).join(' ')
 
   return (
     <section className="sheet video" aria-labelledby="t-video" ref={ref}>
@@ -172,7 +172,16 @@ export function VideoSheet({ c }: { c: Command }) {
             />
           )}
         </div>
-        {mode !== 'voice' && <p className="mode-say">{say.about}</p>}
+        {c.wantsVoice ? (
+          <p className="say-need" role="alert">
+            {VOICE_SAY.ask}
+            <button type="button" className="link" onClick={() => c.setMode('voice')}>
+              {VOICE_SAY.go}
+            </button>
+          </p>
+        ) : (
+          mode !== 'voice' && <p className="mode-say">{say.about}</p>
+        )}
         {c.noEar && (
           <div className="ear">
             <b>Máy này chưa nghe được lời trong clip</b>

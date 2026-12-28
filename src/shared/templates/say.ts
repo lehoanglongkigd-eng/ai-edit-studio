@@ -21,7 +21,11 @@ interface FormSay {
   /** ô tự viết */
   own: string
   sample: string
+  /** (0.17.1) câu nhắc cạnh nút Dựng và ở màn dựng xong; rỗng = không có gì phải nhắc */
+  quiet: string
 }
+/** (0.17.1) đang ở dạng không giọng mà lời dặn nói tới giọng đọc, và nút dựng lại một lượt không giọng thành có giọng */
+export const VOICE_SAY = { ask: 'Bạn có dặn về giọng đọc, mà dạng này không có giọng.', go: 'Đổi sang có giọng đọc', again: 'Dựng lại có giọng đọc' }
 const OWN_LINES = 'Tóc xẹp sau 2 tiếng?\nSấy ngược từ gáy lên\nChốt bằng gió mát 10 giây\nKết: Thử tối nay nhé'
 const OWN_TEXT = 'Dán nguyên bài vào đây. Đoạn đầu là câu mở đầu, mỗi đoạn sau là một ý.\n\nNhiều video thì mở mỗi bài bằng dòng «Video 1», «Video 2».'
 export const FORM_SAY: Record<VideoForm, FormSay> = {
@@ -33,15 +37,17 @@ export const FORM_SAY: Record<VideoForm, FormSay> = {
     tip: 'VD: kể như nói chuyện với bạn, mở đầu bằng một câu hỏi',
     own: 'Kịch bản của bạn',
     sample: OWN_TEXT,
+    quiet: '',
   },
   text: {
-    about: 'Chỉ có nhạc và chữ trên hình, không có giọng đọc.',
+    about: 'Không có giọng đọc. Câu chữ hiện trên hình, đổi theo nhịp nhạc.',
     ask: 'Video giới thiệu gì?',
     hint: 'VD: Sấy tóc phồng cả ngày bằng máy sấy MAGIC',
     how: 'Muốn kịch bản như nào?',
     tip: 'VD: chữ ngắn, vui, câu cuối mời ghé shop',
     own: 'Chữ trên hình, mỗi dòng một câu',
     sample: OWN_LINES,
+    quiet: 'Video không có giọng đọc.',
   },
   live: {
     about: 'App nghe hết video dài, cắt lấy những đoạn nói hay nhất và giữ nguyên giọng thật.',
@@ -51,6 +57,7 @@ export const FORM_SAY: Record<VideoForm, FormSay> = {
     tip: 'VD: bỏ đoạn đọc bình luận, ưu tiên lúc thử sản phẩm',
     own: '',
     sample: '',
+    quiet: '',
   },
 }
 /** Thời sự đọc nguyên văn câu mở đầu nên ô chủ đề hỏi khác */

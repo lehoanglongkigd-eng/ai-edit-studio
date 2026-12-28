@@ -496,7 +496,12 @@
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 12px 20px;
+  gap: 12px 10px;
+}
+/* hàng này có tới năm nút, chật hơn chút để cả hai cụm nằm trên một dòng */
+.line .seg-row button {
+  gap: 6px;
+  padding: 0 10px;
 }
 .many {
   display: flex;
@@ -536,6 +541,19 @@
 }
 .mode-say {
   margin-top: -6px;
+  color: var(--soft);
+}
+.body > .say-need,
+.quiet {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 10px;
+}
+.body > .say-need .link {
+  margin-left: 0;
+}
+.quiet {
   color: var(--soft);
 }
 .ear {

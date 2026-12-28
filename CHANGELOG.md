@@ -1,7 +1,16 @@
 # Nhật ký thay đổi
 
-Mỗi lần phát hành, thêm một mục `## [x.y.z] — ngày` ở trên cùng. Nội dung mục đó được đăng làm
-ghi chú phát hành trên GitHub và hiện trong app của người dùng ("Có gì mới").
+Mỗi lần phát hành, thêm một mục `## [x.y.z] — ngày` ở trên cùng. Nội dung mục đó hiện trong app
+của người dùng ("Có gì mới"), nên viết ngắn. Trang tải trên GitHub lấy mô tả trong README.
+
+## [0.17.1] — 2026-12-28
+**Nói rõ video nào có giọng đọc, video nào không.**
+
+- Tên dạng mới: «Có giọng đọc» và «Chỉ nhạc và chữ».
+- Bạn dặn về giọng đọc mà đang chọn dạng không có giọng thì app hỏi lại.
+- Lỡ dựng không có giọng thì bấm «Dựng lại có giọng đọc».
+- Hết đoạn đen ở cuối video.
+- Video chỉ nhạc và chữ dài sát số giây bạn đặt hơn.
 
 ## [0.17.0] — 2026-12-28
 **App có tên mới CUKCUK, logo mới, màu đỏ burgundy và trắng kem. Cả màn hình chỉ còn ba tấm: Source + Mẫu = Video.**
