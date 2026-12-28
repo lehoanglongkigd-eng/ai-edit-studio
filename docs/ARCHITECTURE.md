@@ -159,7 +159,7 @@ Tuỳ chọn `pacing.beatSync`: khi có nhạc nền, `VisualPlanner` ưu tiên 
 - `main/updater.ts` (electron-updater) đọc nguồn cập nhật mà electron-builder ghi vào `resources/app-update.yml` lúc build. Nguồn là GitHub Releases (`UPDATE_REPO`) hoặc máy chủ web (`UPDATE_URL`), xem `electron-builder.cjs`. App kiểm tra khi mở và 6 giờ/lần (tắt được trong Cài đặt), và qua menu "Kiểm tra cập nhật…".
 - Windows, hoặc Mac ký Developer ID (kiểm tra bằng `codesign`): tải ngầm, có chênh lệch blockmap, rồi `quitAndInstall` sau khi renderer đã lưu dự án. Mac chưa ký: Squirrel từ chối chữ ký, nên app báo bản mới và mở link DMG đúng kiến trúc (`updater-core.ts` → `downloadUrlFor`).
 - Renderer: `lib/update.ts` (trạng thái, thông báo, lưu rồi cài) và `components/Updates.tsx` (nút trên thanh tiêu đề, mục Cài đặt).
-- Phát hành: tag `v*` kích hoạt `.github/workflows/build.yml`. Workflow build bản Windows và hai bản Mac trên máy Intel `macos-26-intel` (bản arm64 build chéo). Bản Windows đăng ngay, bản Mac tự thêm vào sau. `scripts/prepare-release.mjs` gộp `latest-mac.yml` của hai kiến trúc, lấy mô tả trang tải từ `README.md`, ghi «Có gì mới» từ `CHANGELOG.md` vào `latest*.yml`, rồi `gh release create`.
+- Phát hành: tag `v*` kích hoạt `.github/workflows/build.yml`. Workflow build bản Windows và hai bản Mac trên máy chip Apple `macos-26` (bản x64 build chéo). Bản Windows đăng ngay, bản Mac tự thêm vào sau. `scripts/prepare-release.mjs` gộp `latest-mac.yml` của hai kiến trúc, lấy mô tả trang tải từ `README.md`, ghi «Có gì mới» từ `CHANGELOG.md` vào `latest*.yml`, rồi `gh release create`.
 - Nhật ký cập nhật nằm ở `<userData>/logs/updater.log`.
 
 ## 11. Cấu trúc mã nguồn

@@ -1,7 +1,7 @@
 // @ts-check
 /**
  * Kiểm tra app Mac đã đóng gói chạy được trên kiến trúc đích — mọi file chạy đều đúng kiến trúc và có quyền chạy:
- * Electron, FFmpeg, ffprobe, Mắt Thần. Dùng sau khi build chéo (vd. bản Apple Silicon build trên máy Intel).
+ * Electron, FFmpeg, ffprobe, Mắt Thần. Dùng sau khi đóng gói, nhất là khi build chéo (vd. bản Intel build trên máy chip Apple).
  *   node scripts/check-mac-arch.mjs <arm64|x64> [thư-mục-release]
  */
 import { execFileSync } from 'node:child_process'

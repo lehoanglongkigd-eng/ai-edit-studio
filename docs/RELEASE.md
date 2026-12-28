@@ -79,11 +79,12 @@ trên trang lần chạy trong tab **Actions** bấm **Re-run failed jobs** (ch�
 rồi đẩy lên (lần sau `-mac2`, `-mac3`…): chỉ phần Mac chạy lại và thêm vào bản phát hành `v0.4.1`. Tag `v0.4.1-win` thì chỉ làm Windows.
 **Không xoá tag chính `v0.4.1`** khi bản đó đã đăng: GitHub sẽ gỡ bản phát hành xuống.
 
-Bản Mac chip Apple (arm64) được **build chéo trên máy Mac Intel** của GitHub (từ 0.4.5), vì máy Mac chip Apple của GitHub
-hay thiếu và job bị huỷ (0.4.3, 0.4.4). Cách làm: `npm ci` với `npm_config_arch=arm64` (FFmpeg tải bản arm64),
-`scripts/cross-deps.mjs arm64` (cài thêm ffprobe arm64), Mắt Thần biên dịch với `-target arm64-apple-macos12.0`;
-sau khi đóng gói, `scripts/check-mac-arch.mjs arm64` kiểm tra Electron, FFmpeg, ffprobe, Mắt Thần đều là arm64 —
-sai kiến trúc thì dừng, không phát hành. Test chạy ở job Mac Intel (job build chéo bỏ qua test).
+Hai bản Mac (arm64 và x64) được build **trên cùng một loại máy** của GitHub, bản khác chip với máy đó là build chéo.
+Từ 0.17.1 dùng máy chip Apple (`macos-26`) vì máy Intel hết (0.17.0, 0.17.1). Từ 0.4.5 tới 0.15.0 thì ngược lại: máy chip Apple
+hết (0.4.3, 0.4.4) nên build trên máy Intel. Lại hết máy thì đổi `os` của cả hai dòng trong `build.yml` rồi chuyển `test` sang bản cùng chip.
+Cách làm: `npm ci` với `npm_config_arch=<arm64|x64>` (FFmpeg tải đúng bản), `scripts/cross-deps.mjs` (cài ffprobe đúng bản),
+Mắt Thần biên dịch với `-target` của kiến trúc đích; sau khi đóng gói, `scripts/check-mac-arch.mjs` kiểm tra Electron, FFmpeg,
+ffprobe, Mắt Thần đều đúng kiến trúc, sai thì dừng, không phát hành. Test chỉ chạy ở job cùng chip với máy build.
 
 Bản lỗi đã lỡ phát hành: **không xoá** bản đó. Hãy sửa lỗi rồi phát hành bản tiếp theo, vì app chỉ nâng lên, không hạ phiên bản.
 

@@ -1,6 +1,6 @@
 // @ts-check
 /**
- * Build chéo Mac (vd. bản Apple Silicon trên máy CI Intel): npm chỉ cài gói ffprobe của kiến trúc MÁY BUILD,
+ * Build chéo Mac (vd. bản Intel trên máy CI chip Apple): npm chỉ cài gói ffprobe của kiến trúc MÁY BUILD,
  * nên cài thêm gói @ffprobe-installer/darwin-<kiến trúc đích> (đúng phiên bản mà @ffprobe-installer/ffprobe khai báo).
  * FFmpeg (ffmpeg-static) và Mắt Thần lấy kiến trúc đích qua biến môi trường npm_config_arch.
  *   node scripts/cross-deps.mjs arm64
