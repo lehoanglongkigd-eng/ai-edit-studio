@@ -69,12 +69,14 @@ Chỉ khi muốn **gửi bản mới cho người dùng** mới làm mục "Mỗ
    ```
 
    `release:patch` cho bản sửa lỗi (0.4.2 → 0.4.3), `release:minor` cho bản có tính năng mới (0.4.x → 0.5.0) — lệnh tự sửa package.json, tạo tag và đẩy lên.
-4. Mở tab **Actions** trên GitHub để xem quá trình build (khoảng 15–25 phút).
+4. Mở tab **Actions** trên GitHub để xem quá trình build. Bản Windows đăng trước (khoảng 5 phút), bản Mac tự thêm vào sau (khoảng 15–25 phút).
    Xong thì tab **Releases** có bản mới, và app của người dùng sẽ nhận trong lần mở tiếp theo.
    Tag sai số phiên bản so với package.json → bước "Gom file phát hành" báo lỗi rõ ràng, không phát hành nhầm.
 
 Build lỗi vì GitHub không cấp được máy (thông báo *"The job was not acquired by Runner … even after multiple attempts"*):
-trên trang lần chạy trong tab **Actions** bấm **Re-run failed jobs** (chạy lại đúng tag đó), hoặc phát hành số phiên bản tiếp theo.
+trên trang lần chạy trong tab **Actions** bấm **Re-run failed jobs** (chạy lại đúng tag đó), hoặc gắn thêm tag phụ `v0.4.1-mac` vào đúng commit đó
+rồi đẩy lên (lần sau `-mac2`, `-mac3`…): chỉ phần Mac chạy lại và thêm vào bản phát hành `v0.4.1`. Tag `v0.4.1-win` thì chỉ làm Windows.
+**Không xoá tag chính `v0.4.1`** khi bản đó đã đăng: GitHub sẽ gỡ bản phát hành xuống.
 
 Bản Mac chip Apple (arm64) được **build chéo trên máy Mac Intel** của GitHub (từ 0.4.5), vì máy Mac chip Apple của GitHub
 hay thiếu và job bị huỷ (0.4.3, 0.4.4). Cách làm: `npm ci` với `npm_config_arch=arm64` (FFmpeg tải bản arm64),

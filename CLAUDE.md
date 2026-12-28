@@ -78,9 +78,10 @@ Claude Code tự đọc file này mỗi khi mở dự án, trên Mac hay Windows
 4. Commit, rồi gắn tag `vX.Y.Z` vào commit đó và đẩy cả commit lẫn tag.
    - Trên Mac đã làm bằng GitHub Desktop: History → chuột phải commit trên cùng → Create Tag… → gõ tag → Create Tag → Push origin.
    - Git dòng lệnh trên Mac không có quyền push.
-5. GitHub Actions (`.github/workflows/build.yml`) đóng gói mac-arm64, mac-x64, win-x64 rồi tự đăng bản phát hành, mất khoảng 15–25 phút.
+5. GitHub Actions (`.github/workflows/build.yml`) đóng gói rồi tự đăng. Chủ dự án dặn (28/12/2026) ưu tiên Windows: bản Windows đăng ngay khi xong (khoảng 5 phút), bản Mac xong sau thì tự thêm vào đúng bản phát hành đó.
    - Theo dõi qua API công khai: `https://api.github.com/repos/lehoanglongkigd-eng/ai-edit-studio/actions/runs?per_page=1`. Không cần đăng nhập; máy không cài `gh`.
-   - Runner Mac đôi khi kẹt. Khi đó bấm «Re-run failed jobs» sau, đừng chạy lại liên tục.
+   - Runner Mac đôi khi kẹt («The job was not acquired by Runner»). Khi đó bấm «Re-run failed jobs» sau, hoặc đẩy tag phụ `vX.Y.Z-mac` (lần sau `-mac2`…) để chỉ làm lại phần Mac; `vX.Y.Z-win` thì chỉ làm Windows. Đừng chạy lại liên tục.
+   - Đã đăng rồi thì không xoá hay dời tag `vX.Y.Z`: xoá tag là GitHub gỡ bản phát hành xuống, máy đang cập nhật bị lỗi.
 6. App của người dùng tự cập nhật: Windows qua NSIS; Mac tự thay app trong Applications, kể cả khi app đang chạy từ file .dmg.
 
 ## Những chỗ dễ sai (đã từng gặp)
