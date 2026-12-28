@@ -1,6 +1,7 @@
 /** (0.10) «MẪU CỦA TÔI» — phong cách học từ dự án CapCut người dùng tự dựng: nhịp cắt, chuyển cảnh, chữ, nhạc, tiếng động */
 import { z } from 'zod'
 import { moodLabel, MusicMoodSchema, type MusicMood } from './music-mood'
+import { FORM_LABEL, VideoFormSchema, type VideoForm } from './templates/form'
 import type { PointKind, TextLook } from './templates/job'
 
 export const CapcutLookSchema = z.object({
@@ -52,8 +53,26 @@ export const CapcutStyleSchema = z.object({
   boxed: z.boolean().optional(),
   /** (0.11) cách kể của video mẫu (Claude xem rồi ghi lại) — đưa vào lúc viết kịch bản */
   guide: z.array(z.string().max(400)).max(14).optional(),
+  /** (0.17) mẫu là video đọc lời, chỉ nhạc và chữ, hay lời nói thật cắt từ video dài; bỏ trống = mẫu học từ bản cũ */
+  form: VideoFormSchema.optional(),
+  /** (0.17) một khung hình của video mẫu để nhận ra mẫu (file trong thư mục dữ liệu của app) */
+  cover: z.string().max(600).optional(),
+  /** (0.17) mẫu dùng bao nhiêu tiếng động, có dán nhãn hay không */
+  sfx: z.enum(['none', 'few', 'many']).optional(),
+  stickers: z.boolean().optional(),
 })
 export type CapcutStyle = z.infer<typeof CapcutStyleSchema>
+
+/** (0.17) app nhận ra gì ở một clip mẫu ngoài kiểu chữ và nhịp cắt; `form` bỏ trống = chưa biết có ai nói hay không */
+export interface SampleAbout {
+  form?: VideoForm
+  subject: CapcutStyle['kind']
+  name: string
+  /** khung hình dễ nhận ra nhất, giây */
+  coverSec: number
+  sfx: NonNullable<CapcutStyle['sfx']>
+  stickers?: boolean
+}
 
 /** (0.13) mẫu học từ video (link / file) chứ không phải từ dự án CapCut người dùng tự dựng (hàm thuần) */
 export const fromVideo = (s: Pick<CapcutStyle, 'link' | 'guide'>): boolean => Boolean(s.link || s.guide?.length)
@@ -111,13 +130,17 @@ export interface CapcutLearnRequest {
 }
 
 /** (0.11) học từ một video trên máy (vừa tải từ link hoặc người dùng chọn file) */
+/** link video học được: TikTok, YouTube */
+export const LEARN_LINK = /^(?:https?:\/\/)?(?:www\.|m\.|vm\.|vt\.)?(?:tiktok\.com|youtube\.com|youtu\.be)\/\S+$/i
 export interface CapcutLearnVideoRequest {
   runId: string
   path: string
   title?: string
   link?: string
+  /** trống = lấy tên video */
   name: string
-  kind: CapcutStyle['kind']
+  /** (0.17) bỏ trống = app tự nhận ra clip nói về làm đẹp hay kiến thức */
+  kind?: CapcutStyle['kind']
 }
 export interface CapcutLearnVideoResult {
   style: CapcutStyle
@@ -130,6 +153,20 @@ const vn = (v: number, d = 1): string => v.toFixed(d).replace(/\.0+$/, '').repla
 export const fontLabel = (path: string): string => (path.split(/[\\/]/).pop() ?? path).replace(/\.(ttf|otf)$/i, '')
 
 const colorName = (c: string): string => ({ '#ffffff': 'chữ trắng', '#000000': 'chữ đen' })[c.toLowerCase()] ?? `chữ màu ${c.toUpperCase()}`
+
+/** (0.17) mẫu này ra sao, gọn trong một hai câu ai đọc cũng hiểu (hàm thuần) */
+export function styleLine(s: CapcutStyle): string {
+  const mood = moodOfStyle(s)
+  const pace = s.shotSec <= 1.5 ? 'Cắt rất nhanh' : s.shotSec <= 2.8 ? 'Cắt nhanh' : s.shotSec <= 4.5 ? 'Nhịp vừa' : 'Nhịp chậm'
+  return [
+    s.form ? `${FORM_LABEL[s.form]}.` : '',
+    `${pace}, khoảng ${vn(s.shotSec)} giây một cảnh.`,
+    mood ? `Nhạc ${moodLabel(mood).toLowerCase()}.` : '',
+    s.sfx === 'many' ? 'Nhiều tiếng động.' : s.sfx === 'none' ? 'Không tiếng động.' : '',
+    s.stickers ? 'Có nhãn dán.' : '',
+    s.boxed ? 'Tít trong hộp.' : '',
+  ].filter(Boolean).join(' ')
+}
 
 /** những gì app đã học, viết cho người dùng đọc (hàm thuần) */
 export function styleSummary(s: CapcutStyle): string[] {

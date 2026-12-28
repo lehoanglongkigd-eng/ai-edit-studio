@@ -129,7 +129,7 @@ export function hslLut(adj: HslAdjust, n = LUT_SIZE): Float32Array {
 /** Nội dung file .cube cho FFmpeg lut3d */
 export function cubeFile(adj: HslAdjust, n = LUT_SIZE): string {
   const lut = hslLut(adj, n)
-  const lines = ['TITLE "NSV Edit HSL"', `LUT_3D_SIZE ${n}`, 'DOMAIN_MIN 0 0 0', 'DOMAIN_MAX 1 1 1']
+  const lines = ['TITLE "CUKCUK HSL"', `LUT_3D_SIZE ${n}`, 'DOMAIN_MIN 0 0 0', 'DOMAIN_MAX 1 1 1']
   for (let i = 0; i < lut.length; i += 3) lines.push(`${lut[i].toFixed(5)} ${lut[i + 1].toFixed(5)} ${lut[i + 2].toFixed(5)}`)
   return lines.join('\n') + '\n'
 }

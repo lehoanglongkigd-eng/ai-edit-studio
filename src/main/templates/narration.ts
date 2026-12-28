@@ -26,12 +26,14 @@ export interface NarrationInput {
   clips: ClipInfo[]
   /** giây lời thân cần đọc */
   targetSec: number
+  /** (0.16) tốc độ đọc của giọng đã chọn, xem `speechPace` */
+  pace?: number
   /** video thứ mấy trong lượt nhiều video (khác bản → viết góc khác) */
   variant?: { index: number; total: number }
 }
 
-/** ~4 chữ (âm tiết) / giây — khớp tốc độ đọc ước lượng của app */
-export const narrationWords = (sec: number): number => Math.max(12, Math.round(sec * 4))
+/** số chữ (âm tiết) đọc vừa `sec` giây; mỗi nguồn giọng nhanh chậm khác nhau nên đưa thêm `pace` (0.16) */
+export const narrationWords = (sec: number, pace = 4): number => Math.max(12, Math.round(sec * pace))
 
 const ReplySchema = z.object({
   narration: z.string().describe('lời đọc tiếp sau hook, tiếng Việt có dấu, câu ngắn dễ đọc, không ký hiệu lạ, không emoji'),
@@ -47,7 +49,7 @@ const seenIn = (clips: ClipInfo[]): string =>
 
 export function narrationPrompt(inp: NarrationInput): string {
   const clips = seenIn(inp.clips)
-  const words = narrationWords(inp.targetSec)
+  const words = narrationWords(inp.targetSec, inp.pace)
   return [
     'Bạn viết lời thuyết minh cho video ngắn tiếng Việt (TikTok / Reels / Shorts, kiểu kênh tin nóng / hóng biến).',
     'Video mở bằng HOOK (giọng AI đọc), ngay sau đó giọng AI đọc tiếp LỜI THÂN — bạn viết phần lời thân này.',
@@ -72,7 +74,7 @@ export function narrationPrompt(inp: NarrationInput): string {
 }
 
 /** làm sạch lời Claude viết: bỏ ngoặc / gạch đầu dòng / emoji, gộp khoảng trắng, cắt theo trần (hàm thuần) */
-export function cleanNarration(s: string, targetSec: number): string {
+export function cleanNarration(s: string, targetSec: number, pace?: number): string {
   const t = s
     .replace(/^[\s"“”«»'-]+|[\s"“”«»']+$/g, '')
     .replace(/^\s*[-*•]\s*/gm, '')
@@ -80,7 +82,7 @@ export function cleanNarration(s: string, targetSec: number): string {
     .replace(/\s+/g, ' ')
     .trim()
   // trần mềm: gấp rưỡi số chữ cần, cắt ở cuối câu gần nhất
-  const max = Math.round(narrationWords(targetSec) * 1.5)
+  const max = Math.round(narrationWords(targetSec, pace) * 1.5)
   const words = t.split(' ')
   if (words.length <= max) return t
   const cutAt = words.slice(0, max).join(' ')
@@ -109,7 +111,7 @@ export async function writeNarration(inp: NarrationInput, o: { claude: BrainClau
     reply = msg.parsed_output
     await o.cache?.set(key, reply)
   }
-  const text = cleanNarration(reply.narration, inp.targetSec)
+  const text = cleanNarration(reply.narration, inp.targetSec, inp.pace)
   if (text.length < 2) throw new Error('Claude không viết được lời thân — thử ghi hook cụ thể hơn hoặc tự ghi lời.')
   return text
 }
@@ -147,6 +149,8 @@ export interface NewsTakesInput {
   topic?: string
   clips: ClipInfo[]
   targetSec: number
+  /** (0.16) tốc độ đọc của giọng đã chọn */
+  pace?: number
   /** tổng số video, tính cả video 1 */
   count: number
   /** (0.15) chủ đề riêng theo thứ tự video, tính cả video 1; '' = Claude tự chọn */
@@ -155,7 +159,7 @@ export interface NewsTakesInput {
 
 /** `at` = viết cho những video nào (số thứ tự từ 0) */
 export function newsTakesPrompt(inp: NewsTakesInput, done: NewsTake[], at: number[], again: boolean): string {
-  const words = narrationWords(inp.targetSec)
+  const words = narrationWords(inp.targetSec, inp.pace)
   const topics = topicBrief(inp.topics, at)
   return [
     'Bạn viết lời cho một loạt video ngắn tiếng Việt (TikTok / Reels / Shorts, kiểu kênh tin nóng) nói về CÙNG MỘT CHUYỆN, đăng trên cùng một kênh.',
@@ -209,7 +213,7 @@ export async function writeNewsTakes(inp: NewsTakesInput, o: { claude: BrainClau
         hook: plain(x.hook).slice(0, 400),
         ...(plain(x.kicker) ? { kicker: plain(x.kicker).slice(0, 18) } : {}),
         ...(plain(x.headline) ? { headline: shortTitle(plain(x.headline), 80) } : {}),
-        narration: cleanNarration(x.narration, inp.targetSec),
+        narration: cleanNarration(x.narration, inp.targetSec, inp.pace),
       }))
       .map((x) => (x.hook.length >= 2 && x.narration.length >= 2 ? x : undefined))
   }

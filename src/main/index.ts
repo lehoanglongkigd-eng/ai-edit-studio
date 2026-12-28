@@ -9,9 +9,9 @@ import { mkdir, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { rm } from 'node:fs/promises'
-import { app, BrowserWindow, dialog, ipcMain, Menu, shell } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, Menu, Notification, shell } from 'electron'
 import { IPC } from '@shared/ipc'
-import { abortRuns, registerIpc } from './ipc'
+import { abortRuns, phoneLearn, registerIpc } from './ipc'
 import { allowPath, handleMediaProtocol, registerMediaScheme } from './protocol'
 import { loadSettings, paths } from './store'
 import { checkForUpdatesFromMenu, initUpdater } from './updater'
@@ -29,6 +29,8 @@ setFfmpegFailHook(({ args, code, stderr }) =>
   writeLog('warn', `[ffmpeg] thoát mã ${code}${process.arch === 'x64' && app.runningUnderARM64Translation ? ' (bản Intel chạy qua Rosetta)' : ''}: ffmpeg ${args.map((a) => (/[\s"']/.test(a) ? JSON.stringify(a) : a)).join(' ').slice(0, 3000)}\n${stderr.trim().split('\n').slice(-20).join('\n') || '(stderr trống)'}`, true),
 )
 registerMediaScheme()
+// (0.16) tên app trên thông báo Windows: phải trùng appId của bản cài (electron-builder.cjs) thì thông báo mới hiện
+if (process.platform === 'win32' && app.isPackaged) app.setAppUserModelId('vn.aieditstudio.app')
 
 const argValue = (name: string): string | undefined => process.argv.find((a) => a.startsWith(`--${name}=`))?.slice(name.length + 3)
 const smokeOut = argValue('smoke-test')
@@ -39,6 +41,8 @@ let pendingOpen = argValue('open')
 let background = process.argv.includes('--background') && !smokeOut
 let lastActivity = Date.now()
 let mainWindow: BrowserWindow | null = null
+/** (0.16) thông báo đang hiện: giữ lại để còn bấm được, có cái mới thì thay cái cũ */
+let notice: Notification | null = null
 
 // một phiên bản duy nhất (theo thư mục dữ liệu): mở lần hai → đưa cửa sổ đang có lên (kèm file cần mở)
 if (!smokeOut && !app.requestSingleInstanceLock()) {
@@ -65,11 +69,12 @@ function createWindow(): BrowserWindow {
     minWidth: 1100,
     minHeight: 680,
     show: false,
-    backgroundColor: '#0e0e11',
+    backgroundColor: '#6d1327',
     title: APP_NAME,
     titleBarStyle: isMac ? 'hiddenInset' : 'hidden',
-    trafficLightPosition: { x: 14, y: 13 },
-    titleBarOverlay: isMac ? undefined : { color: '#141417', symbolColor: '#d4d4d8', height: 42 },
+    trafficLightPosition: { x: 14, y: 18 },
+    // (0.17) thanh trên cùng màu nền burgundy của app, nút thu / phóng / đóng màu kem
+    titleBarOverlay: isMac ? undefined : { color: '#6d1327', symbolColor: '#fbf5ea', height: 60 },
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
       contextIsolation: true,
@@ -212,11 +217,21 @@ app.whenReady().then(async () => {
     touch: () => {
       lastActivity = Date.now()
     },
+    notify: (n) => {
+      const open = mainWindow && !mainWindow.isDestroyed()
+      if (smokeOut || (open && mainWindow!.isFocused()) || !Notification.isSupported()) return
+      notice?.close()
+      const now = new Notification({ title: n.title, body: n.body })
+      notice = now
+      now.on('click', () => showMainWindow())
+      now.show()
+      if (n.brief) setTimeout(() => now.close(), 4000)
+    },
     log: (m) => console.log(m),
   }).catch((e: Error) => console.error('[templates] khởi động hàng đợi lỗi:', e))
   // cổng cho Claude bật độc lập: hàng đợi hỏng lúc mở app thì lệnh của Claude tự khởi động lại hàng đợi
   void syncControlServer().catch((e: Error) => console.error('[control]', e))
-  void startPhone(phoneDeps((m) => console.log(m))).catch((e: Error) => console.error('[phone]', e))
+  void startPhone({ ...phoneDeps((m) => console.log(m)), learn: phoneLearn }).catch((e: Error) => console.error('[phone]', e))
   if (background) enterBackground()
   else mainWindow = openMainWindow()
   void initUpdater({

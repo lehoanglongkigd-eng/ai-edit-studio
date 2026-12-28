@@ -24,9 +24,28 @@ export function estimateSpeechSec(text: string, rate = 4.2): number {
   return Math.round((syllables(t) / rate + commas * 0.22 + Math.max(0, stops - 1) * 0.38 + 0.25) * 100) / 100
 }
 
+/**
+ * (0.16) TỐC ĐỘ ĐỌC THẬT, âm tiết mỗi giây tính cả chỗ nghỉ — đo trên các câu đã tạo: giọng CapCut 4,64 (app rút bớt quãng nghỉ), Vbee
+ * tốc độ 1 là 4,58 và nhanh chậm theo đúng tốc độ chọn. Nguồn khác chưa đo đủ thì giữ mức chung 4.
+ */
+export function speechPace(voice?: VoicePace | null): number {
+  if (voice?.type === 'capcut') return 4.6
+  if (voice?.type === 'vbee') return Math.round(4.6 * clamp(voice.speed ?? 1, 0.5, 1.9) * 100) / 100
+  return 4
+}
+export interface VoicePace {
+  type: string
+  speed?: number
+}
+/** (0.16) giây đọc hết đoạn chữ này bằng giọng đã chọn; nguồn giọng chưa đo thì ước lượng như cũ (hàm thuần) */
+export const readSec = (text: string, voice?: VoicePace | null): number =>
+  voice?.type === 'capcut' || voice?.type === 'vbee' ? Math.round((syllables(text) / speechPace(voice)) * 100) / 100 : estimateSpeechSec(text)
+
 /** (0.12) nghỉ giữa hook và lời thân: 0,35 nghe bị hở */
 export const HOOK_TAIL = 0.2
 export const BODY_VOICE_TAIL = 0.6
+/** (0.16) phần video không có lời: nghỉ sau câu mở đầu và ngân sau câu cuối */
+export const QUIET_TAIL = HOOK_TAIL + BODY_VOICE_TAIL
 /** ngân sau câu nói cuối của mẫu trước khi vào CTA */
 export const SPEECH_TAIL = 0.25
 /** thân «giọng của mẫu» khi người dùng không đặt thời lượng */
@@ -72,7 +91,7 @@ export interface TimingInput {
 }
 
 /** điểm nhịp gần `t` nhất trong [lo, hi] (ưu tiên đầu ô nhịp nếu chênh không quá 0.12s); null nếu không có */
-function snap(t: number, lo: number, hi: number, beats: number[] | undefined, downbeats: number[] | undefined): number | null {
+export function snap(t: number, lo: number, hi: number, beats: number[] | undefined, downbeats: number[] | undefined): number | null {
   let best: number | null = null
   const consider = (b: number, bonus: number): void => {
     if (b < lo - 1e-6 || b > hi + 1e-6) return

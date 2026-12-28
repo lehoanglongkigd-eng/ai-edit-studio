@@ -28,6 +28,13 @@ export function topicOf(t: TakeTopic | undefined): string {
   return pick && text ? (foldText(text).startsWith(foldText(pick)) ? text : `${pick}: ${text}`) : pick || text
 }
 
+/** (0.16) ngược với `topicOf`: chủ đề đã gửi → ô chọn + ô tự ghi, để sửa lại lệnh cũ */
+export function takeOf(topic: string, kind: TemplateId): TakeTopic {
+  const t = topic.trim()
+  const pick = TOPIC_CHOICES[kind].find((c) => t === c || t.startsWith(`${c}: `))
+  return pick ? { pick, text: t.slice(pick.length + 2) } : { pick: '', text: t.slice(0, TAKE_TEXT_MAX) }
+}
+
 /** chủ đề của `count` video theo thứ tự ('' = Claude tự chọn); các video trước `from` đọc bài người dùng viết. Không video nào ghi → [] */
 export function topicList(takes: TakeTopic[], count: number, from = 0): string[] {
   const list = Array.from({ length: count }, (_, i) => (i < from ? '' : topicOf(takes[i])))

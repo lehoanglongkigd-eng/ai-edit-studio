@@ -3,7 +3,7 @@
  * Renderer chỉ gọi qua `window.studio` (contextBridge) — không có quyền Node trực tiếp.
  */
 import type { PhoneInfo } from './phone'
-import type { CapcutDraftInfo, CapcutLearnRequest, CapcutLearnVideoRequest, CapcutLearnVideoResult, CapcutStyle } from './capcut-style'
+import type { CapcutDraftInfo, CapcutLearnRequest, CapcutLearnVideoRequest, CapcutLearnVideoResult, CapcutStyle, SampleAbout } from './capcut-style'
 import type { AspectRatio, Asset, AudioFxType, AssetEye, AssetKind, AssetMeta, Clip, ColorAdjust, MusicRights, Project, WordTiming } from './schema/project'
 import type { AppSettings, PublicSettings, SecretName, SettingsUpdate, TtsProvider } from './schema/settings'
 import type { AiHealth } from './ai-health'
@@ -123,6 +123,8 @@ export interface AppInfo {
   ffprobe: { ok: boolean; path: string; version: string }
   userData: string
   projectsDir: string
+  /** (0.17) nơi lưu video app tự xuất */
+  outDir: string
   dev: boolean
 }
 
@@ -723,6 +725,8 @@ export interface SampleResult {
   warnings: string[]
   /** (0.11) số đo gộp của các clip: điểm cắt, hoà tan, chớp, tổng giây đã xem */
   counts?: { cuts: number; dissolves: number; flashes: number; sec: number }
+  /** (0.17) clip đầu tiên thuộc dạng video nào, nói về gì, khung nào làm bìa */
+  about?: SampleAbout
 }
 
 export interface JobPlanProgress {
@@ -832,7 +836,8 @@ export interface StudioApi {
   media: {
     probe(paths: string[]): Promise<ProbeResult[]>
     scan(folder: string): Promise<string[]>
-    thumbnail(path: string, atSec?: number): Promise<string | null>
+    /** width = bề ngang ảnh, bỏ trống = 320 */
+    thumbnail(path: string, atSec?: number, width?: number): Promise<string | null>
     waveform(path: string): Promise<number[] | null>
     analyzeReference(path: string): Promise<ReferenceAnalysis>
     /** Trích 1 khung hình (PNG) — dùng cho "Đóng băng khung" */
@@ -992,6 +997,10 @@ export interface StudioApi {
     cancel(id: string): Promise<boolean>
     /** xoá job đã xong/lỗi khỏi danh sách (không xoá video đã xuất) */
     remove(id: string): Promise<boolean>
+    /** (0.16) «Cho app bấm lại»: thử tự tạo giọng trong CapCut lần nữa; false = lượt dựng không còn chờ ở bước đó */
+    retryVoice(id: string): Promise<boolean>
+    /** (0.17) «Đưa lại sang CapCut»: lượt đã dựng xong mà có video chưa sang được */
+    toCapcut(id: string): Promise<boolean>
     onEvent(cb: (s: JobState) => void): () => void
     /** tóm tắt thư mục source (số clip, thời lượng) cho form */
     scanSource(folder: string): Promise<SourceScan>
@@ -1020,6 +1029,8 @@ export interface StudioApi {
   }
   /** (0.10) «mẫu của tôi»: học phong cách từ dự án CapCut trên máy (chỉ đọc) */
   capcut: {
+    /** (0.16) đưa CapCut lên trước, chưa chạy thì bật */
+    open(): Promise<void>
     drafts(): Promise<CapcutDraftInfo[]>
     styles(): Promise<CapcutStyle[]>
     learn(r: CapcutLearnRequest): Promise<CapcutStyle>
@@ -1247,6 +1258,8 @@ export const IPC = {
   jobsList: 'jobs:list',
   jobsCancel: 'jobs:cancel',
   jobsRemove: 'jobs:remove',
+  jobsRetryVoice: 'jobs:retry-voice',
+  jobsToCapcut: 'jobs:to-capcut',
   jobsEvent: 'jobs:event',
   jobsScanSource: 'jobs:scan-source',
   jobsReadScript: 'jobs:read-script',
@@ -1259,6 +1272,7 @@ export const IPC = {
   phoneSetOn: 'phone:set-on',
   phoneRenew: 'phone:renew',
   phoneSetFolders: 'phone:set-folders',
+  capcutOpen: 'capcut:open',
   capcutDrafts: 'capcut:drafts',
   capcutStyles: 'capcut:styles',
   capcutLearn: 'capcut:learn',

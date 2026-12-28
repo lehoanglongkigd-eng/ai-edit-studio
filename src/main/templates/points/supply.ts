@@ -80,7 +80,7 @@ export async function supplyPoints(kind: PointKind, mode: PointsParams['missing'
   // ── ảnh AI minh hoạ ──
   const draw = share.draw ?? imagePoints(illustrate, out.points)
   const painters = (d.ai?.footage ?? []).filter((c) => c.source === 'ai-image' && c.supports('image'))
-  if (draw.length && !painters.length) out.warnings.push('Chưa bật nguồn vẽ ảnh AI (Cài đặt → Nguồn media) nên video không có ảnh minh hoạ.')
+  if (draw.length && !painters.length) out.warnings.push('Chưa bật nguồn vẽ ảnh AI (Cài đặt → Ảnh và nhạc) nên video không có ảnh minh hoạ.')
   else if (draw.length) {
     const res = await fillMissing(
       draw.map((i) => ({ id: `y${i + 1}`, prompt: out.points[i].scene || `${out.points[i].title}. ${out.points[i].say}`, ...(out.points[i].sceneEn ? { promptEn: out.points[i].sceneEn } : {}), kind: 'image' as const, sec: 3 })),
@@ -103,7 +103,7 @@ export async function supplyPoints(kind: PointKind, mode: PointsParams['missing'
   }
   const need = out.points.map((p, i) => ({ p, i })).filter((x) => !x.p.clipIds.length)
   if (mode === 'ai' && need.length) {
-    if (!d.ai) out.warnings.push(`Có ${need.length} ý thiếu cảnh nhưng chưa bật nguồn AI nào (Cài đặt → Nguồn media) → dùng thẻ chữ.`)
+    if (!d.ai) out.warnings.push(`Có ${need.length} ý thiếu cảnh nhưng chưa bật nguồn AI nào (Cài đặt → Ảnh và nhạc) → dùng thẻ chữ.`)
     else {
       const res = await fillMissing(
         need.map(({ p, i }) => ({ id: `y${i + 1}`, prompt: p.scene || p.title, ...(p.sceneEn ? { promptEn: p.sceneEn } : {}), kind: 'video' as const, sec: 5 })),

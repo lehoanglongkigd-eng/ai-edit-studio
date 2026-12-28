@@ -48,7 +48,7 @@ export async function findDraftsDir(env: NodeJS.ProcessEnv = process.env): Promi
 
 /** tên thư mục hợp lệ, chưa có trong `root` (trùng thì thêm v2, v3…) */
 export function freeDraftName(root: string, wanted: string, taken: (p: string) => boolean = existsSync): string {
-  const base = wanted.normalize('NFC').replace(/[<>:"/\\|?*\u0000-\u001f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80).replace(/[. ]+$/, '') || 'NSV Edit'
+  const base = wanted.normalize('NFC').replace(/[<>:"/\\|?*\u0000-\u001f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80).replace(/[. ]+$/, '') || 'CUKCUK'
   for (let n = 1; ; n++) {
     const name = n === 1 ? base : `${base} v${n}`
     if (!taken(join(root, name))) return name
@@ -89,6 +89,7 @@ export async function exportToCapcut(project: Project, projectFile: string | nul
     ...(d.library?.textIn.length
       ? { textIn: (t: string, c: TextClip) => d.library!.textIn.find((a) => a.id === lookOf(c)?.anim?.id) ?? (c.kind === 'subtitle' && c.duration < 1_500_000 ? null : nearTextAnimation(d.library!.textIn, t)) }
       : {}),
+    ...(d.library?.stickers.length ? { sticker: (id: string) => d.library!.stickers.find((s) => s.id === id) ?? null } : {}),
     ...(d.rawText ? { rawText: true } : {}),
     path: (a) => {
       if (/^(data:|https?:|blob:)/.test(a.path)) return null
@@ -97,7 +98,7 @@ export async function exportToCapcut(project: Project, projectFile: string | nul
     },
   })
   if (!(draft.content.tracks as unknown[]).length) throw new Error('Dự án chưa có gì để đưa sang CapCut.')
-  if (!draft.media.some((m) => !m.drawn) && draft.notes[0]?.startsWith('Bỏ qua')) throw new Error('File hình của dự án không còn trên máy — tìm lại media trên timeline trước rồi thử lại.')
+  if (!draft.media.some((m) => !m.drawn) && draft.notes[0]?.startsWith('Bỏ qua')) throw new Error('File hình của dự án này không còn trên máy nên chưa đưa sang CapCut được.')
   const nowUs = Date.now() * 1000
   // ghi vào thư mục tạm rồi đổi tên một lần → CapCut không bao giờ thấy dự án dở dang
   const tmp = join(root, `.nsv-${randomUUID().slice(0, 8)}`)

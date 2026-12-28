@@ -25,6 +25,8 @@ export function Field({ label, children }: { label: ReactNode; children: ReactNo
 }
 
 export function Slider(props: {
+  /** tên của thanh trượt cho người dùng trình đọc màn hình */
+  label?: string
   value: number
   min: number
   max: number
@@ -38,9 +40,10 @@ export function Slider(props: {
   useEffect(() => setText(format(value)), [value, format])
   return (
     <div className="slider">
-      <input type="range" min={min} max={max} step={step} value={value} onChange={(e) => onChange(Number(e.target.value))} />
+      <input type="range" aria-label={props.label} min={min} max={max} step={step} value={value} onChange={(e) => onChange(Number(e.target.value))} />
       <input
         className="val"
+        aria-label={props.label}
         value={text}
         onChange={(e) => setText(e.target.value)}
         onBlur={() => {

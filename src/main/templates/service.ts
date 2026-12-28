@@ -8,12 +8,13 @@ import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { renameRetry } from '../fs-retry'
 import { homedir, tmpdir } from 'node:os'
 import { basename, dirname, extname, join, resolve } from 'node:path'
-import { app, ipcMain, shell } from 'electron'
+import { app, ipcMain, powerSaveBlocker, shell } from 'electron'
 import { APP_NAME } from '@shared/app'
 import type { ControlHandlers, MusicInfo, SourceScan, VoiceInfo } from '@shared/control'
 import { IPC, type ControlInfo, type ElevenListQuery, type ElevenListResult, type JobPlanProgress, type MusicLibInfo, type ProbeResult, type VbeeListResult } from '@shared/ipc'
 import type { CapcutLearnRequest } from '@shared/capcut-style'
-import type { Project } from '@shared/schema/project'
+import { resolveAssetPath } from '@shared/paths'
+import type { Asset, Project } from '@shared/schema/project'
 import type { BrandKit } from '@shared/library'
 import { MOODS, topMood, type LibTrack, type MusicMood } from '@shared/music-mood'
 import { DEFAULT_DIRECTOR, type TtsProvider } from '@shared/schema/settings'
@@ -31,7 +32,9 @@ import { listSystemVoices } from '../ai/providers/speech'
 import { ttsMissingReason } from '../brain/voice/ipc-voice'
 import { DEFAULT_CLAUDE_MODEL } from '../ai/providers/llm'
 import { readHookScript, readPlainScript } from './script-file'
-import { transcribeHost } from '../brain/index/asr-v2'
+import { transcribeHost, type WhisperCfg } from '../brain/index/asr-v2'
+import { listenClose, listenFast, type ListenOptions } from './listen'
+import type { Listener } from './points/live-cut'
 import { cached, cacheGet, cacheSet } from '../cache'
 import { lookUpright, uprightProject, type UprightCheck } from '../media/upright'
 import { visionBin } from '../resources'
@@ -47,6 +50,7 @@ import { thumbTitleProject } from '@shared/thumbnail'
 import { gridFor } from '../ai/montage-plan'
 import { resolveFfmpeg, runFfmpeg, runFfmpegCapture, type FfmpegBins } from '../media/ffmpeg'
 import { mapLimit, probeMedia, scanMediaFolderDetailed } from '../media/probe'
+import { thumbFile } from '../media/thumb-file'
 import { musicDir } from '../music'
 import { analyzeMusic, parseLoudnessLog } from '../music-lib/features'
 import { moodCounts, musicLibraryFolders, scanMusicLibrary, setTrackMood } from '../music-lib/library'
@@ -56,12 +60,18 @@ import { allowPath } from '../protocol'
 import { videoPreview } from '../render/preview'
 import { exportHeadless } from '../render/service'
 import { ensureSfx } from '../sfx'
-import { capcutAuto, capcutDrafts, capcutLibrary as scanLibrary, capcutStyles, learnCapcutStyle, removeCapcutStyle, sendToCapcut } from '../capcut/host'
+import { capcutAuto, capcutDrafts, capcutLibrary as scanLibrary, capcutStyles, learnCapcutStyle, openCapcut, removeCapcutStyle, sendToCapcut } from '../capcut/host'
 import { EMPTY_LIBRARY, nearSfx, type CapcutLibrary } from '../capcut/library'
 import { capcutTts, VOICE_MARK } from '../capcut/voice'
-import { addRecent, getSecret, listStyles, loadSettings, paths, safeGetPath, secretSnapshot, updateSettings } from '../store'
+import { placeStickers, stickerLook } from '../capcut/stickers'
+import { stillOf } from '../media/still'
+import { makeCover } from '../render/cover'
+import { addRecent, getSecret, listStyles, loadSettings, paths, secretSnapshot, updateSettings } from '../store'
 import { speechExcerpt } from './editor'
-import { JobQueue, estimateJobSec } from './runner'
+import { noticeOf, type Notice } from './notice'
+import { estimateJobSec } from '@shared/templates/progress'
+import { sourceFiles } from '@shared/templates/shots'
+import { JobQueue } from './runner'
 import { prefsFor } from './learn'
 import { lookClips } from './source-eye'
 
@@ -72,6 +82,8 @@ export interface TemplateHooks {
   openProject(file: string): Promise<boolean>
   /** có hoạt động (job/lệnh từ Claude) → app chạy nền chưa tự thoát */
   touch?(): void
+  /** (0.16) thông báo góc màn hình, chỉ hiện khi người dùng đang ở cửa sổ khác */
+  notify?(n: Notice): void
   log?(msg: string): void
 }
 
@@ -87,12 +99,7 @@ async function bins(): Promise<FfmpegBins> {
 
 const probe = async (b: FfmpegBins, p: string): Promise<ProbeResult> => cached<ProbeResult>('probe', p, 'v1', () => probeMedia(b, p))
 
-export const defaultOutDir = (): string => join(safeGetPath('videos') || join(homedir(), process.platform === 'win32' ? 'Videos' : 'Movies'), APP_NAME)
-
-async function outDir(): Promise<string> {
-  const s = await loadSettings()
-  return s.templates?.outDir?.trim() || defaultOutDir()
-}
+const outDir = async (): Promise<string> => paths.outDir(await loadSettings())
 
 // ───────── Kho nhạc ─────────
 
@@ -158,10 +165,43 @@ async function onlineMusic(mood: MusicMood, needSec: number, signal: AbortSignal
 // ───────── Nghe lời nói trong clip (whisper.cpp, cache chung với bộ não dựng) ─────────
 
 /** null = chưa cài whisper.cpp trong Cài đặt AI */
+async function whisperCfg(): Promise<WhisperCfg | null> {
+  const a = (await loadSettings()).providers.asr
+  return a.type === 'whisper-cpp' && a.binaryPath && a.modelPath ? { binaryPath: a.binaryPath, modelPath: a.modelPath, language: a.language || 'vi' } : null
+}
+
+/** (0.17) bộ nghe bản ghi dài để cắt livestream; null = chưa cài. Nghe khúc nào nhớ khúc đó nên dừng giữa chừng hay dựng lại không mất công nghe lần nữa */
+async function longListener(): Promise<Listener | null> {
+  const whisper = await whisperCfg()
+  if (!whisper) return null
+  const [b, tmpDir] = [await bins(), join(paths.cache, 'tmp')]
+  await mkdir(tmpDir, { recursive: true })
+  const options = (path: string, signal: AbortSignal): ListenOptions & { keep: NonNullable<ListenOptions['keep']> } => ({
+    bins: b,
+    whisper,
+    path,
+    tmpDir,
+    signal,
+    keep: (key, make) => {
+      const run = (): ReturnType<typeof make> => cached('live', path, `v1|${whisper.modelPath}|${key}`, make)
+      // có thể đang chờ chung một khúc với lượt «xem trước» vừa bị tắt: lượt đó hỏng thì tự nghe lấy
+      return run().catch((e) => {
+        if (signal.aborted) throw e
+        return run()
+      })
+    },
+  })
+  return {
+    fast: (path, sec, signal, say) => listenFast(options(path, signal), sec, say),
+    close: (path, clip, spans, signal) => {
+      const o = options(path, signal)
+      return o.keep(`ky|${createHash('sha1').update(JSON.stringify(spans)).digest('hex').slice(0, 20)}`, () => listenClose(o, clip, spans))
+    },
+  }
+}
+
 async function hostAsr(p: string, signal?: AbortSignal): Promise<TranscriptChunk[] | null> {
-  const s = await loadSettings()
-  const a = s.providers.asr
-  const whisper = a.type === 'whisper-cpp' && a.binaryPath && a.modelPath ? { binaryPath: a.binaryPath, modelPath: a.modelPath, language: a.language || 'vi' } : null
+  const whisper = await whisperCfg()
   if (!whisper) return null
   const b = await bins()
   const tmpDir = join(paths.cache, 'tmp')
@@ -347,13 +387,15 @@ export async function scanSource(folder: string, sheet: boolean, withSpeech = fa
   allowPath(root)
   const b = await bins()
   const scan = await scanMediaFolderDetailed(root)
+  // (0.17) source là một file (bản ghi livestream) thì tên file tính theo thư mục chứa nó
+  const base = scan.files[0] === root ? dirname(root) : root
   const warnings: string[] = []
   const probed = await mapLimit(scan.files.slice(0, 400), 6, async (p) => probe(b, p).catch(() => null))
   const ok = probed.filter((x): x is ProbeResult => !!x && (x.kind === 'video' || x.kind === 'image' || x.kind === 'audio'))
   if (scan.files.length > 400) warnings.push(`Thư mục có ${scan.files.length} file — chỉ đọc 400 file đầu.`)
   if (probed.length > ok.length) warnings.push(`${probed.length - ok.length} file không đọc được.`)
   const files: SourceScan['files'] = ok.map((x) => ({
-    name: x.path.slice(root.length + 1) || basename(x.path),
+    name: x.path.slice(base.length + 1) || basename(x.path),
     kind: x.kind as 'video' | 'image' | 'audio',
     ...(x.meta.duration ? { durationSec: Math.round(x.meta.duration / 1e4) / 100 } : {}),
     ...(x.meta.width ? { width: x.meta.width, height: x.meta.height } : {}),
@@ -379,7 +421,7 @@ export async function scanSource(folder: string, sheet: boolean, withSpeech = fa
           return [] as TranscriptChunk[]
         })
         if (tr === null) {
-          if (!closed) warnings.push('Chưa cài nhận lời nói (whisper.cpp) → không trích được lời trong clip. Mở app, bấm «Tự cài nhận lời nói» (Cài đặt AI hoặc Mẫu nhanh).')
+          if (!closed) warnings.push('Chưa cài bộ nghe lời nói (whisper) nên không trích được lời trong clip. Mở app, vào Cài đặt, mục AI, cài ở phần «Nghe lời nói trong clip».')
           return
         }
         if (closed) continue
@@ -394,7 +436,7 @@ export async function scanSource(folder: string, sheet: boolean, withSpeech = fa
     if (heard < todo.length && !warnings.some((w) => w.startsWith('Chưa cài')))
       warnings.push(`Mới nghe lời ${heard}/${todo.length} clip (lần đầu whisper nghe chậm) — app đang nghe tiếp trong nền; gọi lại nsv_scan_source withSpeech sau 1–2 phút để có đủ. Job body "speech" tự nghe, không cần chờ.`)
   }
-  const out: SourceScan = { folder: root, files, totals, warnings }
+  const out: SourceScan = { folder: base, files, totals, warnings }
   if (sheet && (totals.video || totals.image)) out.sheet = await overviewSheet(b, ok.filter((x) => x.kind !== 'audio')).catch(() => undefined)
   return out
 }
@@ -434,13 +476,13 @@ async function overviewSheet(b: FfmpegBins, items: ProbeResult[]): Promise<NonNu
 // ───────── Hàng đợi job ─────────
 
 export function jobQueue(): JobQueue {
-  if (!queue) throw new Error('Mẫu nhanh chưa khởi động.')
+  if (!queue) throw new Error('App đang khởi động, thử lại sau vài giây.')
   return queue
 }
 
 let ready: Promise<JobQueue> | null = null
 /** chờ hàng đợi khởi động xong (giao diện / Claude gọi ngay lúc app vừa mở); lần trước khởi động hỏng → thử lại */
-const q = (): Promise<JobQueue> => ready ?? (hooks ? initTemplates(hooks) : Promise.reject(new Error('Mẫu nhanh chưa khởi động.')))
+const q = (): Promise<JobQueue> => ready ?? (hooks ? initTemplates(hooks) : Promise.reject(new Error('App đang khởi động, thử lại sau vài giây.')))
 
 export function initTemplates(h: TemplateHooks): Promise<JobQueue> {
   hooks = h
@@ -497,6 +539,16 @@ async function startQueue(h: TemplateHooks): Promise<JobQueue> {
     const grid = await contactSheet(b, p, durSec, out, signal, { hwaccel: pl.hwaccel, keyframes: pl.keyframes }).catch(() => null)
     return { motion, grid }
   }
+  const seen = new Map<string, JobState>()
+  // (0.17) đang dựng thì giữ màn hình sáng: máy ngủ giữa chừng là hỏng lượt, màn hình khoá thì app không bấm được trong CapCut
+  let awake: number | null = null
+  const stayAwake = (on: boolean): void => {
+    if (on && awake === null) awake = powerSaveBlocker.start('prevent-display-sleep')
+    else if (!on && awake !== null) {
+      powerSaveBlocker.stop(awake)
+      awake = null
+    }
+  }
   queue = new JobQueue({
     dataDir: join(paths.userData, 'jobs'),
     voiceDir: join(paths.userData, 'voice-ai'),
@@ -522,15 +574,17 @@ async function startQueue(h: TemplateHooks): Promise<JobQueue> {
     brainCache: { get: (k) => cacheGet('tplbrain', k), set: (k, v) => cacheSet('tplbrain', k, v) },
     // nghe lời nói trong clip: whisper.cpp trong Cài đặt AI, cache chung với bộ não dựng ('asr2')
     asr: hostAsr,
+    listen: longListener,
     loudness: segLoudness,
     tts: jobTts,
+    voice: async () => (await loadSettings()).providers.tts,
     music: {
       library: async () => (await musicLibrary()).tracks,
       features: async (p) => analyzeMusic(await bins(), p),
       online: onlineMusic,
       search: (queries, needSec, mood, signal) => onlineMusic(mood, needSec, signal, queries),
     },
-    sfx: async (id) => nearSfx((await capcutLibrary()).sfx, id)?.path ?? ensureSfx(await bins(), id),
+    sfx: async (id, pick) => nearSfx((await capcutLibrary()).sfx, id, pick)?.path ?? ensureSfx(await bins(), id),
     style: async (id) => {
       const styles = await listStyles()
       return styles.find((s) => s.id === id) ?? styles.find((s) => s.id === 'style_news_explainer') ?? styles[0]
@@ -558,15 +612,34 @@ async function startQueue(h: TemplateHooks): Promise<JobQueue> {
       return { path: res.path, warnings: res.warnings, redrawn: res.redrawn, ...(res.imageUsd != null ? { imageUsd: res.imageUsd } : {}), ...(res.imageTokens ? { imageTokens: res.imageTokens } : {}) }
     },
     addRecent,
+    // (0.17) nhãn dán: xem khung hình thu nhỏ đúng lúc dán để tránh mặt người
+    stickers: async (project, projectFile, o) => {
+      const { stickers } = await capcutLibrary()
+      if (!stickers.length) return null
+      const b = await bins()
+      const size = project.settings.height > project.settings.width ? { w: 54, h: 96 } : { w: 96, h: 54 }
+      const path = (a: Asset): string | null => ((p) => (existsSync(p) ? p : null))(resolveAssetPath(projectFile, a.path))
+      return placeStickers(project, stickers, o, {
+        view: async (sec) => stillOf(project, sec, size, { bins: b, path, signal: o.signal }).then((data) => data && { ...size, data }, () => null),
+        look: (s) => stickerLook(b, s),
+      })
+    },
     capcutStyle: async (id) => (await capcutStyles()).find((s) => s.id === id) ?? null,
-    ...(process.platform === 'win32' ? { capcut: async (project: Project, file: string) => sendToCapcut(project, file, await bins()) } : {}),
+    ...(process.platform === 'win32' ? { capcut: async (project: Project, file: string, cover?: string) => sendToCapcut(project, file, await bins(), cover ? { cover } : {}) } : {}),
+    // (0.17) ảnh bìa cho lệnh dựng: ghép từ các cảnh của dự án, không cần đợi xuất video, không gọi AI vẽ
+    cover: async (r) => {
+      const [b, key] = [await bins(), await getSecret('anthropic')]
+      const path = (a: Asset): string | null => ((p) => (existsSync(p) ? p : null))(resolveAssetPath(r.projectFile, a.path))
+      const { projectFile: _f, meter, signal, ...i } = r
+      return makeCover(i, { bins: b, tmpDir: join(paths.cache, 'tmp'), path, rasterize: (p, s) => rasterHost().rasterize(p, s), claude: key ? { apiKey: key } : null, meter, signal })
+    },
     // clip quay nghiêng (máy ghi sai hướng) → xoay thẳng trên timeline; kiểm tra có cache theo file, chỉ trên macOS
     upright: async (project, projectDir) => {
       const bin = visionBin()
       if (!bin) return []
       return uprightProject(project, (p, kind, dur) => cached<UprightCheck>('upright', p, 'v1', () => lookUpright(bin, p, kind, dur)), projectDir)
     },
-    // ghi chú «thiếu cảnh, tìm và chèn» → chỉ nguồn AI (Seedance → ảnh OpenAI), trần theo Cài đặt → Nguồn media
+    // ghi chú «thiếu cảnh, tìm và chèn» → chỉ nguồn AI (Seedance → ảnh OpenAI), trần theo Cài đặt → Ảnh và nhạc
     aiFootage: async () => {
       const s = await loadSettings()
       const secret = await secretSnapshot()
@@ -581,6 +654,10 @@ async function startQueue(h: TemplateHooks): Promise<JobQueue> {
       h.touch?.()
       if (s.outDir) allowPath(s.outDir)
       h.broadcast(IPC.jobsEvent, s)
+      const n = noticeOf(seen.get(s.id), s)
+      seen.set(s.id, s)
+      stayAwake([...seen.values()].some((x) => x.status === 'running'))
+      if (n) h.notify?.(n)
     },
     log: h.log,
   })
@@ -589,7 +666,21 @@ async function startQueue(h: TemplateHooks): Promise<JobQueue> {
 }
 
 /** (0.10) đường nhận lệnh từ điện thoại */
-export const phoneDeps = (log?: (m: string) => void): PhoneDeps => ({ submit, list: async (n) => (await q()).list(n), cancel: async (id) => (await q()).cancel(id), log })
+export const phoneDeps = (log?: (m: string) => void): PhoneDeps => ({
+  submit,
+  list: async (n) => (await q()).list(n),
+  cancel: async (id) => (await q()).cancel(id),
+  retryVoice: async (id) => (await q()).retryVoice(id),
+  scan: async (folder) => {
+    const r = await scanSource(folder, false)
+    return { video: r.totals.video, image: r.totals.image, files: sourceFiles(r) }
+  },
+  picture: async (shot, width) => {
+    const f = await thumbFile(bins, shot.path, shot.sec, width)
+    return f ? readFile(f) : null
+  },
+  log,
+})
 
 /** (0.13) thư mục đổi tên / chuyển chỗ / ổ đĩa chưa cắm: báo ngay lúc bấm, đừng lặng lẽ dựng ra video toàn thẻ chữ */
 function checkFolders(job: TemplateJobInput): void {
@@ -618,7 +709,7 @@ const handlers: ControlHandlers = {
       speech: settings.providers.asr.type === 'whisper-cpp' && !!settings.providers.asr.binaryPath && !!settings.providers.asr.modelPath,
       tts: { engine: tts.type, voice: ttsLabel(tts), ok: !problem, ...(problem ? { problem } : {}) },
       music: { tracks: info?.tracks.length ?? 0, byMood: info?.byMood ?? (Object.fromEntries(MOODS.map((m) => [m.id, 0])) as Record<MusicMood, number>), online: settings.musicLibrary?.online ?? true },
-      capcutStyles: (await capcutStyles().catch(() => [])).map((x) => ({ id: x.id, name: x.name, kind: x.kind })),
+      capcutStyles: (await capcutStyles().catch(() => [])).map((x) => ({ id: x.id, name: x.name, kind: x.kind, ...(x.form ? { form: x.form } : {}) })),
       jobs: (await q()).busy,
       outDir: await outDir(),
     }
@@ -755,6 +846,8 @@ export function registerTemplateIpc(): void {
   ipcMain.handle(IPC.jobsList, async (_e, limit?: number) => (await q()).list(limit ?? 30))
   ipcMain.handle(IPC.jobsCancel, async (_e, id: string) => (await q()).cancel(id))
   ipcMain.handle(IPC.jobsRemove, async (_e, id: string) => (await q()).remove(id))
+  ipcMain.handle(IPC.jobsRetryVoice, async (_e, id: string) => (await q()).retryVoice(String(id)))
+  ipcMain.handle(IPC.jobsToCapcut, async (_e, id: string) => (await q()).toCapcut(String(id)))
   ipcMain.handle(IPC.jobsScanSource, (_e, folder: string) => scanSource(folder, false))
   ipcMain.handle(IPC.jobsReadScript, (_e, path: string) => readHookScript(String(path)))
   ipcMain.handle(IPC.jobsReadText, (_e, path: string) => readPlainScript(String(path)))
@@ -812,6 +905,7 @@ export function registerTemplateIpc(): void {
       lib.byMood = moodCounts(lib.tracks)
     }
   })
+  ipcMain.handle(IPC.capcutOpen, () => openCapcut())
   ipcMain.handle(IPC.capcutDrafts, () => capcutDrafts())
   ipcMain.handle(IPC.capcutStyles, () => capcutStyles())
   ipcMain.handle(IPC.capcutLearn, (_e, r: CapcutLearnRequest) =>

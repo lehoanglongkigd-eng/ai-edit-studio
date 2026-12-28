@@ -287,13 +287,13 @@ export async function writeScriptXlsx(path: string, scripts: XlsxScript[], opts:
     'docProps/core.xml',
     '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n' +
       '<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">' +
-      `<dc:title>${esc(opts.docTitle ?? scripts[0]?.title ?? 'Kịch bản NSV')}</dc:title><dc:creator>NSV Edit</dc:creator>` +
+      `<dc:title>${esc(opts.docTitle ?? scripts[0]?.title ?? 'Kịch bản NSV')}</dc:title><dc:creator>CUKCUK</dc:creator>` +
       '</cp:coreProperties>',
   )
   add(
     'docProps/app.xml',
     '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n' +
-      '<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties"><Application>NSV Edit</Application></Properties>',
+      '<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties"><Application>CUKCUK</Application></Properties>',
   )
   add(
     'xl/workbook.xml',

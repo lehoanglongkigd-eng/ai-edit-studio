@@ -26,12 +26,12 @@ export function mockTemplateApis(): Pick<StudioApi, 'jobs' | 'musicLib' | 'contr
     running: false,
     bridgeReady: false,
     claudeDesktop: { configPath: '~/Library/Application Support/Claude/claude_desktop_config.json', installed: false, stale: false },
-    claudeCodeCommand: 'claude mcp add nsv-edit -- "/Applications/NSV Edit.app/…" …',
+    claudeCodeCommand: 'claude mcp add nsv-edit -- "/Applications/CUKCUK.app/…" …',
   }
   const lib = (): MusicLibInfo => ({
     tracks,
     byMood: Object.fromEntries(MOODS.map((m) => [m.id, tracks.filter((t) => t.mood === m.id).length])) as Record<MusicMood, number>,
-    folders: ['~/Library/Application Support/NSV Edit/library/music'],
+    folders: ['~/Library/Application Support/CUKCUK/library/music'],
     online: true,
     scannedAt: Date.now(),
   })
@@ -40,6 +40,7 @@ export function mockTemplateApis(): Pick<StudioApi, 'jobs' | 'musicLib' | 'contr
   return {
     phone: { info: async () => phone, setOn: async () => phone, renew: async () => phone, setFolders: async () => phone },
     capcut: {
+      open: async () => undefined,
       drafts: async () => ['Máy sấy tóc', 'Nồi chiên', 'Bình giữ nhiệt'].map((name, i) => ({ name, durationSec: 34 + i * 9, updatedAt: Date.now() - i * 86_400_000 })),
       styles: async () => styles,
       learn: async (r) => {
@@ -48,7 +49,7 @@ export function mockTemplateApis(): Pick<StudioApi, 'jobs' | 'musicLib' | 'contr
         return s
       },
       learnVideo: async (r) => {
-        const s: CapcutStyle = { id: `cc_demo${styles.length + 1}`, name: r.name || r.title || 'Video mẫu', kind: r.kind, from: [r.title ?? 'Video mẫu'], ...(r.link ? { link: r.link } : {}), createdAt: new Date().toISOString(), shotSec: 1.2, transPerMin: 6, transitions: [], music: [], musicVolume: 0.2, guide: ['Mở bằng câu hỏi, cắt nhanh'] }
+        const s: CapcutStyle = { id: `cc_demo${styles.length + 1}`, name: r.name || r.title || 'Video mẫu', kind: r.kind ?? 'knowledge', form: /tóc|son|da\b/i.test(r.title ?? '') ? 'text' : 'voice', sfx: 'few', stickers: false, from: [r.title ?? 'Video mẫu'], ...(r.link ? { link: r.link } : {}), createdAt: new Date().toISOString(), shotSec: 1.2, transPerMin: 6, transitions: [], music: [], musicVolume: 0.2, guide: ['Mở bằng câu hỏi, cắt nhanh'] }
         styles = [s, ...styles]
         return { style: s, usedClaude: true, costUsd: 0.31, warnings: [] }
       },
@@ -68,7 +69,7 @@ export function mockTemplateApis(): Pick<StudioApi, 'jobs' | 'musicLib' | 'contr
           variants: Array.from({ length: job.count }, (_, i) => ({ index: i + 1, status: 'queued', warnings: [] })),
           createdAt: Date.now(),
           startedAt: Date.now(),
-          outDir: `~/Movies/NSV Edit/${job.name}`,
+          outDir: `~/Movies/CUKCUK/${job.name}`,
         }
         jobs.set(id, s)
         emit(s)
@@ -108,6 +109,14 @@ export function mockTemplateApis(): Pick<StudioApi, 'jobs' | 'musicLib' | 'contr
         return true
       },
       remove: async (id) => jobs.delete(id),
+      retryVoice: async (id) => {
+        const s = jobs.get(id)
+        if (s?.need?.kind !== 'voice') return false
+        s.need = { ...s.need, kind: 'hands' }
+        emit(s)
+        return true
+      },
+      toCapcut: async () => false,
       onEvent: (cb) => {
         subs.add(cb)
         return () => subs.delete(cb)

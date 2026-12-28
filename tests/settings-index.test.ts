@@ -3,12 +3,12 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
 import { AppSettingsSchema, DEFAULT_SETTINGS } from '@shared/schema/settings'
-import { autosaveMs, blocksOf, dirtyTabs, searchSettings, SETTINGS_BLOCKS, SETTINGS_TABS } from '@shared/settings-index'
+import { blocksOf, dirtyTabs, searchSettings, SETTINGS_BLOCKS, SETTINGS_TABS } from '@shared/settings-index'
 import { cacheUsage, clearCache } from '../src/main/cache-admin'
 
-describe('Cài đặt kiểu CapCut — mục lục + tìm kiếm', () => {
-  it('đủ 5 mục, mỗi mục có khối, id khối không trùng', () => {
-    expect(SETTINGS_TABS.map((t) => t.label)).toEqual(['Cài đặt AI', 'Giọng đọc', 'Nguồn media & nhạc', 'Hiệu năng', 'Chung'])
+describe('Cài đặt: mục lục + tìm kiếm', () => {
+  it('đủ 4 mục, mỗi mục có khối, id khối không trùng', () => {
+    expect(SETTINGS_TABS.map((t) => t.label)).toEqual(['AI', 'Giọng đọc', 'Ảnh và nhạc', 'Chung'])
     for (const t of SETTINGS_TABS) expect(blocksOf(t.id).length).toBeGreaterThan(0)
     expect(new Set(SETTINGS_BLOCKS.map((b) => b.id)).size).toBe(SETTINGS_BLOCKS.length)
   })
@@ -16,12 +16,13 @@ describe('Cài đặt kiểu CapCut — mục lục + tìm kiếm', () => {
   it('tìm không dấu, nhiều từ phải khớp hết, rỗng = không lọc', () => {
     expect(searchSettings('')).toBeNull()
     expect(searchSettings('   ')).toBeNull()
-    expect([...searchSettings('giong doc')!]).toEqual(expect.arrayContaining(['tts', 'isolate']))
+    expect([...searchSettings('giong doc')!]).toEqual(expect.arrayContaining(['tts']))
     expect(searchSettings('whisper')).toEqual(new Set(['asr']))
     expect(searchSettings('VBEE')).toEqual(new Set(['tts']))
     expect(searchSettings('bộ nhớ đệm')!.has('cache')).toBe(true)
     expect(searchSettings('chi phí')!.has('director')).toBe(true)
-    expect(searchSettings('proxy')!.has('proxy')).toBe(true)
+    // các mục của timeline cũ không còn chỗ dùng nên cũng không còn trong Cài đặt (0.17)
+    for (const x of ['proxy', 'tự lưu', 'bộ não', 'audd', 'demucs']) expect(searchSettings(x)!.size, x).toBe(0)
     expect(searchSettings('xyz khong co')!.size).toBe(0)
   })
 
@@ -29,19 +30,16 @@ describe('Cài đặt kiểu CapCut — mục lục + tìm kiếm', () => {
     const saved = structuredClone(DEFAULT_SETTINGS)
     const draft = structuredClone(DEFAULT_SETTINGS)
     expect(dirtyTabs(saved, draft, {}).size).toBe(0)
-    draft.render = { hardware: false }
+    draft.updates = { autoCheck: false }
     draft.providers.tts = { type: 'vbee', voice: 'hn_female_ngochuyen_full_48k-fhg', speed: 1 }
-    expect([...dirtyTabs(saved, draft, {})].sort()).toEqual(['performance', 'voice'])
+    expect([...dirtyTabs(saved, draft, {})].sort()).toEqual(['general', 'voice'])
     // key rỗng (chưa gõ gì) không tính; null = xoá key
-    expect([...dirtyTabs(saved, saved, { anthropic: '  ', audd: null })]).toEqual(['media'])
+    expect([...dirtyTabs(saved, saved, { anthropic: '  ', seedance: null })]).toEqual(['media'])
     // cổng MCP ghi ngay nên không tính là chưa lưu
     expect(dirtyTabs(saved, { ...saved, control: { enabled: false } }, {}).size).toBe(0)
   })
 
-  it('tự lưu: mặc định 20 giây, kẹp 5–300; cài đặt cũ không có «general» vẫn đọc được', () => {
-    expect(autosaveMs(undefined)).toBe(20_000)
-    expect(autosaveMs(1)).toBe(5_000)
-    expect(autosaveMs(9999)).toBe(300_000)
+  it('cài đặt cũ không có «general» vẫn đọc được', () => {
     const { general: _g, ...old } = { ...DEFAULT_SETTINGS, general: undefined }
     void _g
     expect(AppSettingsSchema.safeParse(old).success).toBe(true)

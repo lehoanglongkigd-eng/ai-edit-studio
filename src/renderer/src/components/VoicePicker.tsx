@@ -60,7 +60,7 @@ export function VbeeTuning({ value, onChange }: { value: Extract<TtsProvider, { 
       <span className="hint" style={{ margin: '0 0 0 6px' }} title="Mức nhấn nhá — chỉ một số giọng Vbee hỗ trợ (giọng khác bỏ qua)">
         Nhấn nhá
       </span>
-      <Slider value={value.emphasis ?? 0} min={0} max={100} step={10} onChange={(v) => onChange({ ...value, emphasis: Math.round(v / 10) * 10 })} format={(v) => (v ? String(v) : 'tắt')} />
+      <Slider label="Mức nhấn nhá" value={value.emphasis ?? 0} min={0} max={100} step={10} onChange={(v) => onChange({ ...value, emphasis: Math.round(v / 10) * 10 })} format={(v) => (v ? String(v) : 'tắt')} />
     </div>
   )
 }
@@ -68,7 +68,7 @@ export function VbeeTuning({ value, onChange }: { value: Extract<TtsProvider, { 
 /** Giọng thực sự dùng (null → theo Cài đặt) */
 export const effectiveTts = (v: TtsProvider | null, o: VoiceOptions | null): TtsProvider | null => v ?? o?.settings ?? null
 
-export function VoicePicker({ value, onChange, options, sample, compact, settingsLink, emotion }: { value: TtsProvider | null; onChange(v: TtsProvider | null): void; options: VoiceOptions | null; sample?: string; compact?: boolean; /** hiện nút mở Cài đặt AI (không dùng trong hộp thoại khác) */ settingsLink?: boolean; /** nghe thử theo cảm xúc này */ emotion?: VoiceEmotion }) {
+export function VoicePicker({ value, onChange, options, sample, compact, settingsLink, emotion, fixed }: { value: TtsProvider | null; onChange(v: TtsProvider | null): void; options: VoiceOptions | null; sample?: string; compact?: boolean; /** (0.16) dịch vụ đã chọn ở hàng nút phía trên rồi, không cần chọn lại */ fixed?: boolean; /** hiện nút mở Cài đặt AI (không dùng trong hộp thoại khác) */ settingsLink?: boolean; /** nghe thử theo cảm xúc này */ emotion?: VoiceEmotion }) {
   const [busy, setBusy] = useState(false)
   const [stop, setStop] = useState<null | (() => void)>(null)
   const [browse, setBrowse] = useState(false)
@@ -97,22 +97,25 @@ export function VoicePicker({ value, onChange, options, sample, compact, setting
   return (
     <div className={`voice-picker ${compact ? 'compact' : ''}`}>
       <div className="voice-picker-row">
-        <select
-          className="select"
-          value={engine}
-          onChange={(e) => {
-            const v = e.target.value as TtsEngine | 'settings'
-            onChange(v === 'settings' ? null : defaultTts(v, options?.settings))
-            setBrowse(v === 'vbee')
-          }}
-        >
-          <option value="settings">Theo Cài đặt AI ({ttsLabel(options?.settings)})</option>
-          {TTS_ENGINES.map((x) => (
-            <option key={x.value} value={x.value}>
-              {x.label}
-            </option>
-          ))}
-        </select>
+        {!fixed && (
+          <select
+            className="select"
+            value={engine}
+            aria-label="Dịch vụ giọng đọc"
+            onChange={(e) => {
+              const v = e.target.value as TtsEngine | 'settings'
+              onChange(v === 'settings' ? null : defaultTts(v, options?.settings))
+              setBrowse(v === 'vbee')
+            }}
+          >
+            <option value="settings">Theo Cài đặt AI ({ttsLabel(options?.settings)})</option>
+            {TTS_ENGINES.map((x) => (
+              <option key={x.value} value={x.value}>
+                {x.label}
+              </option>
+            ))}
+          </select>
+        )}
         {value?.type === 'system' && (
           <select className="select" value={value.voice} onChange={(e) => onChange({ ...value, voice: e.target.value })}>
             <option value="">Tự chọn giọng tiếng Việt</option>
@@ -165,22 +168,22 @@ export function VoicePicker({ value, onChange, options, sample, compact, setting
       {value?.type === 'system' && (
         <div className="voice-picker-row">
           <span className="hint" style={{ margin: 0, minWidth: 56 }}>Tốc độ</span>
-          <Slider value={value.rate} min={0.6} max={1.6} step={0.05} onChange={(v) => onChange({ ...value, rate: v })} format={(v) => `${v.toFixed(2)}×`} />
+          <Slider label="Tốc độ đọc" value={value.rate} min={0.6} max={1.6} step={0.05} onChange={(v) => onChange({ ...value, rate: v })} format={(v) => `${v.toFixed(2)}×`} />
         </div>
       )}
       {value?.type === 'fpt' && (
         <div className="voice-picker-row">
           <span className="hint" style={{ margin: 0, minWidth: 56 }}>Tốc độ</span>
-          <Slider value={value.speed} min={-3} max={3} step={1} onChange={(v) => onChange({ ...value, speed: Math.round(v) })} format={(v) => (v > 0 ? `+${v}` : String(v))} />
+          <Slider label="Tốc độ đọc" value={value.speed} min={-3} max={3} step={1} onChange={(v) => onChange({ ...value, speed: Math.round(v) })} format={(v) => (v > 0 ? `+${v}` : String(v))} />
         </div>
       )}
       {(value?.type === 'viettel' || value?.type === 'vbee') && (
         <div className="voice-picker-row">
           <span className="hint" style={{ margin: 0, minWidth: 56 }}>Tốc độ</span>
           {value.type === 'viettel' ? (
-            <Slider value={value.speed} min={0.8} max={1.2} step={0.1} onChange={(v) => onChange({ ...value, speed: Math.round(v * 10) / 10 })} format={(v) => `${v.toFixed(1)}×`} />
+            <Slider label="Tốc độ đọc" value={value.speed} min={0.8} max={1.2} step={0.1} onChange={(v) => onChange({ ...value, speed: Math.round(v * 10) / 10 })} format={(v) => `${v.toFixed(1)}×`} />
           ) : (
-            <Slider value={value.speed} min={0.5} max={1.5} step={0.05} onChange={(v) => onChange({ ...value, speed: Math.round(v * 20) / 20 })} format={(v) => `${v.toFixed(2)}×`} />
+            <Slider label="Tốc độ đọc" value={value.speed} min={0.5} max={1.5} step={0.05} onChange={(v) => onChange({ ...value, speed: Math.round(v * 20) / 20 })} format={(v) => `${v.toFixed(2)}×`} />
           )}
         </div>
       )}
@@ -191,7 +194,7 @@ export function VoicePicker({ value, onChange, options, sample, compact, setting
           <AlertTriangle size={12} /> {problem}
           {settingsLink && (!eff || ['none', 'fpt', 'elevenlabs', 'vbee', 'viettel'].includes(eff.type)) && (
             <button className="btn ghost sm" style={{ marginLeft: 6 }} onClick={() => editor().openSettings('voice')}>
-              Mở Cài đặt → Giọng đọc
+              Mở Cài đặt
             </button>
           )}
         </div>

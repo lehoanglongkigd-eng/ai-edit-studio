@@ -4,6 +4,7 @@
  */
 import type { z } from 'zod'
 import type { AspectRatio } from '@shared/schema/project'
+import type { JobNeed } from '@shared/templates/job'
 import type { VoiceEmotion } from '@shared/tts-voices'
 import type { FootageSource } from '@shared/schema/style'
 import type { AsrWord } from '../align'
@@ -42,6 +43,10 @@ export interface TtsPrepare {
   name: string
   signal?: AbortSignal
   say?(message: string): void
+  /** (0.16) đang cần người dùng làm gì; null = hết cần */
+  need?(n: JobNeed | null): void
+  /** (0.16) người dùng vừa bảo app bấm lại (đọc một lần là hết) */
+  again?(): boolean
 }
 
 export interface TtsClient {

@@ -1,6 +1,6 @@
 /**
  * CẦU MCP (stdio) — Claude Desktop / Claude Code chạy file này:
- *   ELECTRON_RUN_AS_NODE=1 "<NSV Edit>" nsv-mcp.cjs --user-data-dir <userData> [--app <NSV Edit>]
+ *   ELECTRON_RUN_AS_NODE=1 "<CUKCUK>" nsv-mcp.cjs --user-data-dir <userData> [--app <CUKCUK>]
  * Mỗi dòng stdin là một JSON-RPC 2.0 (MCP); công cụ được chuyển thành POST /rpc tới máy chủ điều khiển trong app
  * (cổng + token đọc từ <userData>/control.json). App chưa chạy mà có --app thì tự mở nền rồi chờ.
  *
@@ -21,7 +21,7 @@ declare const __NSV_VERSION__: string | undefined
 export const BRIDGE_VERSION: string = typeof __NSV_VERSION__ === 'string' ? __NSV_VERSION__ : (process.env.NSV_VERSION ?? '0.6.0')
 
 export const NOT_RUNNING_MESSAGE =
-  'Hãy mở NSV Edit trên máy này rồi thử lại — ứng dụng chưa chạy nên Claude chưa điều khiển được (cầu nối không có đường dẫn app để tự mở; cài lại kết nối Claude từ trong NSV Edit để bật tự mở).'
+  'Hãy mở CUKCUK trên máy này rồi thử lại — ứng dụng chưa chạy nên Claude chưa điều khiển được (cầu nối không có đường dẫn app để tự mở; cài lại kết nối Claude từ trong CUKCUK để bật tự mở).'
 
 export type FetchLike = (url: string, init?: RequestInit) => Promise<Response>
 export interface SpawnedLike {
@@ -32,7 +32,7 @@ export type SpawnLike = (command: string, args: string[], options: SpawnOptions)
 
 export interface BridgeOptions {
   userDataDir: string
-  /** file chạy NSV Edit — có thì tự mở app (--background) khi app chưa chạy */
+  /** file chạy CUKCUK — có thì tự mở app (--background) khi app chưa chạy */
   appPath?: string
   fetchImpl?: FetchLike
   spawnImpl?: SpawnLike
@@ -128,25 +128,25 @@ export function createBridge(opts: BridgeOptions): Bridge {
       // KHÔNG truyền ELECTRON_RUN_AS_NODE sang app — nếu không app sẽ chạy như node chứ không mở Electron
       const env = { ...process.env }
       delete env.ELECTRON_RUN_AS_NODE
-      log(`NSV Edit chưa chạy — mở nền: ${appPath} --background`)
+      log(`CUKCUK chưa chạy — mở nền: ${appPath} --background`)
       try {
         const child = spawnImpl(appPath, ['--background'], { detached: true, stdio: 'ignore', env, windowsHide: true })
         child.on?.('error', (e) => (failed.error = e))
         child.unref()
       } catch (e) {
-        throw new BridgeError(`Không mở được NSV Edit (${appPath}): ${errMsg(e)}`)
+        throw new BridgeError(`Không mở được CUKCUK (${appPath}): ${errMsg(e)}`)
       }
       const deadline = Date.now() + launchTimeout
       while (Date.now() < deadline) {
-        if (failed.error) throw new BridgeError(`Không mở được NSV Edit (${appPath}): ${failed.error.message}`)
+        if (failed.error) throw new BridgeError(`Không mở được CUKCUK (${appPath}): ${failed.error.message}`)
         const info = await readControl()
         if (info && (await healthy(info))) {
-          log(`NSV Edit sẵn sàng ở cổng ${info.port}`)
+          log(`CUKCUK sẵn sàng ở cổng ${info.port}`)
           return info
         }
         await sleep(250)
       }
-      throw new BridgeError(`Đã mở NSV Edit nhưng sau ${Math.round(launchTimeout / 1000)} giây vẫn chưa sẵn sàng. Hãy mở app thủ công rồi thử lại.`)
+      throw new BridgeError(`Đã mở CUKCUK nhưng sau ${Math.round(launchTimeout / 1000)} giây vẫn chưa sẵn sàng. Hãy mở app thủ công rồi thử lại.`)
     })().finally(() => {
       launching = null
     })
@@ -165,7 +165,7 @@ export function createBridge(opts: BridgeOptions): Bridge {
       })
     } catch (e) {
       if (signal?.aborted) throw new CancelledError('cancelled')
-      if (timeout.aborted) throw new BridgeError(`NSV Edit không phản hồi sau ${Math.round(httpTimeout / 1000)} giây (lệnh ${method}).`)
+      if (timeout.aborted) throw new BridgeError(`CUKCUK không phản hồi sau ${Math.round(httpTimeout / 1000)} giây (lệnh ${method}).`)
       throw e
     }
     const raw = await res.text()
@@ -176,7 +176,7 @@ export function createBridge(opts: BridgeOptions): Bridge {
       /* không phải JSON */
     }
     if (res.status === 401) throw new UnauthorizedError(typeof body.error === 'string' ? body.error : 'Unauthorized')
-    if (!res.ok) throw new BridgeError(typeof body.error === 'string' ? body.error : `NSV Edit trả lỗi HTTP ${res.status}.`)
+    if (!res.ok) throw new BridgeError(typeof body.error === 'string' ? body.error : `CUKCUK trả lỗi HTTP ${res.status}.`)
     return body.result
   }
 
@@ -189,7 +189,7 @@ export function createBridge(opts: BridgeOptions): Bridge {
       if (e instanceof UnauthorizedError) {
         // app vừa khởi động lại → token mới
         const again = (await readControl()) ?? (opts.appPath ? await launch() : null)
-        if (!again || again.token === info.token) throw new BridgeError('NSV Edit từ chối token (control.json không khớp). Hãy khởi động lại NSV Edit rồi thử lại.')
+        if (!again || again.token === info.token) throw new BridgeError('CUKCUK từ chối token (control.json không khớp). Hãy khởi động lại CUKCUK rồi thử lại.')
         return await post(again, method, params, signal)
       }
       if (hasCode(e, 'ECONNREFUSED')) {
@@ -198,7 +198,7 @@ export function createBridge(opts: BridgeOptions): Bridge {
       }
       if (e instanceof BridgeError || e instanceof CancelledError) throw e
       const code = (e as { cause?: { code?: unknown } }).cause?.code
-      throw new BridgeError(`Không kết nối được NSV Edit: ${errMsg(e)}${typeof code === 'string' ? ` (${code})` : ''}. Thử lại hoặc khởi động lại app.`)
+      throw new BridgeError(`Không kết nối được CUKCUK: ${errMsg(e)}${typeof code === 'string' ? ` (${code})` : ''}. Thử lại hoặc khởi động lại app.`)
     }
   }
 
@@ -226,7 +226,7 @@ export function createBridge(opts: BridgeOptions): Bridge {
         const protocolVersion = (SUPPORTED_PROTOCOLS as readonly unknown[]).includes(asked) ? (asked as string) : SUPPORTED_PROTOCOLS[0]
         const client = isObject(params) && isObject(params.clientInfo) ? `${String(params.clientInfo.name)} ${String(params.clientInfo.version ?? '')}`.trim() : 'không rõ'
         log(`initialize từ ${client} (giao thức ${String(asked)} → ${protocolVersion})`)
-        return { protocolVersion, capabilities: { tools: { listChanged: false } }, serverInfo: { name: 'nsv-edit', title: 'NSV Edit', version }, instructions: SERVER_INSTRUCTIONS }
+        return { protocolVersion, capabilities: { tools: { listChanged: false } }, serverInfo: { name: 'nsv-edit', title: 'CUKCUK', version }, instructions: SERVER_INSTRUCTIONS }
       }
       case 'ping':
         return {}
@@ -314,7 +314,7 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 
   const { userDataDir, appPath } = parseArgs(argv)
   if (!userDataDir) {
-    process.stderr.write('[nsv-mcp] Thiếu --user-data-dir <thư mục dữ liệu NSV Edit> (hoặc biến môi trường NSV_USER_DATA).\n')
+    process.stderr.write('[nsv-mcp] Thiếu --user-data-dir <thư mục dữ liệu CUKCUK> (hoặc biến môi trường NSV_USER_DATA).\n')
     process.exit(2)
   }
   const bridge = createBridge({ userDataDir, appPath })
@@ -333,7 +333,7 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
     // client đóng stdin → trả nốt các yêu cầu đang chạy rồi thoát
     void Promise.allSettled([...pending]).then(() => process.exit(0))
   })
-  process.stderr.write(`[nsv-mcp] NSV Edit MCP ${BRIDGE_VERSION} sẵn sàng (userData: ${userDataDir}${appPath ? `, tự mở: ${appPath}` : ''})\n`)
+  process.stderr.write(`[nsv-mcp] CUKCUK MCP ${BRIDGE_VERSION} sẵn sàng (userData: ${userDataDir}${appPath ? `, tự mở: ${appPath}` : ''})\n`)
 }
 
 /** chạy trực tiếp (node/electron-as-node nsv-mcp.cjs, tsx bridge.ts) → khởi động; import trong test → không */

@@ -277,7 +277,7 @@ describe('kho CapCut trên máy', () => {
     for (const d of Object.values<any>(c.drafts)) for (const a of d.uses.audios) a.name = 'Từ đệm'
     writeFileSync(cacheFile, JSON.stringify(c))
     expect((await scanCapcutLibrary({ cacheFile, draftsDir: root })).music.map((m) => m.name)).toEqual(['Từ đệm'])
-    expect(await scanCapcutLibrary({ cacheFile, draftsDir: null })).toEqual({ music: [], sfx: [], transitions: [], textIn: [], fonts: [], voices: [] })
+    expect(await scanCapcutLibrary({ cacheFile, draftsDir: null })).toEqual({ music: [], sfx: [], transitions: [], textIn: [], stickers: [], fonts: [], voices: [] })
   })
 
   it('chuyển cảnh gắn vào đoạn trước, không dài quá đoạn; bài nhạc mang đúng mã của kho', () => {

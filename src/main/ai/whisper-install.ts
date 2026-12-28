@@ -285,7 +285,7 @@ export async function installWhisper(d: WhisperInstallDeps, progress: Progress, 
   const plan = await planWhisper(d)
   if (plan.binary.status === 'brew')
     throw new InstallError('Máy Mac cần cài chương trình whisper.cpp trước: mở Terminal, chạy «brew install whisper-cpp», xong bấm Kiểm tra lại — app sẽ tự tải model.', 'brew')
-  if (plan.binary.status === 'unsupported') throw new InstallError('Máy này chưa hỗ trợ tự cài — cài whisper.cpp thủ công rồi chọn đường dẫn ở Cài đặt AI.', 'unsupported')
+  if (plan.binary.status === 'unsupported') throw new InstallError('Máy này chưa hỗ trợ tự cài — cài whisper.cpp thủ công rồi chọn đường dẫn ở Cài đặt → AI.', 'unsupported')
   const binA = plan.binary.status === 'download' ? binaryAsset(d) : null
   const m = modelAsset(d)
   const modelLeft = plan.model.status === 'download' ? m.size - Math.min(await sizeOf(`${modelDest(d)}.part`), m.size) : 0

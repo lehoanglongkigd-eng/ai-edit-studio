@@ -3,6 +3,38 @@
 Mỗi lần phát hành, thêm một mục `## [x.y.z] — ngày` ở trên cùng. Nội dung mục đó được đăng làm
 ghi chú phát hành trên GitHub và hiện trong app của người dùng ("Có gì mới").
 
+## [0.17.0] — 2026-12-28
+**App có tên mới CUKCUK, logo mới, màu đỏ burgundy và trắng kem. Cả màn hình chỉ còn ba tấm: Source + Mẫu = Video.**
+
+- **Ba tấm, làm từ trái sang phải**: thả thư mục clip, chọn mẫu bằng hình, ghi video nói về gì rồi bấm Dựng. App lo phần đầu, CapCut lo phần dựng.
+- **Đã bỏ cho gọn**: timeline trong app, mục «Đã dựng», «Công cụ khác», Mẫu nhanh, kịch bản dạng bảng, dựng từ thư mục có kịch bản, kiểu edit. Dự án timeline cũ vẫn nằm nguyên trên máy.
+- **Gửi clip mẫu là xong**: dán link TikTok, YouTube hoặc thả file. Học xong app tự lưu thành mẫu có hình của clip đó và dùng luôn, lần sau chỉ cần bấm chọn.
+- **Dạng «Nhạc và chữ»**: cho clip beauty không cần giọng đọc. AI viết từng dòng chữ hoặc bạn tự ghi, chữ đổi đúng phách nhạc.
+- **Dạng «Cắt livestream»**: đưa nguyên file live, app nghe hết rồi cắt những đoạn nói hay nhất thành từng video, giữ giọng thật, thêm tít, phụ đề, nhạc. Ghi muốn lấy đoạn nói về gì, hoặc để app tự chọn.
+- **Tiếng động đỡ nhàm**: chọn theo câu đang nói, mỗi video một bộ khác, to đều nhau và vào đúng lúc cắt cảnh. Chọn được Nhiều, Ít hoặc Tắt.
+- **Nhãn dán** trong kho CapCut được dán ở chỗ hợp lời. **Ảnh bìa** ghép khung hình đẹp nhất với tít, làm luôn trong lượt dựng, đặt làm bìa dự án CapCut và lưu thành file ảnh.
+- **Tạo giọng CapCut đỡ phải bấm tay**: trượt thì app tự thử lại, xong thì trả chuột và cửa sổ bạn đang dùng, màn hình không tự tắt giữa chừng. CapCut đang mở dự án khác thì có nút «Đóng dự án đó, làm tiếp».
+- **«Đưa lại sang CapCut»**: video dựng xong mà chưa sang được CapCut thì bấm nút này, không phải dựng lại.
+- **Điện thoại** cũng ba tấm, cùng màu: học mẫu từ link, theo dõi từng video, xem và lưu ảnh bìa.
+- **Ra lệnh từ Claude** dùng được cả hai dạng mới, tiếng động, nhãn dán và ảnh bìa.
+- **Có luôn các phần sửa của bản dùng thử 0.16.0**: video dài đúng số giây đã đặt, xem và sửa kịch bản trước khi dựng, báo ở góc màn hình khi app cần bạn.
+- Cài đặt, khoá API, mẫu đã học và kho nhạc giữ nguyên khi cập nhật.
+
+## [0.16.0] — 2026-12-28
+**Màn chính làm lại: lệnh dựng nằm gọn bên trái, từng video hiện bên phải. Lúc nào app cần bạn thì hiện khối vàng và báo ở góc màn hình.**
+
+- **Thấy video trước khi dựng**: mỗi video là một khung dọc, có cảnh thật trong source và tít đúng kiểu chữ bạn chọn. Chủ đề từng video chọn hoặc ghi ngay trên đầu khung đó.
+- **Nút «Dựng» luôn nằm trên màn hình**, không phải cuộn xuống tìm. Mẫu, chữ, nhạc, giọng, độ dài, ảnh AI gom thành 6 dòng «Cách dựng»; app giữ như lần trước, bấm vào dòng nào thì đổi dòng đó.
+- **Xem kịch bản trước**: đọc từng bài, sửa lời ngay trên màn hình, hoặc cho AI viết lại riêng một bài.
+- **Đang dựng**: từng khung cho biết video đó đến đâu, cả lượt còn khoảng mấy phút.
+- **App cần bạn thì nói rõ**: khối vàng ghi việc cần làm, kèm thông báo ở góc màn hình khi bạn đang mở phần mềm khác.
+- **«Cho app bấm lại»**: app chưa tự tạo được giọng trong CapCut thì bấm nút này, không phải dựng lại từ đầu. Trên điện thoại cũng có.
+- **Dựng xong** có nút «Mở CapCut» và danh sách chỗ nên xem lại. Mục **«Đã dựng»** giữ các lượt cũ, bấm **«Dùng lại lệnh»** để sửa rồi dựng tiếp.
+- **Công cụ khác** (thanh trên) gom Mẫu nhanh, dự án timeline, dựng theo clip mẫu, dựng từ thư mục có kịch bản, kịch bản dạng bảng, kiểu edit. Không bỏ chức năng nào.
+- **Trang điện thoại làm lại** giống màn trên máy tính: thấy ảnh nhỏ của source, chọn chủ đề từng video, học mẫu mới từ link, theo dõi từng video.
+- **Sửa lỗi video ngắn hơn số giây đã đặt** (đặt 40 giây mà ra 25 giây): app tính số chữ theo tốc độ đọc của giọng bạn chọn, viết xong thì đếm lại, bài nào lệch nhiều thì cho AI viết lại cho vừa.
+- **Sửa lỗi app tự bấm giọng bị trượt khi CapCut vừa mở**: app chờ CapCut hiện xong mới bấm, trượt thì bấm lại. Đã bấm tạo giọng rồi thì không bấm lần hai, tránh trừ điểm hai lần.
+
 ## [0.15.0] — 2026-12-26
 **Dựng từ 2 video trở lên thì chọn được chủ đề riêng cho từng video: video 1 nguyên nhân, video 2 tính năng, video 3 lý do…**
 

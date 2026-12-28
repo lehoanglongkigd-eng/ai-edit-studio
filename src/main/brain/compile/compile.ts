@@ -15,7 +15,7 @@ import { commonSafe, subtitleSafeBottom, subtitleSafeY } from '@shared/safe-zone
 import { applyLook, COLOR_LOOKS, NEUTRAL_COLOR } from '@shared/color'
 import { faceOnCanvas, pickTextY, textBlockHeight } from '@shared/eye'
 import { buildGraphic, type GraphicContext } from '@shared/brain/graphics'
-import { ENDS_AT_ANCHOR, isSoundFx, type Anchor, type Edl, type EdlAroll, type EdlBroll, type EdlGraphic, type EdlMusic, type EdlScene, type EdlVo, type Grade, type Graphic } from '@shared/brain/edl'
+import { ENDS_AT_ANCHOR, isSoundFx, PASSES_ANCHOR, SOFT_SFX, soundKey, type Anchor, type Edl, type EdlAroll, type EdlBroll, type EdlGraphic, type EdlMusic, type EdlScene, type EdlVo, type Grade, type Graphic } from '@shared/brain/edl'
 import type { IndexWord, MediaEntry, MediaIndex, Shot } from '@shared/brain/media-index'
 import type { QaProblem } from '@shared/brain/report'
 import type { ScriptSpec, SpecLine } from '@shared/brain/script-spec'
@@ -43,6 +43,7 @@ import { assetFromProbe, createAudioClip, createEffectClip, createImageClip, cre
 import { clipEnd, cloneDeep, setProjectGrade } from '@shared/timeline/ops'
 import { applyPunchIns, closeSmallGaps, musicLoop, steadyChunks } from '../../ai/director'
 import { textSimilarity } from '../index/asr-guard'
+import { evenOut, type SoundShape } from '../../media/sound-shape'
 
 export interface CompileInput {
   edl: Edl
@@ -54,6 +55,8 @@ export interface CompileInput {
   projectName: string
   /** asset SFX đã tạo sẵn (id SFX → asset) cho fx âm thanh (whoosh, pop, riser, cine-hit…) */
   sfx?: Map<string, Asset>
+  /** (0.17) hình dạng từng file tiếng (theo đường dẫn) để đặt đúng chỗ và cân độ to; không có = theo mốc quen của từng loại */
+  sfxShape?: Map<string, SoundShape>
   startedAt?: string
 }
 
@@ -89,6 +92,17 @@ export interface CompileResult {
 const us = (s: number): number => Math.round(s * 1e6)
 const SCENE_FILL_MIN = 2
 const SCENE_FILL_MAX = 8
+
+const SUB_REST = 0.45
+/** (0.17) hộp tít tắt giữa cụm phụ đề thì hiện phần còn lại của cụm, không thì hình trống chữ cả giây (hàm thuần) */
+export function afterTitle(ch: { start: number; end: number; text: string }, from: number, heard: TimedWord[]): { start: number; end: number; text: string } | null {
+  if (ch.start >= from - us(0.05)) return ch
+  const text = ch.text.split(/\s+/).filter(Boolean)
+  const words = heard.filter((w) => w.start >= ch.start - 50_000 && w.start < ch.end)
+  const starts = words.length === text.length ? words.map((w) => w.start) : text.map((_, i) => ch.start + ((ch.end - ch.start) * i) / text.length)
+  const k = starts.findIndex((t) => t >= from - us(0.05))
+  return k < 1 || ch.end - starts[k] < us(SUB_REST) ? null : { start: Math.round(starts[k]), end: ch.end, text: text.slice(k).join(' ') }
+}
 
 /** Tách khoảng thời gian một clip A-roll ra từng câu theo số từ (xấp xỉ khi một đoạn nói nhiều câu) */
 export function splitLines(lineIds: string[], lineText: (id: string) => string, start: number, end: number, words: TimedWord[]): { lineId: string; start: number; end: number; words: TimedWord[] }[] {
@@ -170,7 +184,7 @@ const defaultSlot = (g: Graphic): GraphicContext['slot'] => (g.kind === 'headlin
 
 /** Ô đồ hoạ có trùng dải mặt người không */
 const slotHitsFace = (slot: GraphicContext['slot'], band: Shot['faceBand']): boolean =>
-  band != null && ((slot === 'top' && band === 'top') || (slot === 'middle' && band === 'middle') || (slot === 'lower' && band === 'bottom'))
+  band != null && ((slot === 'top' && band === 'top') || (slot === 'middle' && band === 'middle') || ((slot === 'lower' || slot === 'low') && band === 'bottom'))
 
 function eyeOf(m: MediaEntry): AssetEye | undefined {
   if (!m.eyeRole) return undefined
@@ -495,8 +509,9 @@ export function compileEdl(input: CompileInput): CompileResult {
         problems.push({ severity: sc.aroll.length || voSegs.length ? 'warn' : 'block', code: 'fill-short', sceneId: sc.sceneId, message: `Cảnh ${sc.sceneId}: thiếu ${((g.end - g.start) / 1e6).toFixed(1)}s hình lấp (B-roll không đủ)`, ...hole })
         continue
       }
-      // phần lấp cuối cảnh chỉ dùng B-roll của chính nó (giữ hành vi cũ); đoạn voice bắt buộc kín → được dùng lại B-roll khác
-      const left = coverGap(sc.sceneId, g.start, g.end, g.items, g.vo || !g.items.length ? sceneSpare : [])
+      // phần lấp cuối cảnh chỉ dùng B-roll của chính nó (giữ hành vi cũ); đoạn voice bắt buộc kín → được dùng lại B-roll khác.
+      // (0.17) cảnh dài cố định mà không có lời (video chỉ có nhạc và chữ) cũng phải kín hình từ đầu tới cuối
+      const left = coverGap(sc.sceneId, g.start, g.end, g.items, g.vo || !g.items.length || (sc.lengthSec && !voSegs.length && !arollSegs.length) ? sceneSpare : [])
       if (left > sec(0.2))
         problems.push(
           g.vo
@@ -551,16 +566,21 @@ export function compileEdl(input: CompileInput): CompileResult {
         const c = [...main.clips].reverse().find((x) => (x.type === 'video' || x.type === 'image') && x.start <= at + sec(0.15) && x.start >= at - sec(0.6))
         if (c && (c.type === 'video' || c.type === 'image')) c.transitionIn = { type: 'flash', duration: sec(0.25) }
       } else if (isSoundFx(fx.kind)) {
-        const a = input.sfx?.get(fx.kind)
+        const a = input.sfx?.get(soundKey(fx)) ?? input.sfx?.get(fx.kind)
         if (!a) continue
         const len = a.meta.duration ?? sec(1)
+        const shape = input.sfxShape?.get(a.path)
         // riser kết thúc đúng điểm neo; whoosh vào sớm 0.3s cho "vút" trùng chỗ cắt; tiếng nện đặt đúng neo
         // 0.9.3: whoosh kép / vuốt / zoom vèo đặt giữa tiếng trùng điểm cắt; pop / bubble / tap / lấp lánh nhẹ như pop
-        const centered = fx.kind === 'whoosh-double' || fx.kind === 'swipe' || fx.kind === 'zoom'
-        const lead = ENDS_AT_ANCHOR.includes(fx.kind) ? len : fx.kind === 'whoosh' || fx.kind === 'swoosh' ? sec(0.3) : centered ? Math.round(len / 2) : 0
-        const soft = fx.kind === 'whoosh' || fx.kind === 'swoosh' || fx.kind === 'pop' || fx.kind === 'ding' || centered || fx.kind === 'bubble' || fx.kind === 'tap' || fx.kind === 'sparkle'
-        const base = fx.kind === 'riser' || fx.kind === 'riser-short' ? 0.42 : soft ? 0.5 : 0.7
-        sfxTrack.clips.push(createAudioClip(a, Math.max(0, at - lead), { volume: Math.min(1.5, base * (fx.gain ?? 1)), sceneId: sc.sceneId, ai: { generated: true, runId, reason: `SFX ${fx.kind}` } }))
+        // (0.17) mỗi bài thu to nhất ở một chỗ khác nhau → đo thật: tiếng lướt thì đỉnh trùng điểm cắt, tiếng chạm thì vừa kêu là trùng chữ
+        const centered = fx.kind === 'whoosh-double' || fx.kind === 'swipe' || fx.kind === 'zoom' || fx.kind === 'page' || fx.kind === 'wind'
+        const usual = fx.kind === 'whoosh' || fx.kind === 'swoosh' ? sec(0.3) : centered ? Math.round(len / 2) : 0
+        const lead = ENDS_AT_ANCHOR.includes(fx.kind) ? len : shape ? us(PASSES_ANCHOR.includes(fx.kind) ? shape.peak : Math.min(0.5, shape.onset)) : usual
+        // mức nhắm tới = mức các bài app tự tạo vốn có, nên bài thu trong kho được nâng hạ cho ngang chúng
+        const [base0, want] = ENDS_AT_ANCHOR.includes(fx.kind) ? [0.42, -10] : SOFT_SFX.includes(fx.kind) ? [0.5, -12] : [0.7, -8]
+        const base = base0 * (shape ? evenOut(shape, want) : 1)
+        const most = shape ? Math.min(4, 0.95 / Math.max(0.2, shape.top)) : 1.5
+        sfxTrack.clips.push(createAudioClip(a, Math.max(0, at - lead), { volume: Math.round(Math.min(most, base * (fx.gain ?? 1)) * 1000) / 1000, sceneId: sc.sceneId, ai: { generated: true, runId, reason: `SFX ${fx.kind}` } }))
       }
     }
   }
@@ -613,9 +633,10 @@ export function compileEdl(input: CompileInput): CompileResult {
       if (!text.trim()) continue
       const chunks = chunkNarration(text, subs.maxCharsPerLine, subs.maxLines, subs.wordsPerChunk)
       const timed = steadyChunks(timeChunks(chunks, ls.start, ls.end, ls.words), chunks, ls.start, ls.end)
-      for (const ch of timed) {
+      for (const whole of timed) {
         // (0.13) hộp tít còn trên hình → câu này đã nằm trong hộp, chưa hiện phụ đề
-        if (ch.start < (subsFrom.get(ls.sceneId) ?? 0) - sec(0.05)) continue
+        const ch = afterTitle(whole, subsFrom.get(ls.sceneId) ?? 0, ls.words)
+        if (!ch) continue
         const body = balanceLines(subs.style.uppercase ? ch.text.toUpperCase() : ch.text, subs.maxCharsPerLine, subs.maxLines)
         const clip: TextClip = createTextClip(body, ch.start, { kind: 'subtitle', duration: Math.max(1, ch.end - ch.start), sceneId: ls.sceneId, style: cloneDeep(subStyle), ai: { generated: true, runId } })
         const sh = textBlockHeight(body, subs.style.fontSize, subs.style.lineHeight, subs.style.maxWidth, ar)

@@ -48,4 +48,4 @@ export async function uprightProject(project: Project, look: UprightLook, projec
 
 /** câu báo cho người dùng */
 export const uprightNote = (names: string[]): string =>
-  `Clip quay nghiêng (máy quay ghi sai hướng) đã tự xoay thẳng trên timeline: ${names.join(', ')} — file gốc không đổi.`
+  `Clip quay nghiêng đã được xoay thẳng: ${names.join(', ')}. File gốc không đổi.`

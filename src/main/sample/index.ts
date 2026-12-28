@@ -13,6 +13,7 @@ import type { EditingStyle } from '@shared/schema/style'
 import { statsFromCutTimes } from '@shared/styles/learn'
 import { CancelledError, type FfmpegBins } from '../media/ffmpeg'
 import { probeMedia } from '../media/probe'
+import { sampleAbout } from './about'
 import { analyzeSampleAudio, cutsOnBeat } from './audio'
 import { buildSampleStyle, type ClipMeasure } from './build'
 import { claudeAnalyzeSample, type ClipFacts, type SampleAnalysis } from './claude'
@@ -45,7 +46,7 @@ export async function analyzeSamples(req: SampleRequest, d: SampleDeps): Promise
   const files = req.files.slice(0, MAX_SAMPLE_CLIPS)
   const prompt = req.prompt?.trim() ?? ''
   if (!files.length && !prompt) throw new Error('Thêm ít nhất một clip mẫu hoặc gõ câu lệnh mô tả kiểu edit.')
-  if (!files.length && !d.apiKey) throw new Error('Học từ câu lệnh cần kết nối Claude — dán API key ở Cài đặt → Cài đặt AI.')
+  if (!files.length && !d.apiKey) throw new Error('Học từ câu lệnh cần kết nối Claude — dán API key ở Cài đặt → AI.')
   const say = (step: SampleProgress['step'], progress: number, message: string): void => d.progress?.({ step, progress, message })
   const check = (): void => {
     if (d.signal?.aborted) throw new CancelledError()
@@ -56,11 +57,13 @@ export async function analyzeSamples(req: SampleRequest, d: SampleDeps): Promise
   try {
     const clips: ClipMeasure[] = []
     const sources: SampleSource[] = []
+    /** số tiếng động nghe được ở clip đầu tiên */
+    let sounds = 0
     for (const [i, f] of files.entries()) {
       check()
       const name = (f.title?.trim() || basename(f.path).replace(/\.[^.]+$/, '')).slice(0, 80)
-      const part = (k: number): number => (i + k / 4) / Math.max(1, files.length)
-      say('probe', part(0), `Đọc clip ${i + 1}/${files.length}: ${name}`)
+      const part = (k: number): number => ((i + k / 4) / Math.max(1, files.length)) * 0.45
+      say('probe', part(0), 'Đang mở clip')
       const pr = await probeMedia(d.bins, f.path)
       const dur = (pr.meta.duration ?? 0) / 1e6
       if (pr.kind !== 'video' || dur < 1) {
@@ -68,13 +71,13 @@ export async function analyzeSamples(req: SampleRequest, d: SampleDeps): Promise
         continue
       }
       if (dur > SAMPLE_MAX_SEC + 1) warnings.push(`«${name}» dài ${Math.round(dur)}s — chỉ học ${SAMPLE_MAX_SEC} giây đầu.`)
-      say('cuts', part(1), `Đo nhịp cắt, chuyển cảnh: ${name}`)
+      say('cuts', part(1), 'Đang đo nhịp cắt')
       const cut = analyzeCuts(await frameMeta(d.bins, f.path, d.signal))
       check()
-      say('color', part(2), `Đo tông màu: ${name}`)
+      say('color', part(2), 'Đang đo màu')
       const color = await sampleColor(d.bins, f.path, dur, d.signal)
       check()
-      say('audio', part(3), `Nghe nhạc, lời nói: ${name}`)
+      say('audio', part(3), 'Đang nghe nhạc, lời nói, tiếng động')
       const au = pr.meta.hasAudio === false ? null : await analyzeSampleAudio(d.bins, f.path, tmp, d.transcribe, d.signal)
       check()
       const beats = au && (au.features.beatConfidence ?? 0.5) >= 0.25 ? au.features.beats : []
@@ -85,6 +88,7 @@ export async function analyzeSamples(req: SampleRequest, d: SampleDeps): Promise
           if (d.signal?.aborted) throw e
           return null
         })
+        if (scan && !clips.length) sounds = scan.events.length + scan.risers.length
         if (scan) sfx = sfxRulesFrom(scan, cut.cuts, Math.min(dur, SAMPLE_MAX_SEC), au.features.peak?.start ?? null)
       }
       check()
@@ -137,10 +141,10 @@ export async function analyzeSamples(req: SampleRequest, d: SampleDeps): Promise
     let costUsd = 0
     if (d.apiKey) {
       check()
-      say('claude', 0, clips.length ? `Claude đang xem ${clips.length} clip mẫu (phông, chữ, hiệu ứng, nhạc)…` : 'Claude đang đọc câu lệnh…')
+      say('claude', 0.45, clips.length ? 'Claude đang xem cách dựng, kiểu chữ, nhạc' : 'Claude đang đọc câu lệnh')
       const key = createHash('sha1')
-        // v2 (0.9): phân tích có thêm vị trí / viền / bóng / nhãn ô chữ — không dùng lại kết quả 0.8
-        .update(JSON.stringify({ v: 2, model: d.model ?? '', prompt, clips: sources.map((s) => s.hash ?? s.ref) }))
+        // v2 (0.9): thêm vị trí / viền / bóng / nhãn ô chữ; v3 (0.17): thêm dạng video, tên, khung làm bìa — không dùng lại kết quả cũ
+        .update(JSON.stringify({ v: 3, model: d.model ?? '', prompt, clips: sources.map((s) => s.hash ?? s.ref) }))
         .digest('hex')
         .slice(0, 24)
       const run = (): Promise<{ analysis: SampleAnalysis; costUsd: number }> =>
@@ -148,15 +152,19 @@ export async function analyzeSamples(req: SampleRequest, d: SampleDeps): Promise
       const r = d.cacheClaude ? await d.cacheClaude(`sample-${key}`, run) : await run()
       analysis = r.analysis
       costUsd = r.costUsd
-    } else warnings.push('Chưa kết nối Claude → chỉ học nhịp cắt, chuyển cảnh, màu, nhạc. Kết nối Claude để học cả phông, kiểu chữ, hiệu ứng chữ, SFX.')
+    } else warnings.push('Chưa kết nối Claude nên mới học được nhịp cắt, chuyển cảnh, màu, độ to nhạc. Kết nối Claude để học cả kiểu chữ và tiếng động.')
     check()
-    say('build', 0.95, 'Ghép thành mẫu…')
+    say('build', 0.95, 'Đang lưu mẫu')
     const name = req.name?.trim() || clips[0]?.facts.name || prompt.split(/[:.,\n]/)[0].trim().slice(0, 40) || 'Mẫu mới'
     const { style, changes } = buildSampleStyle(d.base, { name, prompt, sources, clips, analysis, costUsd, now: new Date().toISOString() })
-    say('done', 1, 'Xong')
+    say('done', 1, 'Đang lưu mẫu')
     const sum = (k: 'cuts' | 'dissolves' | 'flashes'): number => clips.reduce((a, c) => a + c.facts[k].length, 0)
     const counts = { cuts: sum('cuts'), dissolves: sum('dissolves'), flashes: sum('flashes'), sec: clips.reduce((a, c) => a + Math.min(c.facts.durationSec, SAMPLE_MAX_SEC), 0) }
-    return { style, changes, usedClaude: Boolean(analysis), costUsd, warnings, counts }
+    const one = clips[0]
+    const about = one
+      ? sampleAbout({ title: one.facts.name, sec: Math.min(one.facts.durationSec, SAMPLE_MAX_SEC), heard: one.audio ? one.audio.heard : true, speechRatio: one.audio?.speechRatio ?? 0, sounds, see: analysis })
+      : undefined
+    return { style, changes, usedClaude: Boolean(analysis), costUsd, warnings, counts, ...(about ? { about } : {}) }
   } finally {
     await rm(tmp, { recursive: true, force: true }).catch(() => undefined)
   }

@@ -40,8 +40,8 @@ export interface ControlStatus {
   speech?: boolean
   tts: { engine: string; voice: string; ok: boolean; problem?: string }
   music: { tracks: number; byMood: Record<MusicMood, number>; online: boolean }
-  /** «mẫu của tôi» học từ dự án CapCut: đặt job.capcut = {on:true, style:id}, template.id = kind */
-  capcutStyles?: { id: string; name: string; kind: string }[]
+  /** «mẫu của tôi»: đặt job.capcut = {on:true, style:id}, template.id = kind, (0.17) template.params.form = form */
+  capcutStyles?: { id: string; name: string; kind: string; form?: string }[]
   jobs: { running: number; queued: number }
   outDir: string
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { autoVoice, Busy, linesOf, nameScore, pickCard, pickVoice, type Robot, type Win, type Word } from '../src/main/capcut/auto-voice'
+import { autoVoice, Busy, linesOf, nameScore, NeedsYou, pickCards, pickVoice, type AutoVoiceRequest, type Blob, type Robot, type Win, type Word } from '../src/main/capcut/auto-voice'
 import { spreadWords } from '@shared/brain/voice-ai'
 import { keepRanges, phraseWords } from '../src/main/capcut/voice'
 
@@ -23,10 +23,12 @@ describe('nhận ra giọng trên màn hình', () => {
   it('gộp chữ thành dòng, không dính hai cột thẻ', () => {
     expect(linesOf(FAV).map((l) => l.t)).toContain('Ngubn nhd ngo...')
   })
-  it('chỉ nhận thẻ dự án đủ to, thẻ đầu tiên', () => {
-    const b = (x: number, y: number, s: number) => ({ x, y, w: s, h: s, n: 50 })
-    expect(pickCard([b(900, 700, 120), b(400, 720, 9), b(390, 700, 120)])).toMatchObject({ x: 390 })
-    expect(pickCard([b(400, 720, 9)])).toBeNull()
+  it('chỉ nhận bìa là mảng màu kín, đủ to; mới nhất đứng đầu', () => {
+    const b = (x: number, y: number, s: number, full = 1): Blob => ({ x, y, w: s, h: s, n: Math.round((s / 3) ** 2 * full) })
+    expect(pickCards([b(900, 700, 120), b(400, 720, 9), b(390, 700, 120), b(390, 860, 120)]).map((x) => [x.x, x.y])).toEqual([[390, 700], [900, 700], [390, 860]])
+    expect(pickCards([b(400, 720, 9)])).toEqual([])
+    // (0.16) khung viền, chữ hồng trên bảng quảng cáo: to nhưng rỗng ruột
+    expect(pickCards([b(300, 200, 240, 0.2), b(390, 700, 120, 0.95)]).map((x) => x.x)).toEqual([390])
   })
 })
 
@@ -35,12 +37,42 @@ const EDIT: Win = { ...HOME, id: 2 }
 const PLAYER: Win = { ...HOME, id: 3, cls: 'Qt622QWindowToolSaveBits', x: 861, y: 79, w: 1042, h: 874 }
 
 /** CapCut giả: trang chủ → mở dự án → chọn chữ → bảng giọng → nút tạo */
-function fake(o: { other?: boolean; cost?: boolean; idle?: () => number; nudge?: number; fav?: Word[] } = {}) {
+interface Fake {
+  other?: boolean
+  cost?: boolean
+  idle?: () => number
+  nudge?: number
+  fav?: Word[]
+  /** (0.16) mấy cú bấm đầu ở trang chủ không ăn (CapCut vừa bật, có bảng tin che) */
+  deaf?: number
+  /** thẻ dự án ở lần nhìn thứ n, để giả trang chủ đang tải nhảy chỗ */
+  card?: (look: number) => { x: number; y: number } | null
+  /** cú bấm đầu mở nhầm một dự án khác cũng có bìa hồng */
+  wrong?: boolean
+  /** bấm «Tạo lời nói» xong thì bộ tự bấm chết */
+  dies?: boolean
+  /** dòng chữ chưa ăn ở mấy lần chọn đầu */
+  slow?: number
+  /** (0.17) dự án giọng đang mở dở từ lần bấm trượt trước */
+  half?: boolean
+  /** (0.17) người dùng cầm chuột trong lúc CapCut đang tải dự án, rồi nghỉ tay */
+  stray?: boolean
+}
+function fake(o: Fake = {}) {
   const log: string[] = []
-  let screen: 'home' | 'other' | 'ours' = o.other ? 'other' : 'home'
+  /** cửa sổ được đưa lên trước, con trỏ được trả về chỗ cũ */
+  const back: string[] = []
+  let screen: 'home' | 'other' | 'ours' = o.other ? 'other' : o.half ? 'ours' : 'home'
+  let stray = o.stray ?? false
   let mouse = { x: 5, y: 5 }
   let picked = false
   let clicks = 0
+  let looks = 0
+  let deaf = o.deaf ?? 0
+  let wrong = o.wrong ?? false
+  let slow = o.slow ?? 0
+  /** chỗ thẻ đang hiện khi app bấm */
+  let shown = { x: 390, y: 720 }
   const robot: Robot = {
     stop: () => undefined,
     ask: async <T,>(c: Record<string, unknown>): Promise<T> => {
@@ -48,9 +80,20 @@ function fake(o: { other?: boolean; cost?: boolean; idle?: () => number; nudge?:
       const out = ((): unknown => {
         switch (r.do) {
           case 'windows':
+            if (screen === 'ours' && stray) {
+              stray = false
+              mouse = { x: 1500, y: 40 }
+            }
             return screen === 'home' ? [HOME] : [EDIT, PLAYER]
           case 'state':
-            return { ...mouse, idleMs: o.idle?.() ?? 100_000, desk: true }
+            return { ...mouse, idleMs: o.idle?.() ?? 100_000, desk: true, front: 77 }
+          case 'front':
+            back.push(`trước ${r.id}`)
+            return null
+          case 'move':
+            back.push(`trỏ ${r.x},${r.y}`)
+            mouse = { x: r.x, y: r.y }
+            return null
           case 'close':
             log.push('đóng')
             screen = 'home'
@@ -59,7 +102,17 @@ function fake(o: { other?: boolean; cost?: boolean; idle?: () => number; nudge?:
             clicks++
             mouse = { x: r.x, y: r.y }
             log.push(`bấm ${r.x},${r.y}`)
-            if (screen === 'home') screen = 'ours'
+            if (r.x === 799 && r.y === 532 && o.dies) throw new Error('bộ tự bấm đã dừng')
+            if (screen === 'home') {
+              const on = r.x >= shown.x && r.x <= shown.x + 120 && r.y >= shown.y && r.y <= shown.y + 120
+              const second = r.x >= 600 && r.x <= 720
+              if (deaf > 0) deaf--
+              else if (second && o.wrong) screen = 'ours'
+              else if (on && wrong) {
+                wrong = false
+                screen = 'other'
+              } else if (on) screen = 'ours'
+            }
             if (Math.abs(r.x - 770) < 90 && Math.abs(r.y - 221) < 12) picked = true
             if (clicks === o.nudge) mouse = { x: 1500, y: 40 }
             return null
@@ -67,10 +120,15 @@ function fake(o: { other?: boolean; cost?: boolean; idle?: () => number; nudge?:
             log.push('phím')
             return null
           case 'blobs':
-            if (r.rgb === 0xff2bd6) return screen === 'home' ? [{ x: 390, y: 720, w: 120, h: 120, n: 1600 }] : [{ x: 1218, y: 510, w: 18, h: 15, n: 17 }]
+            if (r.rgb === 0xff2bd6 && screen !== 'home') return [{ x: 1218, y: 510, w: 18, h: 15, n: 17 }]
+            if (r.rgb === 0xff2bd6) {
+              const at = o.card ? o.card(looks++) : shown
+              if (at) shown = at
+              return [...(at ? [{ ...at, w: 120, h: 120, n: 1600 }] : []), ...(o.wrong ? [{ x: 600, y: 720, w: 120, h: 120, n: 1600 }] : [])]
+            }
             return picked ? [{ x: 643, y: 178, w: 6, h: 54, n: 18 }, { x: 763, y: 523, w: 72, h: 18, n: 113 }] : []
           case 'words':
-            if (r.y < 20) return [w('Chuyén', 326, 62), w('Vån', 489, 51), w('Chuyén', 668, 50)]
+            if (r.y < 20) return slow-- > 0 ? [] : [w('Chuyén', 326, 62), w('Vån', 489, 51), w('Chuyén', 668, 50)]
             if (r.h === 50) return o.cost ? [w('Sö', 490, 488), w('tin', 520, 488), w('dung', 545, 488), w('1', 600, 488)] : []
             if (r.h === 170) return [w('Xu', 546, 140), w('hddng', 565, 140), w('Xu', 487, 200)]
             return o.fav ?? FAV
@@ -81,9 +139,12 @@ function fake(o: { other?: boolean; cost?: boolean; idle?: () => number; nudge?:
     },
   }
   const said: string[] = []
-  const a = autoVoice(robot, { sleep: async () => undefined, opened: () => screen === 'ours' })
-  return { run: (signal?: AbortSignal) => a.run({ voice: VOICE, folder: 'x', say: (m) => void said.push(m), signal }), close: () => a.close('x'), log, said }
+  const steps: string[] = []
+  const a = autoVoice(robot, { sleep: async () => undefined, opened: () => screen === 'ours', log: (m) => void steps.push(m) })
+  return { run: (signal?: AbortSignal, more: Partial<AutoVoiceRequest> = {}) => a.run({ voice: VOICE, folder: 'x', say: (m) => void said.push(m), signal, ...more }), close: () => a.close('x'), home: () => void (screen = 'home'), log, back, said, steps }
 }
+/** mấy cú bấm vào thẻ dự án (giữa thẻ 120×120) */
+const cardClicks = (log: string[], x = 450, y = 780): number => log.filter((l) => l === `bấm ${x},${y}`).length
 
 describe('tự bấm tạo giọng', () => {
   it('đi hết các bước, bấm «Tạo lời nói» đúng một lần, xong thì đóng dự án', async () => {
@@ -96,7 +157,7 @@ describe('tự bấm tạo giọng', () => {
   })
   it('giọng tốn điểm thì báo lại', async () => expect(await fake({ cost: true }).run()).toEqual({ credits: true }))
   it('người dùng động vào chuột → dừng tay, chưa bấm tạo', async () => {
-    const f = fake({ nudge: 3 })
+    const f = fake({ nudge: 4 })
     await expect(f.run()).rejects.toBeInstanceOf(Busy)
     expect(f.log).not.toContain('bấm 799,532')
   })
@@ -114,6 +175,81 @@ describe('tự bấm tạo giọng', () => {
     const f = fake({ fav: FOUND })
     await expect(f.run()).rejects.toThrow('không chắc')
     expect(f.log).not.toContain('bấm 799,532')
+  })
+  // (0.16) lỗi thật ngày 28/12: CapCut vừa bật, trang chủ còn đang tải, cú bấm trượt và app bỏ cuộc
+  it('cú bấm mở dự án bị trượt thì bấm lại, vẫn chỉ bấm «Tạo lời nói» một lần', async () => {
+    const f = fake({ deaf: 2 })
+    expect(await f.run()).toEqual({ credits: false })
+    expect(cardClicks(f.log)).toBe(3)
+    expect(f.log.filter((x) => x === 'bấm 799,532')).toHaveLength(1)
+    expect(f.steps.slice(0, 3).map((x) => x.split(': ')[1])).toEqual(['chưa mở', 'chưa mở', 'mở được'])
+  })
+  it('bấm mãi không mở thì thôi, nói rõ vì sao', async () => {
+    const f = fake({ deaf: 99 })
+    await expect(f.run()).rejects.toThrow('không mở được dự án giọng')
+    expect(cardClicks(f.log)).toBe(4)
+    expect(f.log).not.toContain('bấm 799,532')
+  })
+  it('trang chủ còn nhảy chỗ: chờ thẻ đứng yên rồi mới bấm, bấm đúng chỗ mới', async () => {
+    const f = fake({ card: (n) => (n < 3 ? null : n < 8 ? { x: 390, y: 400 + n * 40 } : { x: 390, y: 810 }) })
+    await f.run()
+    expect(f.log.filter((x) => x.startsWith('bấm'))[0]).toBe('bấm 450,870')
+    expect(cardClicks(f.log, 450, 870)).toBe(1)
+  })
+  it('mở nhầm dự án khác cũng có bìa hồng: đóng lại, mở thẻ kế tiếp', async () => {
+    const f = fake({ wrong: true })
+    expect(await f.run()).toEqual({ credits: false })
+    expect(f.log.slice(0, 4)).toEqual(['bấm 450,780', 'đóng', 'bấm 660,780', expect.stringContaining('bấm')])
+    expect(f.log.filter((x) => x === 'bấm 799,532')).toHaveLength(1)
+  })
+  it('dự án vừa mở còn chậm: chọn lại dòng chữ tới khi bảng giọng hiện ra', async () => {
+    const f = fake({ slow: 14 })
+    expect(await f.run()).toEqual({ credits: false })
+    expect(f.log.filter((x) => x === 'bấm 1227,518').length).toBeGreaterThan(1)
+  })
+  it('bấm «Tạo lời nói» xong mà bộ tự bấm chết: coi như đã bấm, không bấm lần hai', async () => {
+    const f = fake({ dies: true })
+    expect(await f.run()).toEqual({ credits: false })
+    expect(f.steps.join()).toContain('bộ tự bấm báo')
+  })
+  // (0.17) đỡ phiền người dùng
+  it('xong thì trả lại cửa sổ đang xem và chỗ con trỏ; đang cầm chuột thì không giật', async () => {
+    const f = fake()
+    await f.run()
+    expect(f.back.slice(-2)).toEqual(['trước 77', 'trỏ 5,5'])
+    const held = fake({ nudge: 4 })
+    await expect(held.run()).rejects.toBeInstanceOf(Busy)
+    expect(held.back.filter((x) => x === 'trước 77' || x.startsWith('trỏ'))).toEqual([])
+  })
+  it('lần trước trượt giữa chừng: đóng dự án giọng, vào lại từ trang chủ; vẫn chỉ bấm tạo một lần', async () => {
+    const f = fake({ half: true })
+    expect(await f.run(undefined, { fresh: true })).toEqual({ credits: false })
+    expect(f.log.slice(0, 3)).toEqual(['phím', 'đóng', 'bấm 450,780'])
+    expect(f.log.filter((x) => x === 'bấm 799,532')).toHaveLength(1)
+    // dự án đang mở sẵn mà không phải làm lại thì dùng luôn
+    const go = fake({ half: true })
+    await go.run()
+    expect(go.log).not.toContain('đóng')
+  })
+  it('CapCut đang tải mà người dùng cầm chuột: chờ nghỉ tay rồi bấm tiếp, không bỏ dở', async () => {
+    for (const f of [fake({ stray: true }), fake({ nudge: 3 })]) {
+      expect(await f.run()).toEqual({ credits: false })
+      expect(f.log.filter((x) => x === 'bấm 799,532')).toHaveLength(1)
+    }
+  })
+  it('CapCut đang mở dự án khác: bấm nút là đóng luôn, tự về trang chủ thì chạy ngay, không phải chờ 1 phút', async () => {
+    const seen: boolean[] = []
+    const f = fake({ other: true, idle: () => 4000 })
+    await f.run(undefined, { blocked: (on) => void seen.push(on), go: () => true })
+    expect([seen, f.log[0]]).toEqual([[true, false], 'đóng'])
+    const home = fake({ other: true, idle: () => 4000 })
+    await home.run(undefined, { go: () => (home.home(), false) })
+    expect(home.log).not.toContain('đóng')
+    expect(home.log.at(-1)).toBe('bấm 799,532')
+  })
+  it('không chắc giọng nào thì phải nhờ người, lỗi khác thì tự làm lại được', async () => {
+    await expect(fake({ fav: FOUND }).run()).rejects.toBeInstanceOf(NeedsYou)
+    await expect(fake({ deaf: 99 }).run()).rejects.not.toBeInstanceOf(NeedsYou)
   })
   it('huỷ job thì dừng', async () => {
     const c = new AbortController()

@@ -4,7 +4,7 @@
  */
 import { mkdir, writeFile } from 'node:fs/promises'
 import { basename, join } from 'node:path'
-import { isSoundFx, type Edl } from '@shared/brain/edl'
+import { isSoundFx, soundKey, type Edl } from '@shared/brain/edl'
 import type { MediaIndex, TakeIndex } from '@shared/brain/media-index'
 import type { BrainReport, QaProblem } from '@shared/brain/report'
 import type { ScriptSpec } from '@shared/brain/script-spec'
@@ -15,6 +15,7 @@ import type { EditingStyle } from '@shared/schema/style'
 import { assetFromProbe } from '@shared/timeline/factory'
 import { projectGrade, setProjectGrade } from '@shared/timeline/ops'
 import type { FfmpegBins } from '../media/ffmpeg'
+import { soundShape, type SoundShape } from '../media/sound-shape'
 import { compileEdl, type CompileResult } from './compile/compile'
 import { autoBalanceColors, matchReferenceColor } from './compile/grade'
 import { applySample, type SampleMusicPick } from '../sample/apply'
@@ -44,7 +45,8 @@ export interface FinishInput {
 export interface FinishDeps {
   bins: FfmpegBins
   probe(path: string): Promise<ProbeResult>
-  sfx?(id: string): Promise<string>
+  /** `pick` = bài thu thứ mấy của loại tiếng này, khi kho có nhiều bài */
+  sfx?(id: string, pick?: number): Promise<string>
   /** «Edit theo mẫu»: nhạc theo mẫu */
   sampleMusic?: SampleMusicPick | null
   signal?: AbortSignal
@@ -74,23 +76,34 @@ export async function finishEdit(input: FinishInput, deps: FinishDeps): Promise<
   // ── dựng ──
   check()
   const sfx = new Map<string, Asset>()
-  const wanted = new Set(edl.scenes.flatMap((s) => s.fx.filter((f) => isSoundFx(f.kind)).map((f) => f.kind)))
-  if (deps.sfx)
+  const sfxShape = new Map<string, SoundShape>()
+  const wanted = new Map(edl.scenes.flatMap((s) => s.fx.filter((f) => isSoundFx(f.kind)).map((f) => [soundKey(f), f] as const)))
+  if (deps.sfx) {
+    const files = new Map<string, string>()
+    await Promise.all([...wanted].map(async ([key, f]) => deps.sfx!(f.kind, f.pick).then((p) => files.set(key, p)).catch(() => undefined)))
+    // hai bài thu khác số có khi vẫn là một file (kho chỉ có chừng ấy) → một media thôi
+    const assets = new Map<string, Asset>()
     await Promise.all(
-      [...wanted].map(async (id) => {
+      [...new Set(files.values())].map(async (p) => {
         try {
-          const p = await deps.sfx!(id)
-          const pr = await deps.probe(p)
-          sfx.set(id, assetFromProbe(pr.path, 'audio', { ...pr.meta, hasVideo: false }, { type: 'generated', provider: 'nsv-sfx', license: 'SFX dựng sẵn của NSV Edit', createdAt: input.startedAt.toISOString() }, { tags: ['sfx'], name: `SFX · ${id}` }))
+          const [pr, shape] = await Promise.all([deps.probe(p), soundShape(deps.bins, p)])
+          const id = wanted.get([...files].find(([, x]) => x === p)![0])!.kind
+          if (shape) sfxShape.set(p, shape)
+          assets.set(p, assetFromProbe(pr.path, 'audio', { ...pr.meta, hasVideo: false }, { type: 'generated', provider: 'nsv-sfx', license: 'SFX dựng sẵn của CUKCUK', createdAt: input.startedAt.toISOString() }, { tags: ['sfx'], name: `SFX · ${id}` }))
         } catch {
           // không có SFX vẫn dựng được
         }
       }),
     )
-  const compiled = compileEdl({ edl, spec, index, style, brand: input.brand, runId: input.runId, projectName: input.projectName, sfx, startedAt: input.startedAt.toISOString() })
+    for (const key of wanted.keys()) {
+      const a = assets.get(files.get(key) ?? '')
+      if (a) sfx.set(key, a)
+    }
+  }
+  const compiled = compileEdl({ edl, spec, index, style, brand: input.brand, runId: input.runId, projectName: input.projectName, sfx, sfxShape, startedAt: input.startedAt.toISOString() })
   const project = compiled.project
-  for (const a of sfx.values()) if (project.tracks.some((t) => t.clips.some((c) => c.type === 'audio' && c.assetId === a.id))) project.assets.push(a)
-  deps.say('assemble', 0.6, `Timeline ${(Math.max(0, ...compiled.scenes.map((s) => s.end)) / 1e6).toFixed(1)}s`)
+  for (const a of new Set(sfx.values())) if (project.tracks.some((t) => t.clips.some((c) => c.type === 'audio' && c.assetId === a.id))) project.assets.push(a)
+  deps.say('assemble', 0.6, `Đã xếp xong cảnh, dài ${Math.round(Math.max(0, ...compiled.scenes.map((s) => s.end)) / 1e6)} giây`)
 
   // ── màu: tự cân từng clip → khớp clip mẫu ──
   if (edl.grade?.autoBalance) {

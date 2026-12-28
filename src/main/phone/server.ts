@@ -4,15 +4,15 @@
  * Ra ngoài mạng (4G) thì đi qua Tailscale của người dùng: mã hoá, chỉ thiết bị trong tài khoản đó thấy PC, không mở cổng ra internet.
  *
  * Chặn: máy ngoài mạng nội bộ / Tailscale (theo IP), Host không phải địa chỉ IP hay tên máy này trong mạng (DNS rebinding), Origin lạ (CSRF), thiếu mã ghép (Bearer),
- * nội dung > 64 KB. Mã ghép nằm sau dấu # của link nên không đi qua mạng khi mở trang. Điện thoại chỉ làm được các việc trong
- * `PhoneHandlers`; không đọc file, không đổi cài đặt.
+ * nội dung > 128 KB. Mã ghép nằm sau dấu # của link nên không đi qua mạng khi mở trang. Điện thoại chỉ làm được các việc trong
+ * `PhoneHandlers`: thấy tên thư mục và ảnh nhỏ chụp từ clip, không mở hay tải được file, không đổi cài đặt.
  */
 import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { networkInterfaces, type NetworkInterfaceInfo } from 'node:os'
 import type { z } from 'zod'
-import { PhoneCommandSchema, PhoneSendSchema, type PhoneCheck, type PhoneCommand, type PhoneFolder, type PhoneJob, type PhoneOptions } from '@shared/phone'
+import { PhoneCommandSchema, PhoneSendSchema, type PhoneCheck, type PhoneCommand, type PhoneFolder, type PhoneJob, type PhoneLesson, type PhoneOptions, type PhoneSource } from '@shared/phone'
 
 // đủ chỗ cho 10 bài dán một lần
 const MAX_BODY = 128 * 1024
@@ -20,10 +20,25 @@ const MAX_BODY = 128 * 1024
 export interface PhoneHandlers {
   options(): Promise<PhoneOptions>
   folder(id: string): Promise<PhoneFolder>
+  /** (0.16) source có gì, kèm hình cho `count` khung */
+  source(id: string, count: number): Promise<PhoneSource>
   check(c: PhoneCommand): Promise<PhoneCheck>
   send(c: z.infer<typeof PhoneSendSchema>): Promise<PhoneJob>
   jobs(): Promise<PhoneJob[]>
+  /** (0.17) hình của các mẫu đã học: mã mẫu → ảnh nhỏ */
+  samples(): Promise<Record<string, string>>
+  /** (0.16) hình các khung của một lượt */
+  pics(id: string): Promise<(string | null)[]>
+  /** (0.17) ảnh bìa cỡ thật của video thứ `n` (từ 1) */
+  cover(id: string, n: number): Promise<{ image: string; title: string }>
+  /** (0.16) cho app làm tiếp khi đang chờ người dùng ở bước giọng CapCut */
+  again(id: string): Promise<boolean>
   cancel(id: string): Promise<boolean>
+  /** (0.16) «Dùng lại lệnh»: lượt cũ → lệnh để sửa */
+  draft(id: string): Promise<{ command: PhoneCommand; folderName: string }>
+  /** (0.16) học mẫu từ link TikTok / YouTube; `lesson` = đang tới đâu */
+  learn(link: string): Promise<PhoneLesson>
+  lesson(): Promise<PhoneLesson | null>
 }
 export interface PhoneServer {
   port: number
@@ -92,7 +107,7 @@ function readBody(req: IncomingMessage): Promise<string | null> {
   })
 }
 
-export async function startPhoneServer(o: { ports: number[]; bind?: string; /** tên máy trong mạng, vd «may-dung.local» */ name?: string; key: string; page: string; handlers: PhoneHandlers; onSeen?(): void; log?(m: string): void }): Promise<PhoneServer> {
+export async function startPhoneServer(o: { ports: number[]; bind?: string; /** tên máy trong mạng, vd «may-dung.local» */ name?: string; key: string; page: string; /** phông, biểu tượng: ai mở được trang cũng lấy được */ assets?: Record<string, { type: string; body: Buffer }>; handlers: PhoneHandlers; onSeen?(): void; log?(m: string): void }): Promise<PhoneServer> {
   let port = 0
   const json = (res: ServerResponse, status: number, body: unknown): void => {
     if (res.headersSent) return
@@ -115,20 +130,40 @@ export async function startPhoneServer(o: { ports: number[]; bind?: string; /** 
         'Cache-Control': 'no-store',
         'X-Content-Type-Options': 'nosniff',
         'Referrer-Policy': 'no-referrer',
-        'Content-Security-Policy': `default-src 'none'; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}'; connect-src 'self'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
+        'Content-Security-Policy': `default-src 'none'; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}'; connect-src 'self'; img-src 'self' data:; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
       })
       return void res.end(o.page.replaceAll('__NONCE__', nonce))
+    }
+    const asset = req.method === 'GET' && o.assets && Object.hasOwn(o.assets, path) ? o.assets[path] : undefined
+    if (asset) {
+      res.writeHead(200, { 'Content-Type': asset.type, 'Content-Length': asset.body.length, 'Cache-Control': 'public, max-age=604800', 'X-Content-Type-Options': 'nosniff' })
+      return void res.end(asset.body)
     }
     if (!path.startsWith('/api/')) return json(res, 404, { error: 'Không có trang này.' })
     if (!keyOk(req.headers.authorization, o.key)) {
       req.resume()
-      return json(res, 401, { error: 'Điện thoại chưa ghép với máy này. Quét lại mã QR trong app trên PC.' })
+      return json(res, 401, { error: 'Điện thoại chưa ghép với máy tính này. Quét lại mã QR trong CUKCUK trên máy tính.' })
     }
     o.onSeen?.()
+    const h = o.handlers
     const what = `${req.method} ${path}`
-    if (what === 'GET /api/options') return json(res, 200, await o.handlers.options())
-    if (what === 'GET /api/jobs') return json(res, 200, await o.handlers.jobs())
-    if (!['POST /api/folder', 'POST /api/check', 'POST /api/send', 'POST /api/cancel'].includes(what)) {
+    if (what === 'GET /api/options') return json(res, 200, await h.options())
+    if (what === 'GET /api/jobs') return json(res, 200, await h.jobs())
+    if (what === 'GET /api/lesson') return json(res, 200, await h.lesson())
+    if (what === 'GET /api/samples') return json(res, 200, await h.samples())
+    /** việc chỉ cần một hai con số hay cái tên */
+    const small: Record<string, (b: { id: string; count: number; link: string }) => Promise<unknown>> = {
+      'POST /api/folder': (b) => h.folder(b.id),
+      'POST /api/source': (b) => h.source(b.id, b.count),
+      'POST /api/pics': (b) => h.pics(b.id),
+      'POST /api/cover': (b) => h.cover(b.id, b.count),
+      'POST /api/again': async (b) => ({ ok: await h.again(b.id) }),
+      'POST /api/cancel': async (b) => ({ ok: await h.cancel(b.id) }),
+      'POST /api/draft': (b) => h.draft(b.id),
+      'POST /api/learn': (b) => h.learn(b.link),
+    }
+    const go = Object.hasOwn(small, what) ? small[what] : undefined
+    if (!go && what !== 'POST /api/check' && what !== 'POST /api/send') {
       req.resume()
       return json(res, 404, { error: 'Không có lệnh này.' })
     }
@@ -140,12 +175,13 @@ export async function startPhoneServer(o: { ports: number[]; bind?: string; /** 
     } catch {
       return json(res, 400, { error: 'Lệnh gửi lên bị lỗi. Tải lại trang rồi thử lại.' })
     }
-    const id = String((body as { id?: unknown } | null)?.id ?? '')
-    if (path === '/api/cancel') return json(res, 200, { ok: await o.handlers.cancel(id) })
-    if (path === '/api/folder') return json(res, 200, await o.handlers.folder(id))
+    if (go) {
+      const b = (typeof body === 'object' && body ? body : {}) as Record<string, unknown>
+      return json(res, 200, await go({ id: String(b.id ?? ''), count: Math.min(10, Math.max(1, Math.round(Number(b.count)) || 1)), link: String(b.link ?? '').slice(0, 500) }))
+    }
     const parsed = (path === '/api/send' ? PhoneSendSchema : PhoneCommandSchema).safeParse(body)
     if (!parsed.success) return json(res, 400, { error: 'Có ô chưa hợp lệ hoặc quá dài.' })
-    return json(res, 200, path === '/api/send' ? await o.handlers.send(parsed.data as z.infer<typeof PhoneSendSchema>) : await o.handlers.check(parsed.data))
+    return json(res, 200, path === '/api/send' ? await h.send(parsed.data as z.infer<typeof PhoneSendSchema>) : await h.check(parsed.data))
   }
 
   const server = createServer((req, res) => {
@@ -153,7 +189,7 @@ export async function startPhoneServer(o: { ports: number[]; bind?: string; /** 
       if (e instanceof PhoneError) return json(res, 422, { error: e.message })
       // lỗi lạ có thể kèm đường dẫn trên PC → chỉ ghi nhật ký, không gửi sang điện thoại
       o.log?.(`[phone] ${e instanceof Error ? (e.stack ?? e.message) : String(e)}`)
-      json(res, 500, { error: 'PC gặp lỗi khi nhận lệnh. Xem app trên PC.' })
+      json(res, 500, { error: 'Máy tính gặp lỗi khi nhận lệnh. Mở CUKCUK trên máy tính để xem.' })
     })
   })
   server.requestTimeout = 30_000

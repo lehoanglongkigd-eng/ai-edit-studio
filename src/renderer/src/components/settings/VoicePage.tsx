@@ -1,10 +1,10 @@
-/** Cài đặt → Giọng đọc: giọng AI (Vbee, FPT, Viettel, ElevenLabs, giọng máy, OpenAI) + nghe thử, tách giọng khỏi nhạc nền */
+/** Cài đặt → Giọng đọc: giọng AI (Vbee, FPT, Viettel, ElevenLabs, giọng máy, OpenAI) + nghe thử */
 import { useState } from 'react'
 import type { AppSettings } from '@shared/schema/settings'
 import { defaultTts, ELEVEN_MODELS, FPT_VOICES, VBEE_DEFAULT_VOICE, VIETTEL_VOICES, type TtsEngine } from '@shared/tts-voices'
 import { api, cleanError } from '../../api'
 import { editor } from '../../store/editor'
-import { Field, Select, Slider, Toggle } from '../ui'
+import { Field, Select, Slider } from '../ui'
 import { playFile, VbeeTuning } from '../VoicePicker'
 import { VbeeVoices } from '../templates/VbeeVoices'
 import { Block, SecretInput, type SettingsCtx } from './common'
@@ -34,7 +34,7 @@ function TtsTryButton({ tts, unsavedKey }: { tts: AppSettings['providers']['tts'
       <button className="btn sm" disabled={state === 'busy'} onClick={() => void go()}>
         {state === 'busy' ? 'Đang đọc…' : state === 'play' ? 'Dừng' : 'Nghe thử giọng này'}
       </button>
-      {unsavedKey && <span className="hint" style={{ margin: 0 }}>Key vừa dán: bấm Lưu trước khi nghe thử.</span>}
+      {unsavedKey && <span className="hint" style={{ margin: 0 }}>Khoá vừa dán: bấm Lưu trước khi nghe thử.</span>}
     </div>
   )
 }
@@ -45,6 +45,9 @@ export function VoicePage({ ctx }: { ctx: SettingsCtx }) {
   return (
     <>
       <Block id="tts" ctx={ctx}>
+        <div className="hint" style={{ margin: '0 0 10px' }}>
+          {ctx.info?.platform === 'darwin' ? 'Chọn dịch vụ đọc và nhập khoá ở đây; giọng nào cho video thì chọn ở màn chính.' : 'Giọng CapCut dùng được ngay, không cần cài gì. Ở đây chỉ dành cho giọng ngoài CapCut; chọn giọng nào cho video thì chọn ở màn chính.'}
+        </div>
         <Select
           value={P.tts.type}
           onChange={(v) =>
@@ -54,11 +57,11 @@ export function VoicePage({ ctx }: { ctx: SettingsCtx }) {
           }
           options={[
             { value: 'none', label: 'Không' },
-            { value: 'vbee', label: 'Vbee (giọng Việt, khuyên dùng — mọi giọng, nghe mẫu miễn phí)' },
-            { value: 'system', label: 'Giọng của máy (offline, miễn phí)' },
+            { value: 'vbee', label: 'Vbee (giọng Việt, nghe mẫu miễn phí)' },
+            { value: 'system', label: 'Giọng của máy (miễn phí)' },
             { value: 'fpt', label: 'FPT.AI (giọng Việt)' },
-            { value: 'elevenlabs', label: 'ElevenLabs (có mốc từng từ → karaoke chuẩn)' },
-            { value: 'openai-compatible', label: 'API tương thích OpenAI' },
+            { value: 'elevenlabs', label: 'ElevenLabs' },
+            { value: 'openai-compatible', label: 'AI khác' },
             { value: 'viettel', label: 'Viettel AI (giọng Việt)' },
           ]}
         />
@@ -74,7 +77,7 @@ export function VoicePage({ ctx }: { ctx: SettingsCtx }) {
             <Field label="Tốc độ">
               <Slider value={P.tts.speed} min={-3} max={3} step={1} onChange={(v) => edit((x) => x.providers.tts.type === 'fpt' && void (x.providers.tts.speed = Math.round(v)))} format={(v) => (v > 0 ? `+${v}` : String(v))} />
             </Field>
-            <Field label="API key">
+            <Field label="Khoá API">
               <SecretInput name="fpt" ctx={ctx} />
             </Field>
           </>
@@ -131,7 +134,7 @@ export function VoicePage({ ctx }: { ctx: SettingsCtx }) {
                 ))}
               </select>
             </Field>
-            <Field label="API key">
+            <Field label="Khoá API">
               <SecretInput name="elevenlabs" ctx={ctx} />
             </Field>
           </>
@@ -157,7 +160,7 @@ export function VoicePage({ ctx }: { ctx: SettingsCtx }) {
                 <input className="input" value={P.tts.voice} onChange={(e) => edit((x) => x.providers.tts.type === 'openai-compatible' && void (x.providers.tts.voice = e.target.value))} />
               </div>
             </Field>
-            <Field label="API key">
+            <Field label="Khoá API">
               <SecretInput name="tts" ctx={ctx} />
             </Field>
             <div className="hint">
@@ -166,40 +169,6 @@ export function VoicePage({ ctx }: { ctx: SettingsCtx }) {
           </>
         )}
         {P.tts.type !== 'none' && <TtsTryButton tts={P.tts} unsavedKey={Boolean(secrets.fpt || secrets.elevenlabs || secrets.tts || secrets.vbee || secrets.vbeeApp || secrets.viettel)} />}
-      </Block>
-      <Block id="isolate" ctx={ctx}>
-        <div className="hint" style={{ marginBottom: 6 }}>
-          Luôn có sẵn: tách tiếng khỏi video, lọc ồn bằng AI (RNNoise), cân âm lượng, rút khoảng lặng dài. Tuỳ chọn dưới đây dùng khi giọng bị lẫn NHẠC NỀN.
-        </div>
-        <Field label="Tách giọng khỏi nhạc">
-          <Toggle
-            checked={Boolean(s.voice?.isolate?.enabled)}
-            onChange={(v) =>
-              edit((x) => {
-                x.voice = { ...(x.voice ?? {}), isolate: { ...(x.voice?.isolate ?? { command: 'audio-separator', args: ['{in}', '--model_filename', 'model_bs_roformer_ep_317_sdr_12.9755.ckpt', '--single_stem=Vocals', '--output_dir', '{outDir}'], timeoutSec: 900 }), enabled: v } }
-              })
-            }
-            label="Gọi công cụ tách giọng đã cài trên máy (audio-separator / Demucs)"
-          />
-        </Field>
-        {s.voice?.isolate?.enabled && (
-          <>
-            <Field label="Lệnh">
-              <input className="input" value={s.voice.isolate.command} onChange={(e) => edit((x) => x.voice?.isolate && void (x.voice.isolate.command = e.target.value))} />
-            </Field>
-            <Field label="Tham số">
-              <textarea
-                className="input"
-                rows={3}
-                value={s.voice.isolate.args.join('\n')}
-                onChange={(e) => edit((x) => x.voice?.isolate && void (x.voice.isolate.args = e.target.value.split('\n').filter((l) => l.trim())))}
-              />
-            </Field>
-            <div className="hint">
-              Mỗi dòng một tham số; biến {'{in}'} (file wav vào), {'{outDir}'} (thư mục ra). App tự tìm file có chữ "vocals". Ví dụ Demucs: lệnh <code>demucs</code>, tham số <code>--two-stems=vocals</code> · <code>-o</code> · <code>{'{outDir}'}</code> · <code>{'{in}'}</code>.
-            </div>
-          </>
-        )}
       </Block>
     </>
   )

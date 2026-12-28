@@ -2,6 +2,7 @@
 import type { UpdateStatus } from '@shared/ipc'
 import { api, cleanError } from '../api'
 import { editor } from '../store/editor'
+import { isActive, useJobs } from '../store/jobs'
 
 /** Windows: bản mới chỉ cài khi bấm «Khởi động lại để cập nhật» (không tự cài lúc tắt app — xem updater.ts) */
 const isWindows = typeof navigator !== 'undefined' && /Windows/i.test(navigator.userAgent)
@@ -18,9 +19,9 @@ export function watchUpdates(): () => void {
     lastKey = key
     const n = editor().notify
     if (st.state === 'downloaded' && (changed || st.interactive)) {
-      n(`Bản ${st.version} đã tải xong — bấm "Khởi động lại để cập nhật" ở góc trên (dự án sẽ được hỏi lưu trước)${isWindows ? '' : ', hoặc để bản mới tự cài khi bạn tắt app'}.`, 'success')
+      n(`Bản ${st.version} đã tải xong. Bấm «Khởi động lại để cập nhật» ở góc trên${isWindows ? '' : ', hoặc để bản mới tự cài khi bạn tắt app'}.`, 'success')
     } else if (st.state === 'available' && !st.autoInstall && (changed || st.interactive)) {
-      n(`Có bản mới ${st.version} — bấm "Tải bản mới" ở góc trên.`, 'info')
+      n(`Có bản mới ${st.version}. Bấm «Tải bản mới» ở góc trên.`, 'info')
     } else if (st.interactive && st.state === 'latest') {
       n(`Bạn đang dùng bản mới nhất (${st.current}).`, 'success')
     } else if (st.interactive && (st.state === 'error' || st.state === 'disabled') && st.message) {
@@ -39,15 +40,9 @@ export async function checkForUpdates(): Promise<void> {
   }
 }
 
-/** Lưu dự án (nếu cần) rồi khởi động lại để cài bản mới */
-export async function installUpdate(save: () => Promise<void>): Promise<void> {
-  const s = editor()
-  if (s.project && s.dirty) {
-    if (!window.confirm('Dự án có thay đổi chưa lưu. Lưu lại rồi khởi động lại để cập nhật?')) return
-    await save()
-    if (editor().dirty) return // người dùng huỷ hộp lưu
-    await new Promise((r) => setTimeout(r, 100)) // để main nhận trạng thái "đã lưu"
-  }
+/** Khởi động lại để cài bản mới; đang dựng dở thì hỏi trước */
+export async function installUpdate(): Promise<void> {
+  if (useJobs.getState().jobs.some(isActive) && !window.confirm('Đang dựng dở. Khởi động lại bây giờ thì lượt này dừng giữa chừng, bạn phải bấm dựng lại. Vẫn cập nhật?')) return
   try {
     editor().set('busy', 'Đang cài bản mới — app sẽ tự khởi động lại…')
     await api.update.install()
@@ -61,7 +56,7 @@ export async function installUpdate(save: () => Promise<void>): Promise<void> {
 export async function openUpdateDownload(): Promise<void> {
   try {
     await api.update.openDownload()
-    editor().notify('Đang tải bộ cài bản mới bằng trình duyệt. Mở file .dmg → kéo NSV Edit vào Applications → chọn "Thay thế". Dự án, kiểu edit và cài đặt được giữ nguyên.', 'info')
+    editor().notify('Đang tải bộ cài bản mới bằng trình duyệt. Mở file .dmg, kéo CUKCUK vào Applications rồi chọn «Thay thế». Mẫu đã học và cài đặt được giữ nguyên.', 'info')
   } catch (e) {
     editor().notify(cleanError(e), 'error')
   }

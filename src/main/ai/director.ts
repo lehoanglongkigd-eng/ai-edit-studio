@@ -247,7 +247,7 @@ export async function runDirector(input: DirectorInput, deps: DirectorDeps): Pro
       warn(`AI đọc kịch bản lỗi → dùng phân tích cơ bản: ${(e as Error).message.slice(0, 200)}`)
     }
   } else if (req.useLlm) {
-    warn('Chưa cấu hình LLM → dùng phân tích kịch bản cơ bản (từ khoá). Cấu hình trong Cài đặt AI để khớp hình thông minh hơn.')
+    warn('Chưa cấu hình LLM → dùng phân tích kịch bản cơ bản (từ khoá). Cấu hình trong Cài đặt → AI để khớp hình thông minh hơn.')
   }
   const suggested = new Map<number, string[]>()
   const needsFootage = new Map<number, boolean>()
@@ -337,7 +337,7 @@ export async function runDirector(input: DirectorInput, deps: DirectorDeps): Pro
         }
       } else if (cands.length > 1) {
         warn(
-          `${cands.length} clip có lời nhưng chưa bật nhận dạng giọng nói → ghép các clip theo thứ tự tên file (gồm cả lần quay lại). Bật whisper.cpp trong Cài đặt AI → Nhận lời nói để AI chọn đúng câu, đúng lần quay theo kịch bản.`,
+          `${cands.length} clip có lời nhưng chưa bật nhận dạng giọng nói → ghép các clip theo thứ tự tên file (gồm cả lần quay lại). Bật whisper.cpp trong Cài đặt → AI để AI chọn đúng câu, đúng lần quay theo kịch bản.`,
         )
       }
       const narrations = narrIdx.map((i) => scenes[i].narration)
@@ -1088,7 +1088,7 @@ export async function synthesizeVoice(
   sceneId?: string,
   probe: (p: string) => Promise<ProbeResult> = (p) => probeMedia(bins, p),
 ): Promise<{ asset: Asset; words?: WordTiming[] }> {
-  if (!providers.tts) throw new Error('Chưa cấu hình TTS trong Cài đặt AI.')
+  if (!providers.tts) throw new Error('Chưa cấu hình giọng đọc trong Cài đặt → Giọng đọc.')
   const genDir = join(projectDir, 'generated')
   await mkdir(genDir, { recursive: true })
   const tr = await providers.tts.synthesize(text, join(genDir, `voice_regen_${Date.now()}`))

@@ -12,6 +12,7 @@ import { dirname, join } from 'node:path'
 import { spreadWords } from '@shared/brain/voice-ai'
 import type { Project, TextClip } from '@shared/schema/project'
 import { SCHEMA_VERSION } from '@shared/schema/project'
+import type { JobNeed } from '@shared/templates/job'
 import type { TtsClient, TtsPrepare } from '../ai/providers/types'
 import { runFfmpegCapture, type FfmpegBins } from '../media/ffmpeg'
 import { speechBounds } from '../brain/voice/generate'
@@ -160,10 +161,19 @@ export interface CapcutVoiceDeps {
 export interface CapcutAuto {
   voice: string
   /** `voice` = đọc bằng giọng này thay cho giọng mặc định (câu tạo bù phải cùng giọng với các câu đã có) */
-  run(o: { folder: string; voice?: string; say?(m: string): void; signal?: AbortSignal }): Promise<{ credits: boolean }>
+  run(o: {
+    folder: string
+    voice?: string
+    say?(m: string): void
+    signal?: AbortSignal
+    /** (0.17) CapCut đang mở dự án khác (true) / hết vướng (false) */
+    blocked?(on: boolean): void
+    /** (0.17) người dùng vừa cho app đóng dự án đó */
+    go?(): boolean
+  }): Promise<{ credits: boolean }>
   /** xong thì đóng dự án giọng */
   close(folder: string): Promise<void>
-  /** lỗi này thử lại được (người dùng đang dùng chuột) */
+  /** lỗi này tự làm lại được (người dùng đang dùng chuột, bấm trượt); false = phải có người giúp */
   again(e: unknown): boolean
 }
 
@@ -273,6 +283,12 @@ export function capcutTts(d: CapcutVoiceDeps): TtsClient {
     let tries = d.auto ? 3 : 0
     let pressedAt = 0
     let why = ''
+    let told = 'null'
+    const need = (n: JobNeed | null): void => {
+      const t = JSON.stringify(n)
+      if (t !== told) o.need?.(n)
+      told = t
+    }
     for (;;) {
       if (o.signal?.aborted) throw new Error('Đã huỷ')
       if (!existsSync(folder)) throw new Error(`Dự án «${name}» đã bị xoá trong CapCut — bấm chạy lại để tạo lại.`)
@@ -294,27 +310,46 @@ export function capcutTts(d: CapcutVoiceDeps): TtsClient {
           }
           await d.auto!.close(folder).catch(() => undefined)
         }
+        need(null)
         return { files: found, voice: used }
       }
       before = now
+      // «Cho app bấm lại»: chỉ khi chưa bấm «Tạo lời nói» lần nào
+      if (o.again?.() && d.auto && !pressedAt) tries = 3
       if (!have && tries > 0) {
         tries--
+        need({ kind: 'hands', project: name, voice })
         try {
-          const r = await d.auto!.run({ folder, voice, say: o.say, signal: o.signal })
+          const blocked = (on: boolean): void => need(on ? { kind: 'open', project: name, voice, retry: true } : { kind: 'hands', project: name, voice })
+          const r = await d.auto!.run({ folder, voice, say: o.say, signal: o.signal, blocked, go: () => o.again?.() ?? false })
           if (r.credits && !notes.some((n) => n.includes('tốn điểm'))) notes.push(`Giọng «${voice}» là giọng tốn điểm CapCut (dấu ✦), mỗi lần tạo CapCut trừ điểm trong tài khoản của bạn.`)
           pressedAt = Date.now()
           tries = 0
         } catch (e) {
           if (o.signal?.aborted) throw new Error('Đã huỷ')
-          why = `App chưa tự bấm được (${(e as Error).message}). `
+          why = (e as Error).message
           if (!d.auto!.again(e)) tries = 0
+          if (tries) o.say?.(`App chưa bấm xong (${why}), đang tự làm lại…`)
         }
         if (tries) await pause(d.pollMs ?? 2000, o.signal)
         continue
       }
-      if (pressedAt && !have && Date.now() - pressedAt < 90_000) o.say?.(`CapCut đang tạo giọng «${voice}»…`)
-      else if (stuck) o.say?.(`CapCut mới tạo ${have}/${chunks.length} câu. Mở dự án «${name}», chọn các dòng chữ chưa có giọng rồi bấm tạo lần nữa${usedVoice(content) ? ` bằng giọng «${usedVoice(content)}»` : ''}, app tự dựng tiếp.`)
-      else if (have < chunks.length) o.say?.(have ? `CapCut đã tạo ${have}/${chunks.length} câu giọng…` : `${why}Chờ giọng CapCut: mở dự án «${name}», ${CAPCUT_VOICE_STEPS}${hint}. App tự dựng tiếp.`)
+      if (pressedAt && !have && Date.now() - pressedAt < 90_000) {
+        need(null)
+        o.say?.(`CapCut đang tạo giọng «${voice}»…`)
+      } else if (stuck) {
+        const same = usedVoice(content)
+        need({ kind: 'voice', project: name, ...(same || voice ? { voice: same || voice } : {}), have, total: chunks.length })
+        o.say?.(`CapCut mới tạo ${have}/${chunks.length} câu. Mở dự án «${name}», chọn các dòng chữ chưa có giọng rồi bấm tạo lần nữa${same ? ` bằng giọng «${same}»` : ''}, app tự dựng tiếp.`)
+      } else if (have) {
+        need(null)
+        if (have < chunks.length) o.say?.(`CapCut đã tạo ${have}/${chunks.length} câu giọng…`)
+      } else {
+        const reason = pressedAt ? 'app đã bấm «Tạo lời nói» nhưng CapCut chưa trả giọng về' : why
+        const pick = voice || d.favorites?.[0]
+        need({ kind: 'voice', project: name, ...(pick ? { voice: pick } : {}), ...(reason ? { why: reason } : {}), ...(d.auto && !pressedAt ? { retry: true } : {}), total: chunks.length })
+        o.say?.(`${pressedAt ? 'App đã bấm «Tạo lời nói» nhưng CapCut chưa trả giọng về. ' : why ? `App chưa tự bấm được: ${why}. ` : ''}Chờ giọng CapCut: mở dự án «${name}», ${CAPCUT_VOICE_STEPS}${hint}. App tự dựng tiếp.`)
+      }
       if (Date.now() > until) throw new Error(`Chưa thấy giọng trong dự án CapCut «${name}». Tạo giọng xong thì bấm chạy lại, app lấy tiếp từ đó.`)
       await pause(d.pollMs ?? 2000, o.signal)
     }

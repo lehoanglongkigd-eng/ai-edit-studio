@@ -42,7 +42,7 @@ export function seevioError(status: number, body: unknown): SeedanceError {
   const err = body && typeof body === 'object' && 'error' in body ? (body as { error?: { code?: string; message?: string; required?: number; available?: number } }).error : null
   const code = err?.code ?? (status ? String(status) : 'unknown')
   const msg = (err?.message ?? (typeof body === 'string' ? body : '')).slice(0, 200)
-  if (status === 401 || code === 'invalid_api_key') return new SeedanceError('Seevio: khoá API sai hoặc đã bị tắt — tạo khoá mới ở seevio.ai → API Keys rồi dán lại ở Cài đặt → Nguồn media', code)
+  if (status === 401 || code === 'invalid_api_key') return new SeedanceError('Seevio: khoá API sai hoặc đã bị tắt — tạo khoá mới ở seevio.ai → API Keys rồi dán lại ở Cài đặt → Ảnh và nhạc', code)
   if (status === 402 || code === 'insufficient_credits') {
     const need = typeof err?.required === 'number' && typeof err?.available === 'number' ? ` (cần ${err.required}, còn ${err.available} credit)` : ''
     return new SeedanceError(`Seevio: không đủ credit${need} — mua thêm ở seevio.ai → Credit Center, hoặc giảm số cảnh / độ phân giải`, code)
@@ -143,7 +143,7 @@ export function seevioFootage(cfg: SeevioConfig, apiKey: string | null, deps: Se
     source: 'ai-video',
     supports: (k) => k === 'video' || k === 'any',
     async generate(req, signal) {
-      if (!apiKey) throw new SeedanceError('Chưa nhập khoá Seevio ở Cài đặt → Nguồn media', 'no-key')
+      if (!apiKey) throw new SeedanceError('Chưa nhập khoá Seevio ở Cài đặt → Ảnh và nhạc', 'no-key')
       const body = seevioBody(cfg, req)
       const inp = body.input as { prompt: string; duration: number; resolution: string; aspect_ratio: string }
       // cùng khoá file với đường BytePlus (không có ảnh khung đầu) → đổi nhà cung cấp vẫn dùng lại được clip cũ

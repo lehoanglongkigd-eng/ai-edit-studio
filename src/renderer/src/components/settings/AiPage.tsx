@@ -1,4 +1,4 @@
-/** Cài đặt → Cài đặt AI: Claude / LLM, Claude đạo diễn (chi phí), AI thị giác, nhận lời nói (whisper), bộ não tự học */
+/** Cài đặt → AI: Claude viết kịch bản, chi phí mỗi lượt, xem hình, nghe lời nói */
 import { DEFAULT_DIRECTOR, type AppSettings } from '@shared/schema/settings'
 import { api } from '../../api'
 import { Field, Segmented, Slider, Toggle } from '../ui'
@@ -27,21 +27,22 @@ export function AiPage({ ctx }: { ctx: SettingsCtx }) {
             })
           }
           options={[
-            { value: 'none', label: 'Không (từ khoá)' },
-            { value: 'anthropic', label: 'Claude (API)' },
-            { value: 'openai-compatible', label: 'Local / tương thích OpenAI' },
+            { value: 'anthropic', label: 'Claude' },
+            { value: 'openai-compatible', label: 'AI khác' },
+            { value: 'none', label: 'Tắt' },
           ]}
         />
+        {P.llm.type === 'none' && <div className="hint">Chưa bật thì bạn phải tự viết kịch bản, và app ghép cảnh theo tên file.</div>}
         {P.llm.type === 'anthropic' && (
           <>
-            <Field label="Model">
+            <Field label="Khoá API Claude">
+              <SecretInput name="anthropic" ctx={ctx} />
+            </Field>
+            <Field label="Bản Claude">
               <input className="input" value={P.llm.model} onChange={(e) => edit((x) => x.providers.llm.type === 'anthropic' && void (x.providers.llm.model = e.target.value))} />
             </Field>
-            <Field label="Mức suy luận">
-              <Segmented value={P.llm.effort} onChange={(v) => edit((x) => x.providers.llm.type === 'anthropic' && void (x.providers.llm.effort = v))} options={[{ value: 'low', label: 'Thấp' }, { value: 'medium', label: 'Vừa' }, { value: 'high', label: 'Cao' }]} />
-            </Field>
-            <Field label="API key">
-              <SecretInput name="anthropic" ctx={ctx} />
+            <Field label="Nghĩ kỹ">
+              <Segmented value={P.llm.effort} onChange={(v) => edit((x) => x.providers.llm.type === 'anthropic' && void (x.providers.llm.effort = v))} options={[{ value: 'low', label: 'Nhanh' }, { value: 'medium', label: 'Vừa' }, { value: 'high', label: 'Kỹ' }]} />
             </Field>
           </>
         )}
@@ -53,7 +54,7 @@ export function AiPage({ ctx }: { ctx: SettingsCtx }) {
             <Field label="Model">
               <input className="input" value={P.llm.model} onChange={(e) => edit((x) => x.providers.llm.type === 'openai-compatible' && void (x.providers.llm.model = e.target.value))} />
             </Field>
-            <Field label="API key">
+            <Field label="Khoá API">
               <SecretInput name="llm" ctx={ctx} />
             </Field>
             <div className="hint">Ollama: http://localhost:11434/v1 · LM Studio: http://localhost:1234/v1 (không cần key).</div>
@@ -61,17 +62,17 @@ export function AiPage({ ctx }: { ctx: SettingsCtx }) {
         )}
       </Block>
       <Block id="director" ctx={ctx}>
-        <Field label="Trần / lần dựng">
+        <Field label="Tối đa mỗi lượt">
           <Slider value={dir.maxUsd} min={0.5} max={20} step={0.5} onChange={(v) => setDir({ maxUsd: Math.round(v * 2) / 2 })} format={(v) => `$${v.toFixed(1)}`} />
         </Field>
-        <Field label="Độ sâu">
+        <Field label="Xem kỹ">
           <Segmented value={dir.effort} onChange={(v) => setDir({ effort: v })} options={[{ value: 'low', label: 'Nhanh, rẻ' }, { value: 'medium', label: 'Vừa' }, { value: 'high', label: 'Kỹ nhất' }]} />
         </Field>
-        <Field label="Xem từng shot">
-          <Toggle checked={dir.shotLog} onChange={(v) => setDir({ shotLog: v })} label="Claude xem lưới khung hình từng shot (chính xác hơn, tốn thêm ít phí)" />
+        <Field label="Từng cảnh">
+          <Toggle checked={dir.shotLog} onChange={(v) => setDir({ shotLog: v })} label="Claude xem hình của từng cảnh trong clip mẫu: đúng hơn, tốn thêm một ít" />
         </Field>
         <div className="hint">
-          Dùng khi dựng bằng Claude (hộp Dựng video, Edit theo mẫu). Chạm trần chi phí thì app dừng và giữ bản dựng tốt nhất đã có. {P.llm.type !== 'anthropic' && 'Chưa kết nối Claude ở mục trên nên chưa dùng tới.'}
+          Tính cho lúc học clip mẫu và lúc lệnh dựng có dặn thêm. Tới mức tối đa thì app dừng và giữ phần đã có.
         </div>
       </Block>
       <Block id="vision" ctx={ctx}>
@@ -83,20 +84,18 @@ export function AiPage({ ctx }: { ctx: SettingsCtx }) {
             })
           }
           options={[
-            { value: 'none', label: 'Tắt (theo tên file)' },
-            { value: 'anthropic', label: 'Claude (API)' },
-            { value: 'openai-compatible', label: 'Local / tương thích OpenAI' },
+            { value: 'anthropic', label: 'Claude' },
+            { value: 'openai-compatible', label: 'AI khác' },
+            { value: 'none', label: 'Tắt' },
           ]}
         />
+        {(P.vision?.type ?? 'none') === 'none' && <div className="hint">Chưa bật thì app chỉ đoán nội dung clip theo tên file, cảnh dễ lệch lời.</div>}
         {P.vision?.type === 'anthropic' && (
           <>
-            <Field label="Model">
+            <Field label="Bản Claude">
               <input className="input" value={P.vision.model} onChange={(e) => edit((x) => x.providers.vision?.type === 'anthropic' && void (x.providers.vision.model = e.target.value))} />
             </Field>
-            <div className="hint">Dùng chung API key Claude ở mục trên. Mỗi media gửi 1–3 ảnh nhỏ (512px), kết quả được lưu đệm.</div>
-            <Field label="API key">
-              <SecretInput name="anthropic" ctx={ctx} />
-            </Field>
+            <div className="hint">Dùng chung khoá Claude ở trên. Mỗi clip gửi vài ảnh nhỏ, xem một lần rồi nhớ luôn.</div>
           </>
         )}
         {P.vision?.type === 'openai-compatible' && (
@@ -107,7 +106,7 @@ export function AiPage({ ctx }: { ctx: SettingsCtx }) {
             <Field label="Model">
               <input className="input" value={P.vision.model} onChange={(e) => edit((x) => x.providers.vision?.type === 'openai-compatible' && void (x.providers.vision.model = e.target.value))} />
             </Field>
-            <Field label="API key">
+            <Field label="Khoá API">
               <SecretInput name="vision" ctx={ctx} />
             </Field>
             <div className="hint">Ollama: `ollama pull qwen2.5vl:7b` (hoặc llava) rồi dùng http://localhost:11434/v1.</div>
@@ -134,11 +133,12 @@ export function AiPage({ ctx }: { ctx: SettingsCtx }) {
               }, () => undefined)
           }}
           options={[
-            { value: 'none', label: 'Không (khoảng lặng)' },
-            { value: 'whisper-cpp', label: 'whisper.cpp (local)' },
-            { value: 'openai-compatible', label: 'API tương thích OpenAI' },
+            { value: 'whisper-cpp', label: 'Ngay trên máy' },
+            { value: 'openai-compatible', label: 'AI khác' },
+            { value: 'none', label: 'Tắt' },
           ]}
         />
+        <div className="hint">Cần có để học lời của clip mẫu, để cắt livestream và để chữ chạy khớp lời. Chạy trên máy thì không mất phí.</div>
         {(P.asr.type === 'none' || (P.asr.type === 'whisper-cpp' && (!P.asr.binaryPath || !P.asr.modelPath))) && (
           <WhisperSetup
             onInstalled={(_s, r) =>
@@ -151,11 +151,11 @@ export function AiPage({ ctx }: { ctx: SettingsCtx }) {
         )}
         {P.asr.type === 'whisper-cpp' && (
           <>
-            <Field label="File chạy">
-              <input className="input" placeholder="/opt/homebrew/bin/whisper-cli" value={P.asr.binaryPath} onChange={(e) => edit((x) => x.providers.asr.type === 'whisper-cpp' && void (x.providers.asr.binaryPath = e.target.value))} />
+            <Field label="File whisper">
+              <input className="input" placeholder="whisper-cli.exe" value={P.asr.binaryPath} onChange={(e) => edit((x) => x.providers.asr.type === 'whisper-cpp' && void (x.providers.asr.binaryPath = e.target.value))} />
             </Field>
-            <Field label="Model">
-              <input className="input" placeholder="…/ggml-large-v3-turbo.bin" value={P.asr.modelPath} onChange={(e) => edit((x) => x.providers.asr.type === 'whisper-cpp' && void (x.providers.asr.modelPath = e.target.value))} />
+            <Field label="File ngôn ngữ">
+              <input className="input" placeholder="ggml-large-v3-turbo.bin" value={P.asr.modelPath} onChange={(e) => edit((x) => x.providers.asr.type === 'whisper-cpp' && void (x.providers.asr.modelPath = e.target.value))} />
             </Field>
           </>
         )}
@@ -167,16 +167,11 @@ export function AiPage({ ctx }: { ctx: SettingsCtx }) {
             <Field label="Model">
               <input className="input" value={P.asr.model} onChange={(e) => edit((x) => x.providers.asr.type === 'openai-compatible' && void (x.providers.asr.model = e.target.value))} />
             </Field>
-            <Field label="API key">
+            <Field label="Khoá API">
               <SecretInput name="asr" ctx={ctx} />
             </Field>
           </>
         )}
-      </Block>
-      <Block id="brain" ctx={ctx}>
-        <Field label="Tự học">
-          <Toggle checked={s.brain?.autoLearn !== false} onChange={(v) => edit((x) => void (x.brain = { autoLearn: v }))} label="Tự học kiểu edit mỗi lần xuất video (lưu phiên bản, quay lại được)" />
-        </Field>
       </Block>
     </>
   )

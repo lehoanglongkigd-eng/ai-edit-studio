@@ -114,7 +114,7 @@ async function macSelfUpdateBlocker(): Promise<string | null> {
       }
     }
   } catch {
-    return plan.moved ? 'app đang chạy thẳng từ file cài .dmg và tài khoản này không có quyền ghi vào Applications — hãy kéo NSV Edit vào Applications rồi mở lại' : 'tài khoản máy này không có quyền ghi vào thư mục chứa app'
+    return plan.moved ? 'app đang chạy thẳng từ file cài .dmg và tài khoản này không có quyền ghi vào Applications — hãy kéo CUKCUK vào Applications rồi mở lại' : 'tài khoản máy này không có quyền ghi vào thư mục chứa app'
   }
   macPlan = plan
   return null
@@ -290,7 +290,7 @@ export async function initUpdater(opts: { isDirty: () => boolean; beforeQuit: ()
   }
   const autoInstall = mode !== 'manual'
   autoUpdater.autoDownload = false
-  // Windows: KHÔNG tự cài khi tắt app — trình cài chạy ngầm 5–20 giây và tắt cưỡng bức mọi tiến trình NSV Edit; người dùng mở lại
+  // Windows: KHÔNG tự cài khi tắt app — trình cài chạy ngầm 5–20 giây và tắt cưỡng bức mọi tiến trình CUKCUK; người dùng mở lại
   // app trong lúc đó (hoặc Claude gọi app chạy nền) → app biến mất, không tự mở lại (trông như văng). Chỉ cài khi bấm
   // «Khởi động lại để cập nhật» (quitAndInstall: cài xong tự mở lại).
   autoUpdater.autoInstallOnAppQuit = mode === 'auto' && process.platform !== 'win32'

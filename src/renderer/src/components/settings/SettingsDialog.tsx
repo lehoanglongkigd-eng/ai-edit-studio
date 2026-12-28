@@ -1,12 +1,12 @@
 /**
- * Hộp Cài đặt kiểu CapCut: cột trái 5 mục (Cài đặt AI · Giọng đọc · Nguồn media & nhạc · Hiệu năng · Chung) + ô «Tìm cài đặt…»,
+ * Hộp Cài đặt: cột trái 4 mục (AI, Giọng đọc, Ảnh và nhạc, Chung) + ô «Tìm cài đặt…»,
  * bên phải cuộn riêng. Một bản nháp chung cho mọi mục — bấm Lưu mới ghi; mục có thay đổi chưa lưu hiện chấm.
  */
-import { Clapperboard, Gauge, KeyRound, Mic, Save, Search, Settings2, SlidersHorizontal, Sparkles, X } from 'lucide-react'
+import { Image, KeyRound, Mic, Search, Settings2, SlidersHorizontal, Sparkles, X } from 'lucide-react'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import type { AppInfo } from '@shared/ipc'
 import type { AppSettings, PublicSettings, SecretName } from '@shared/schema/settings'
-import { autosaveMs, blocksOf, dirtyTabs, searchSettings, SETTINGS_BLOCKS, SETTINGS_TABS, type SettingsBlockId, type SettingsTab } from '@shared/settings-index'
+import { blocksOf, dirtyTabs, searchSettings, SETTINGS_BLOCKS, SETTINGS_TABS, type SettingsBlockId, type SettingsTab } from '@shared/settings-index'
 import { api, cleanError } from '../../api'
 import { editor, useEditor } from '../../store/editor'
 import { Modal } from '../ui'
@@ -14,17 +14,15 @@ import { AiPage } from './AiPage'
 import type { SettingsCtx } from './common'
 import { GeneralPage } from './GeneralPage'
 import { MediaPage } from './MediaPage'
-import { PerformancePage } from './PerformancePage'
 import { VoicePage } from './VoicePage'
 
 const ICON: Record<SettingsTab, ReactNode> = {
   ai: <Sparkles size={14} />,
   voice: <Mic size={14} />,
-  media: <Clapperboard size={14} />,
-  performance: <Gauge size={14} />,
+  media: <Image size={14} />,
   general: <SlidersHorizontal size={14} />,
 }
-const PAGE: Record<SettingsTab, (p: { ctx: SettingsCtx }) => ReactNode> = { ai: AiPage, voice: VoicePage, media: MediaPage, performance: PerformancePage, general: GeneralPage }
+const PAGE: Record<SettingsTab, (p: { ctx: SettingsCtx }) => ReactNode> = { ai: AiPage, voice: VoicePage, media: MediaPage, general: GeneralPage }
 
 /** mở lại hộp Cài đặt thì về mục lần trước */
 let lastTab: SettingsTab = 'ai'
@@ -79,8 +77,6 @@ export function SettingsDialog() {
       setS(r)
       setSaved(r)
       setSecrets({})
-      editor().set('proxyMode', r.preview?.proxy ?? 'auto')
-      editor().set('autosaveMs', autosaveMs(r.general?.autosaveSec))
       editor().notify('Đã lưu cài đặt', 'success')
       close()
     } catch (e) {
@@ -95,7 +91,7 @@ export function SettingsDialog() {
   return (
     <Modal
       title="Cài đặt"
-      icon={<Settings2 size={16} color="var(--accent)" />}
+      icon={<Settings2 size={16} />}
       onClose={close}
       width={940}
       footer={
@@ -105,7 +101,7 @@ export function SettingsDialog() {
             Huỷ
           </button>
           <button className="btn primary" onClick={() => void save()}>
-            <Save size={14} /> Lưu
+            Lưu
           </button>
         </>
       }
@@ -114,7 +110,7 @@ export function SettingsDialog() {
         <nav className="settings-nav">
           <div className="settings-search">
             <Search size={13} />
-            <input className="input" placeholder="Tìm cài đặt…" value={query} onChange={(e) => setQuery(e.target.value)} autoFocus />
+            <input className="input" aria-label="Tìm cài đặt" placeholder="Tìm cài đặt" value={query} onChange={(e) => setQuery(e.target.value)} autoFocus />
             {query && (
               <button className="icon-btn" title="Xoá ô tìm" onClick={() => setQuery('')}>
                 <X size={12} />
@@ -132,7 +128,7 @@ export function SettingsDialog() {
             )
           })}
           <div className="settings-note">
-            <KeyRound size={11} /> API key được mã hoá bằng kho khoá của hệ điều hành (Keychain / DPAPI), chỉ dùng trong app. Không cấu hình gì app vẫn dựng được.
+            <KeyRound size={13} /> Khoá API lưu trong máy này, có mã hoá, chỉ app dùng.
           </div>
         </nav>
         <div className="settings-pane">
@@ -150,7 +146,7 @@ export function SettingsDialog() {
                 )
               })
             ) : (
-              <div className="hint settings-empty">Không thấy cài đặt nào khớp «{query}». Thử: giọng, whisper, nhạc, proxy, cache, cập nhật…</div>
+              <div className="hint settings-empty">Không thấy cài đặt nào khớp «{query}». Thử: giọng, whisper, nhạc, bộ nhớ đệm, cập nhật…</div>
             )
           ) : (
             <Page ctx={ctxFor((id) => SETTINGS_BLOCKS.some((b) => b.id === id && b.tab === tab))} />

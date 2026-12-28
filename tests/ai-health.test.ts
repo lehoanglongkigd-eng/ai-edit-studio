@@ -1,5 +1,5 @@
 /**
- * Kiểm tra kết nối AI (0.8): gọi đúng dịch vụ đã cấu hình, báo lỗi rõ, tính liên kết + cách nối một chạm.
+ * Kiểm tra kết nối AI (0.8): gọi đúng dịch vụ đã cấu hình, báo lỗi rõ, chỗ bật được một chạm.
  * Không gọi mạng (fetch giả, Claude / Vbee giả).
  */
 import { describe, expect, it } from 'vitest'
@@ -42,24 +42,18 @@ function deps(settings: AppSettings, keys: Partial<Record<SecretName, string>>, 
 }
 
 describe('kiểm tra kết nối AI', () => {
-  it('máy của bạn: Claude / Vbee / Replicate chạy; AI thị giác + whisper chưa nối → có nút nối', async () => {
+  it('máy của bạn: Claude / Vbee / Replicate chạy; xem hình + nghe lời đang tắt → có nút bật', async () => {
     const d = deps(userSettings(), { anthropic: 'sk-ant', vbee: 't', vbeeApp: 'a', replicate: 'r8' })
     const h = await checkAiHealth(d)
     const st = Object.fromEntries(h.items.map((i) => [i.id, i.state]))
     expect(st).toMatchObject({ claude: 'ok', vision: 'warn', asr: 'warn', tts: 'ok', replicate: 'ok' })
+    expect(h.items.flatMap((i) => (i.fix ? [i.fix] : []))).toEqual(['vision-claude', 'asr-whisper'])
     expect(h.items.find((i) => i.id === 'tts')?.message).toMatch(/Thảo Trinh/)
     expect(h.items.find((i) => i.id === 'replicate')?.message).toMatch(/nsv.*seedance-1-lite.*6 clip/)
     expect(d.urls).toEqual(['https://api.replicate.com/v1/account', 'https://api.replicate.com/v1/models/bytedance/seedance-1-lite'])
-    const link = (from: string, to: string) => h.links.find((l) => l.from === from && l.to === to)
-    expect(link('claude', 'brain')?.state).toBe('ok')
-    expect(link('claude', 'vision')).toMatchObject({ state: 'warn', fix: 'vision-claude' })
-    expect(link('tts', 'asr')).toMatchObject({ state: 'warn', fix: 'asr-whisper' })
-    expect(link('asr', 'brain')).toMatchObject({ state: 'warn', fix: 'asr-whisper' })
-    expect(link('footage', 'brain')).toMatchObject({ state: 'ok' })
-    expect(link('footage', 'brain')?.label).toMatch(/Replicate/)
   })
 
-  it('nối một chạm → kiểm tra lại: mọi liên kết xanh', async () => {
+  it('bật một chạm → kiểm tra lại: tất cả xanh', async () => {
     const s = userSettings()
     expect(applyHealthFix(s, 'vision-claude', null)).toBe(true)
     expect(applyHealthFix(s, 'asr-whisper', WHISPER)).toBe(true)
@@ -68,7 +62,6 @@ describe('kiểm tra kết nối AI', () => {
     expect(s.providers.asr).toEqual({ type: 'whisper-cpp', ...WHISPER, language: 'vi' })
     const h = await checkAiHealth(deps(s, { anthropic: 'sk-ant', vbee: 't', vbeeApp: 'a', replicate: 'r8' }))
     expect(h.items.every((i) => i.state === 'ok')).toBe(true)
-    expect(h.links.every((l) => l.state === 'ok')).toBe(true)
   })
 
   it('lỗi thật được báo rõ: khoá Claude sai, giọng không có trong tài khoản, token Replicate bị từ chối, thiếu khoá', async () => {
@@ -86,10 +79,9 @@ describe('kiểm tra kết nối AI', () => {
     expect(by('tts').message).toMatch(/giong_cu.*không có trong tài khoản/)
     expect(by('replicate')).toMatchObject({ state: 'error' })
     expect(by('replicate').message).toMatch(/401/)
-    expect(h.links.find((l) => l.from === 'footage')?.state).toBe('error')
 
     const none = await checkAiHealth(deps(userSettings(), {}))
-    expect(none.items.find((i) => i.id === 'claude')).toMatchObject({ state: 'error', message: 'Thiếu API key Claude' })
+    expect(none.items.find((i) => i.id === 'claude')).toMatchObject({ state: 'error', message: 'Chưa dán khoá Claude' })
     expect(none.items.find((i) => i.id === 'tts')).toMatchObject({ state: 'error', message: 'Thiếu token hoặc App ID của Vbee' })
   })
 

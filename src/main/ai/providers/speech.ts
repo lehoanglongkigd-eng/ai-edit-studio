@@ -8,16 +8,23 @@
 import { execFile, spawn } from 'node:child_process'
 import { readFile, rm, writeFile } from 'node:fs/promises'
 import { basename, join } from 'node:path'
-import { tmpdir } from 'node:os'
+import { constants, setPriority, tmpdir } from 'node:os'
 import { runFfmpegCapture, type FfmpegBins } from '../../media/ffmpeg'
 import type { AsrWord } from '../align'
 import { elevenModel, elevenVoiceSettings, emotionTag, hasVietnamese, resolveElevenModel } from '@shared/tts-voices'
 import { elevenFetch, ElevenHttpError } from './eleven-voices'
 import { fetchBytes, fetchJson, trimSlash, type AsrClient, type TtsClient, type TtsOptions, type TtsResult } from './types'
 
-function run(cmd: string, args: string[], opts: { signal?: AbortSignal; timeoutMs?: number } = {}): Promise<string> {
+/** `low` = nhường máy cho việc khác (việc chạy lâu, người dùng vẫn đang làm trên máy) */
+function run(cmd: string, args: string[], opts: { signal?: AbortSignal; timeoutMs?: number; low?: boolean } = {}): Promise<string> {
   return new Promise((resolve, reject) => {
     const child = spawn(cmd, args, { windowsHide: true })
+    if (opts.low && child.pid)
+      try {
+        setPriority(child.pid, constants.priority.PRIORITY_BELOW_NORMAL)
+      } catch {
+        // không hạ được thì chạy bình thường
+      }
     let out = ''
     let err = ''
     const timer = setTimeout(() => child.kill('SIGKILL'), opts.timeoutMs ?? 600_000)
@@ -177,6 +184,8 @@ export interface BatchTranscript {
   words: AsrWord[]
   /** xác suất trung bình các token chữ (null = không có) */
   meanP: number | null
+  /** (0.17) từng câu Whisper ngắt ra */
+  lines?: { words: AsrWord[]; meanP: number | null }[]
 }
 
 /** chia danh sách file thành các nhóm có tổng độ dài đường dẫn ≤ max ký tự (mỗi nhóm ít nhất 1 file) */
@@ -203,25 +212,34 @@ export function argGroups(files: string[], max: number): string[][] {
  * rồi bỏ luôn lời thật phía sau trong cùng cửa sổ 30 giây.
  *  - dtw=false (mặc định): giải mã thường (flash attention bật) — ít bịa nhất; mốc từ theo token
  *  - dtw=true: thêm -nfa -dtw để có mốc từ chính xác (dùng cho lượt "căn mốc" sau khi đã có lời đúng)
+ *  - threads: (0.17) nghe lướt bản ghi dài — dùng chừng đó nhân máy, chỉ dò một hướng thay vì năm (nhanh gấp ba, sai hơn chút ít)
  */
 export async function whisperCppBatch(
   cfg: { binaryPath: string; modelPath: string; language: string },
   wavs: string[],
-  opts: { signal?: AbortSignal; dtw?: boolean; prompt?: string } = {},
+  opts: { signal?: AbortSignal; dtw?: boolean; prompt?: string; threads?: number } = {},
 ): Promise<BatchTranscript[]> {
   if (!wavs.length) return []
   const lang = cfg.language || 'vi'
   const dtw = opts.dtw ? dtwPreset(cfg.modelPath) : null
-  const args = ['-m', cfg.modelPath, '-l', lang, '-np', '-ojf', ...(dtw ? ['-nfa', '-dtw', dtw] : []), ...(opts.prompt ? ['--prompt', opts.prompt] : [])]
+  const args = ['-m', cfg.modelPath, '-l', lang, '-np', '-ojf', ...(dtw ? ['-nfa', '-dtw', dtw] : []), ...(opts.threads ? ['-t', String(opts.threads), '-bs', '1', '-bo', '1'] : []), ...(opts.prompt ? ['--prompt', opts.prompt] : [])]
   try {
     // Windows giới hạn dòng lệnh 32.767 ký tự: bản ghi rất dài (≈ 1 giờ lời = hàng trăm đoạn × ~95 ký tự đường dẫn) → chia nhiều lượt
-    for (const group of argGroups(wavs, 20_000)) await run(cfg.binaryPath, [...args, ...group.flatMap((w) => ['-f', w])], { signal: opts.signal, timeoutMs: 3_600_000 })
+    for (const group of argGroups(wavs, 20_000)) await run(cfg.binaryPath, [...args, ...group.flatMap((w) => ['-f', w])], { signal: opts.signal, timeoutMs: 3_600_000, low: Boolean(opts.threads) })
+    const mean = (list: WhisperCppJson['transcription']): number | null => {
+      const ps = (list ?? []).flatMap((t) => (t.tokens ?? []).filter((k) => k.text && !k.text.startsWith('[_') && typeof k.p === 'number').map((k) => k.p as number))
+      return ps.length ? ps.reduce((a, b) => a + b, 0) / ps.length : null
+    }
     const out: BatchTranscript[] = []
     for (const w of wavs) {
       const j = JSON.parse(await readFile(`${w}.json`, 'utf8')) as WhisperCppJson
       const words = wordsFromWhisperJson(j)
-      const ps = (j.transcription ?? []).flatMap((t) => (t.tokens ?? []).filter((k) => k.text && !k.text.startsWith('[_') && typeof k.p === 'number').map((k) => k.p as number))
-      out.push({ text: (j.transcription ?? []).map((t) => t.text).join(' ').replace(/\s+/g, ' ').trim(), words, meanP: ps.length ? ps.reduce((a, b) => a + b, 0) / ps.length : null })
+      out.push({
+        text: (j.transcription ?? []).map((t) => t.text).join(' ').replace(/\s+/g, ' ').trim(),
+        words,
+        meanP: mean(j.transcription),
+        lines: (j.transcription ?? []).map((t) => ({ words: wordsFromWhisperJson({ transcription: [t] }), meanP: mean([t]) })),
+      })
     }
     return out
   } finally {

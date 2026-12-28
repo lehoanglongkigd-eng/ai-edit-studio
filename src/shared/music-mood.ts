@@ -29,6 +29,9 @@ export const MOODS: MoodDef[] = [
 
 export const moodLabel = (m: MusicMood): string => MOODS.find((d) => d.id === m)?.label ?? m
 
+/** nhãn nhỏ đè trên hộp tít khi Claude không viết (và để vẽ khung xem trước) */
+export const MOOD_KICKER: Record<MusicMood, string> = { dramatic: 'CẢNH BÁO', news: 'TIN NÓNG', epic: 'ĐÁNG CHÚ Ý', happy: 'MẸO HAY', review: 'TRẢI NGHIỆM', daily: 'MẸO HAY', calm: 'BẠN CÓ BIẾT' }
+
 const MOOD_IDS = MusicMoodSchema.options
 
 // ───────── Đặc trưng nhạc (main/music-lib/features.ts tính, có cache) ─────────
@@ -198,6 +201,9 @@ export function musicVolume(o: { music: number; voice?: number | null; mood: Mus
   const v = 10 ** (((o.voice ?? -17) - under - o.music) / 20)
   return Math.round((Math.min(DUCK, Math.max(0.04, v)) / DUCK) * 1000) / 1000
 }
+
+/** (0.17) video không có giọng đọc: nhạc là tiếng chính, đưa về mức các nền tảng đang phát (−14 LUFS). Không đo được thì để vừa phải (hàm thuần) */
+export const musicAlone = (lufs?: number): number => (lufs === undefined || !Number.isFinite(lufs) ? 0.7 : Math.round(Math.min(1, Math.max(0.1, 10 ** ((-14 - lufs) / 20))) * 1000) / 1000)
 
 /** (0.13) chuyện tai nạn / cảnh báo: `head` = câu mở đầu + tít + chủ đề, `body` = lời các ý (hàm thuần) */
 export function alarming(head: string, body = ''): boolean {

@@ -7,6 +7,8 @@
  *  - Không có Claude: phải tự ghi mở đầu + các ý; clip ghép theo từ trùng trong tên file.
  *  - (0.14) Nhiều video: `writeScripts` cho mỗi video một kịch bản khác hẳn (góc kể, câu mở đầu, tít, lời, cảnh).
  *  - (0.15) Video nào người dùng chọn chủ đề riêng (`params.topics`) thì kịch bản video đó viết đúng chủ đề ấy.
+ *  - (0.16) Viết xong đếm chữ từng bài: lệch hẳn số giây đã đặt thì viết lại lời cho vừa, xem `fitLength`.
+ *  - (0.17) Video chỉ có nhạc và chữ: không có lời đọc, mỗi ý là một câu hiện trên hình, lời dặn riêng ở `lines.ts`.
  */
 import { createHash } from 'node:crypto'
 import { zodOutputFormat } from '@anthropic-ai/sdk/helpers/zod'
@@ -16,11 +18,14 @@ import { shortTitle } from '@shared/templates/own-script'
 import { riskyClaims, strayNumbers } from '@shared/templates/claims'
 import type { Point, PointKind, PointsParams } from '@shared/templates/job'
 import { hasTopics, topicBrief } from '@shared/templates/takes'
+import { LINES_MAX } from '@shared/templates/text-form'
+import { ctaLength, QUIET_TAIL, speechPace, syllables } from '@shared/templates/timing'
 import { noteByVideo, writeApart, type Spoken } from '@shared/templates/variety'
 import { claudeClient } from '../../brain/claude/client'
 import type { BrainCache, BrainClaude } from '../editor'
 import type { ClipInfo } from '../grid'
 import { narrationWords } from '../narration'
+import { asReply, LineSetSchema, LinesSchema, linesPrompt } from './lines'
 
 export { shortTitle }
 
@@ -45,12 +50,18 @@ export interface PointsScript {
   kicker?: string
   headline?: string
   hookClip?: string
+  /** (0.17) lời cắt từ livestream: câu mở màn ở giây này của `hookClip` */
+  hookAt?: number
   /** (0.11.1) clip Claude chọn cho lúc đọc lời mở đầu / lời kết */
   hookClips?: string[]
   endingClips?: string[]
   points: ScriptPoint[]
   ending: string
   by: 'claude' | 'user'
+  /** (0.16) Claude viết trọn bài, không có phần người dùng tự ghi → bấm «Viết lại» được */
+  ai?: boolean
+  /** (0.17) lời thật cắt từ livestream: dài đúng chừng này giây */
+  sec?: number
   warnings: string[]
 }
 
@@ -64,7 +75,7 @@ const ReplySchema = z.object({
     z.object({
       label: z.string().describe('nhãn nhỏ, tối đa 14 ký tự, VD «Bí quyết 1», «Lỗi 2», «Bước 3»'),
       title: z.string().describe('tít của ý trên hình, tối đa 32 ký tự'),
-      say: z.string().describe('lời đọc của ý này, 1–3 câu ngắn'),
+      say: z.string().describe('lời đọc của ý này: câu ngắn, đủ số chữ đã dặn ở mục ĐỘ DÀI'),
       clips: z.array(z.string()).describe('mã các clip quay ĐÚNG việc đang nói (tối đa 4); không có clip khớp thì để rỗng, đừng gán đại'),
       nearClips: z
         .array(z.string())
@@ -78,11 +89,23 @@ const ReplySchema = z.object({
   endingClips: z.array(z.string()).describe('mã 2–4 clip hợp với LỜI KẾT (ưu tiên clip chưa dùng cho ý nào); không có thì để rỗng'),
   missingInfo: z.array(z.string()).describe('thông tin còn thiếu khiến lời phải nói chung chung (rỗng nếu đủ)'),
 })
-type Reply = z.infer<typeof ReplySchema>
+export type Reply = z.infer<typeof ReplySchema>
 const OneOfSet = ReplySchema.extend({ angle: z.string().describe('góc kể riêng của video này, tối đa 60 ký tự, VD «Dấu hiệu rò gas và việc cần làm ngay»') })
 const SetSchema = z.object({ scripts: z.array(OneOfSet).describe('mỗi video một kịch bản, theo thứ tự') })
 
-const RULES: Record<PointKind, string[]> = {
+/** (0.16) số chữ cả bài để đọc vừa số giây đã đặt, theo tốc độ của giọng đã chọn */
+export const aimWords = (p: Pick<PointsParams, 'durationSec' | 'voice' | 'cta'>): number =>
+  narrationWords(p.durationSec - QUIET_TAIL - (p.cta.on ? ctaLength(p.cta.text ?? '') : 0), speechPace(p.voice))
+
+/** (0.16) chia số chữ cho từng phần: dặn tổng số thôi thì Claude hay viết thiếu một phần ba (hàm thuần) */
+export function wordBudget(words: number): { hook: number; points: number; each: number; ending: number } {
+  const within = (v: number, a: number, b: number): number => Math.max(a, Math.min(b, Math.round(v)))
+  const points = words < 110 ? 3 : words < 260 ? 4 : 5
+  const [hook, ending] = [within(words * 0.13, 12, 28), within(words * 0.1, 10, 22)]
+  return { hook, points, each: Math.round((words - hook - ending) / points), ending }
+}
+
+export const RULES: Record<PointKind, string[]> = {
   knowledge: [
     '- Giọng gần gũi, câu ngắn, nói thẳng việc cần làm. Mỗi ý chỉ một việc.',
     '- Chỉ nêu điều chắc chắn đúng.',
@@ -104,19 +127,25 @@ export interface SetAsk {
   again?: boolean
 }
 
-export function pointsPrompt(kind: PointKind, p: PointsParams, clips: { code: string; clip: ClipInfo }[], topic: string, guide: string[] = [], set?: SetAsk): string {
-  const list = clips
+/** danh sách clip cho Claude đọc: mã, dài mấy giây, quay cái gì */
+export const clipLines = (clips: { code: string; clip: ClipInfo }[]): string =>
+  clips
     .map(({ code, clip: c }) => {
       const hi = [...c.highlights].sort((a, b) => b.importance - a.importance).slice(0, 2)
       const text = c.onScreenText?.length ? ` · chữ trên hình: ${c.onScreenText.slice(0, 3).join(' / ').slice(0, 80)}` : ''
       return `- ${code} (${c.kind === 'image' ? 'ảnh' : `${c.durationSec.toFixed(1)}s`}): ${c.subject || c.name}${hi.length ? ` — ${hi.map((h) => h.what).join('; ')}` : ''}${text}`
     })
     .join('\n')
-  const words = narrationWords(p.durationSec)
+/** cả bài gói trong một dòng, để nhắc Claude đừng viết trùng (tít và lời giống nhau thì chỉ chép một lần) */
+export const storyOf = (s: PointsScript): string => [s.hook, ...s.points.map((x) => (x.title === x.say ? x.say : `${x.title}: ${x.say}`)), s.ending].filter(Boolean).join(' | ').slice(0, 900)
+
+export function pointsPrompt(kind: PointKind, p: PointsParams, clips: { code: string; clip: ClipInfo }[], topic: string, guide: string[] = [], set?: SetAsk): string {
+  const list = clipLines(clips)
+  const words = aimWords(p)
+  const part = wordBudget(words)
   const own = p.points.length > 0
   const topics = set ? topicBrief(p.topics, set.at) : []
   const alone = set ? '' : (p.topics?.[0] ?? '')
-  const brief = (s: PointsScript): string => [s.hook, ...s.points.map((x) => `${x.title}: ${x.say}`), s.ending].filter(Boolean).join(' | ').slice(0, 900)
   return [
     `Bạn viết kịch bản video ngắn tiếng Việt kiểu ${kind === 'beauty' ? 'BEAUTY (chăm sóc tóc, da, làm đẹp)' : 'CHIA SẺ KIẾN THỨC'}, giọng AI đọc trên hình có sẵn.`,
     `CHỦ ĐỀ: ${p.topic}`,
@@ -133,7 +162,7 @@ export function pointsPrompt(kind: PointKind, p: PointsParams, clips: { code: st
     p.hookTitle ? `TÍT MỞ ĐẦU người dùng đã ghi (giữ nguyên): ${p.hookTitle}` : '',
     own ? `CÁC Ý người dùng đã ghi — trả về ĐÚNG ${p.points.length} ý, đúng thứ tự, chép nguyên chữ; việc của bạn là ghép clip:\n${p.points.map((x, i) => `${i + 1}. ${x.label ? `[${x.label}] ` : ''}${x.auto ? '(chưa có tít, bạn đặt tít ngắn)' : x.title}: ${x.say}`).join('\n')}` : '',
     p.ending ? `LỜI KẾT người dùng đã ghi (giữ nguyên): ${p.ending}` : '',
-    set?.done.length ? `KỊCH BẢN CÁC VIDEO ĐÃ CÓ (lấy thông tin được, nhưng không chép lại câu nào, không dùng lại góc kể, câu mở đầu hay tít):\n${set.done.map((s, i) => `- Video ${i + 1}${s.angle || s.about ? ` (${[s.about, s.angle].filter(Boolean).join(' · ')})` : ''}, tít «${s.headline || s.hookTitle}»: ${brief(s)}`).join('\n')}` : '',
+    set?.done.length ? `KỊCH BẢN CÁC VIDEO ĐÃ CÓ (lấy thông tin được, nhưng không chép lại câu nào, không dùng lại góc kể, câu mở đầu hay tít):\n${set.done.map((s, i) => `- Video ${i + 1}${s.angle || s.about ? ` (${[s.about, s.angle].filter(Boolean).join(' · ')})` : ''}, tít «${s.headline || s.hookTitle}»: ${storyOf(s)}`).join('\n')}` : '',
     '',
     ...(set
       ? [
@@ -150,7 +179,10 @@ export function pointsPrompt(kind: PointKind, p: PointsParams, clips: { code: st
         ]
       : []),
     set ? 'Yêu cầu cho từng kịch bản:' : 'Yêu cầu:',
-    own ? '' : `- Mở đầu → 3 đến 5 ý → lời kết. Tổng lời đọc (cả mở đầu và lời kết) khoảng ${words} chữ, đừng quá ${Math.round(words * 1.1)} chữ (đọc ~${Math.round(p.durationSec)} giây).`,
+    own ? '' : '- Mở đầu → 3 đến 5 ý → lời kết.',
+    own
+      ? ''
+      : `- ĐỘ DÀI: người dùng đặt ${Math.round(p.durationSec)} giây, tức là ${set ? 'MỖI kịch bản' : 'cả bài'} khoảng ${words} chữ (từ ${Math.round(words * 0.93)} đến ${Math.round(words * 1.08)} chữ, tính cả mở đầu và lời kết). Chia ra: mở đầu ~${part.hook} chữ, ${part.points} ý mỗi ý ~${part.each} chữ, lời kết ~${part.ending} chữ. Viết xong đếm lại; ý nào thiếu thì nói kỹ thêm vì sao, làm thế nào, nhận ra bằng dấu hiệu gì. Viết ngắn hơn là video hụt giây.`,
     ...RULES[kind],
     '- Lời phải khớp hình: ưu tiên những ý có clip quay đúng việc đó. Con số đọc phải trùng con số thấy trên hình.',
     '- Ý nào không có clip quay đúng việc thì để clips rỗng và ghi nearClips: clip gần nhất cùng câu chuyện, không trái với lời.',
@@ -205,6 +237,8 @@ export function matchClips(points: Point[], clips: ClipInfo[]): string[][] {
 
 const clean = (s: string): string => s.replace(/\p{Extended_Pictographic}/gu, '').replace(/["“”«»]/g, '').replace(/\s+/g, ' ').trim()
 const sentence = (s: string): string => (/[.!?…]$/.test(s) ? s : `${s}.`)
+/** chữ trên hình không cần dấu chấm hay phẩy ở cuối câu */
+const bare = (s: string): string => s.replace(/(?<![.…])[.,;]$/, '')
 
 /** lời thân = các ý + lời kết nối thành một mạch đọc (hàm thuần) */
 export const pointsNarration = (s: Pick<PointsScript, 'points' | 'ending'>): string => [...s.points.map((p) => sentence(p.say)), ...(s.ending ? [sentence(s.ending)] : [])].join(' ')
@@ -250,9 +284,81 @@ const riskyIn = (kind: PointKind, s: PointsScript): string[] => {
   return bad.length ? [`Lời có chữ dễ bị coi là quảng cáo quá mức: ${bad.map((x) => `«${x}»`).join(', ')} — nên đổi trước khi đăng.`] : []
 }
 
+const FitSchema = z.object({
+  scripts: z
+    .array(
+      z.object({
+        says: z.array(z.string()).describe('lời đọc mới của từng ý, đủ số ý và đúng thứ tự'),
+        ending: z.string().describe('lời kết, không cần sửa thì chép lại'),
+      }),
+    )
+    .describe('mỗi kịch bản một phần tử, theo đúng thứ tự đã cho'),
+})
+const said = (p: PointsParams, r: Reply): [hook: string, ending: string] => [p.hook || r.hook, p.ending || r.ending]
+const wordsIn = (p: PointsParams, r: Reply): number => syllables([...said(p, r), ...r.points.slice(0, 6).map((x) => x.say)].join(' '))
+/** lệch chừng này thì người xem thấy rõ: đặt 40 giây mà ra dưới 35 hoặc quá 48 */
+const offLength = (words: number, aim: number): boolean => words < aim * 0.88 || words > aim * 1.2
+
+function fitPrompt(kind: PointKind, p: PointsParams, list: Reply[], aim: number, coded: Coded['coded']): string {
+  const seen = new Map(coded.map((x) => [x.code, x.clip.subject || x.clip.name]))
+  return [
+    `Đây là ${list.length > 1 ? `${list.length} kịch bản` : 'kịch bản'} video ngắn tiếng Việt, giọng AI đọc trên hình có sẵn. Lời chưa vừa độ dài người dùng đặt (${Math.round(p.durationSec)} giây). Viết lại lời các ý cho vừa.`,
+    `CHỦ ĐỀ: ${p.topic}`,
+    `THÔNG TIN THẬT (nguồn duy nhất cho số liệu, công dụng):\n${p.facts || '(người dùng không đưa)'}`,
+    `GHI CHÚ CỦA NGƯỜI DỰNG: ${p.notes || '(không có)'}`,
+    ...list.flatMap((r, i) => {
+      const [now, [hook, ending]] = [wordsIn(p, r), said(p, r)]
+      const each = Math.max(10, Math.round((aim - syllables(`${hook} ${ending}`)) / r.points.length))
+      return [
+        '',
+        `KỊCH BẢN ${i + 1}: đang ${now} chữ, cần khoảng ${aim} chữ, tức là ${now < aim ? `viết DÀI THÊM khoảng ${aim - now}` : `RÚT BỚT khoảng ${now - aim}`} chữ.`,
+        `Mở đầu (giữ nguyên): ${hook}`,
+        ...r.points.map((x, k) => {
+          const shots = [...x.clips, ...(x.nearClips ?? [])].flatMap((c) => seen.get(c.trim()) ?? []).slice(0, 3)
+          return `Ý ${k + 1}, tít «${x.title}», đang ${syllables(x.say)} chữ, cần khoảng ${each} chữ${shots.length ? `, cảnh trên hình: ${shots.join('; ')}` : ''}. Lời: ${x.say}`
+        }),
+        `Lời kết${p.ending ? ' (giữ nguyên)' : ''}: ${ending}`,
+      ]
+    }),
+    '',
+    'Yêu cầu:',
+    '- Giữ câu mở đầu, tít, số ý, thứ tự ý và chuyện chính của từng ý. Chỉ viết lại lời đọc từng ý, lời kết khi cần.',
+    '- Cần dài thêm thì nói kỹ điều đang nói: vì sao, làm thế nào, nhận ra bằng dấu hiệu gì, một cảnh hay gặp trong nhà. Không lặp ý, không vòng vo, không chép câu của kịch bản khác.',
+    '- Đếm lại số chữ từng ý trước khi trả lời, chênh với số đã dặn không quá vài chữ.',
+    ...RULES[kind],
+    '- KHÔNG bịa số liệu, công dụng, nghiên cứu.',
+    '- Lời vẫn đúng với cảnh trên hình của ý đó. Lời đọc thuần: không emoji, không gạch đầu dòng, không ngoặc kép.',
+  ].join('\n')
+}
+
+/**
+ * (0.16) CHO VỪA ĐỘ DÀI: Claude hay viết thiếu (dặn 160 chữ, trả 110) nên video đặt 40 giây chỉ ra 25. Đếm lại từng bài, bài nào lệch
+ * nhiều thì viết lại lời các ý, một lượt cho mọi bài lệch. Viết lại mà không gần hơn, hoặc lỗi, thì giữ bài cũ: thà lệch vài giây còn hơn hỏng cả lượt.
+ */
+export async function fitLength<T extends Reply>(kind: PointKind, p: PointsParams, list: T[], { coded }: Coded, o: WriteOptions & { claude: BrainClaude }): Promise<T[]> {
+  const aim = aimWords(p)
+  const off = list.flatMap((r, i) => (r.points.length && offLength(wordsIn(p, r), aim) ? [i] : []))
+  if (!off.length) return list
+  const got = await ask('pointfit', FitSchema, fitPrompt(kind, p, off.map((i) => list[i]), aim, coded), 3000 + aim * 8 * off.length, o).catch((e: Error) => {
+    if (o.signal?.aborted) throw e
+    return null
+  })
+  const out = [...list]
+  off.forEach((i, k) => {
+    const [r, x] = [list[i], got?.scripts?.[k]]
+    const says = (x?.says ?? []).slice(0, r.points.length).map(clean)
+    if (says.length < r.points.length || says.some((s) => s.length < 2)) return
+    const next: T = { ...r, points: r.points.map((y, n) => ({ ...y, say: says[n] })), ...(x?.ending?.trim() ? { ending: x.ending } : {}) }
+    if (Math.abs(wordsIn(p, next) - aim) < Math.abs(wordsIn(p, r) - aim)) out[i] = next
+  })
+  return out
+}
+
 /** câu trả lời của Claude → kịch bản: phần người dùng tự ghi giữ nguyên chữ, mã clip đổi về clip thật, soi số bịa (hàm thuần) */
 function scriptOf(kind: PointKind, p: PointsParams, reply: Reply, { idOf, usable }: Coded, known: string[] = []): { script: PointsScript; lacks: string[] } {
   const own = p.points.length > 0
+  // chữ trên hình thì phải hiện đủ câu, không rút gọn như tít
+  const lines = p.form === 'text'
   const warnings: string[] = []
   const ids = (codes: string[] | undefined): string[] => [...new Set((codes ?? []).map((c) => idOf.get(c.trim())).filter((x): x is string => !!x))].slice(0, 4)
   const extra = (i: number): Pick<ScriptPoint, 'clipIds' | 'nearIds' | 'scene' | 'sceneEn'> => {
@@ -268,24 +374,25 @@ function scriptOf(kind: PointKind, p: PointsParams, reply: Reply, { idOf, usable
         return { ...x, ...(named ? { title: named } : {}), ...extra(i) }
       })
     : reply.points
-        .slice(0, 6)
-        .map((x, i) => ({ label: clean(x.label).slice(0, 24), title: shortTitle(clean(x.title), 60), say: clean(x.say).slice(0, 700), ...extra(i) }))
+        .slice(0, lines ? LINES_MAX : 6)
+        .map((x, i) => ({ label: clean(x.label).slice(0, 24), title: lines ? bare(clean(x.title)) : shortTitle(clean(x.title), 60), say: lines ? bare(clean(x.title)) : clean(x.say).slice(0, 700), ...extra(i) }))
         .filter((x) => x.title && x.say.length >= 2)
   if (!points.length) throw new Error('Claude không viết được ý nào — thử ghi chủ đề cụ thể hơn hoặc tự ghi các ý.')
-  const hook = p.hook || clean(reply.hook)
+  const hook = p.hook || (lines ? bare(clean(reply.hook)).slice(0, 90) : clean(reply.hook))
   if (hook.length < 2) throw new Error('Claude không viết được lời mở đầu — thử ghi chủ đề cụ thể hơn.')
   const script: PointsScript = {
     hook,
-    hookTitle: p.hookTitle || shortTitle(clean(reply.hookTitle) || hook),
+    hookTitle: lines ? hook : p.hookTitle || shortTitle(clean(reply.hookTitle) || hook),
     // kịch bản lưu từ bản cũ chưa có hai mục này
     ...(clean(reply.kicker ?? '') ? { kicker: clean(reply.kicker).slice(0, 18) } : {}),
-    ...(!p.hookTitle && clean(reply.headline ?? '') ? { headline: shortTitle(clean(reply.headline), 60) } : {}),
+    ...(!lines && !p.hookTitle && clean(reply.headline ?? '') ? { headline: shortTitle(clean(reply.headline), 60) } : {}),
     ...(reply.hookClip && idOf.has(reply.hookClip.trim()) ? { hookClip: idOf.get(reply.hookClip.trim()) } : {}),
     ...(ids(reply.hookClips).length ? { hookClips: ids(reply.hookClips) } : {}),
     ...(ids(reply.endingClips).length ? { endingClips: ids(reply.endingClips) } : {}),
     points,
-    ending: p.ending || (own ? '' : clean(reply.ending)),
+    ending: p.ending || (own ? '' : lines ? bare(clean(reply.ending)).slice(0, 90) : clean(reply.ending)),
     by: 'claude',
+    ...(own || p.hook || p.hookTitle || p.ending ? {} : { ai: true }),
     warnings,
   }
   // chỉ soát số của phần Claude viết — lời người dùng tự ghi là của họ
@@ -296,17 +403,30 @@ function scriptOf(kind: PointKind, p: PointsParams, reply: Reply, { idOf, usable
   return { script, lacks: own ? [] : reply.missingInfo.map((x) => x.trim()).filter(Boolean) }
 }
 
+/** một lượt viết: `set` = nhiều bài khác nhau, không có = một bài. Video đọc lời thì đã cho vừa số giây đã đặt */
+async function compose(kind: PointKind, p: PointsParams, c: Coded, topic: string, o: WriteOptions & { claude: BrainClaude }, set?: SetAsk): Promise<(Reply & { angle?: string })[]> {
+  if (p.form === 'text') {
+    const prompt = linesPrompt(kind, p, c.coded, topic, o.guide, set)
+    return set ? (await ask('lineset', LineSetSchema, prompt, 3000 + 2400 * set.at.length, o)).scripts.slice(0, set.at.length).map(asReply) : [asReply(await ask('lines', LinesSchema, prompt, 5000, o))]
+  }
+  const prompt = pointsPrompt(kind, p, c.coded, topic, o.guide, set)
+  if (set) return fitLength(kind, p, (await ask('pointset', SetSchema, prompt, 4000 + 3200 * set.at.length, o)).scripts.slice(0, set.at.length), c, o)
+  const reply = await ask('points', ReplySchema, prompt, 6000, o)
+  return p.points.length ? [reply] : fitLength(kind, p, [reply], c, o)
+}
+
 export async function writePoints(kind: PointKind, p: PointsParams, clips: ClipInfo[], topic: string, o: WriteOptions): Promise<PointsScript> {
   const c = codesOf(clips)
   if (!o.claude) {
-    if (!p.points.length || !p.hook) throw new Error('Để AI viết kịch bản cần kết nối Claude (Cài đặt → Kết nối Claude) — hoặc tự ghi lời mở đầu và ít nhất một ý.')
+    if (!p.points.length || !p.hook) throw new Error('Để AI viết kịch bản cần kết nối Claude ở Cài đặt, mục AI. Hoặc bạn tự viết lời mở đầu và ít nhất một ý.')
     const m = matchClips(p.points, c.usable)
-    const out: PointsScript = { hook: p.hook, hookTitle: p.hookTitle || shortTitle(p.hook), points: p.points.map((x, i) => ({ ...x, clipIds: m[i] })), ending: p.ending, by: 'user', warnings: [] }
-    if (c.usable.length) out.warnings.push('Chưa kết nối Claude → cảnh cho từng ý được ghép theo tên file; nên xem lại trên timeline.')
+    const out: PointsScript = { hook: p.hook, hookTitle: p.form === 'text' ? p.hook : p.hookTitle || shortTitle(p.hook), points: p.points.map((x, i) => ({ ...x, clipIds: m[i] })), ending: p.ending, by: 'user', warnings: [] }
+    if (c.usable.length) out.warnings.push('Chưa kết nối Claude nên cảnh được ghép theo tên file, bạn xem lại trong CapCut nhé.')
     out.warnings.push(...riskyIn(kind, out))
     return out
   }
-  const { script, lacks } = scriptOf(kind, p, await ask('points', ReplySchema, pointsPrompt(kind, p, c.coded, topic, o.guide), 6000, { ...o, claude: o.claude }), c)
+  const [reply] = await compose(kind, p, c, topic, { ...o, claude: o.claude })
+  const { script, lacks } = scriptOf(kind, p, reply, c)
   return { ...script, warnings: [...script.warnings, ...lacking(lacks)] }
 }
 
@@ -335,23 +455,18 @@ export async function writeScripts(kind: PointKind, p: PointsParams, count: numb
   }
   const about = (i: number): { about?: string } => (p.topics?.[i] ? { about: p.topics[i] } : {})
   const vary = count > 1 && (p.vary ?? (!p.points.length || hasTopics(p)))
-  if (!vary || !o.claude) {
-    // cả lượt đọc chung một bài thì chủ đề riêng của từng video không dùng được
-    const one = count > 1 ? await writePoints(kind, { ...p, topics: undefined }, clips, topic, o) : { ...about(0), ...(await writePoints(kind, p, clips, topic, o)) }
-    return noted([one], vary ? [`Chưa kết nối Claude nên ${count} video đọc chung một bài. Kết nối Claude để mỗi video một lời khác nhau.`] : [])
-  }
   const claude = o.claude
   const c = codesOf(clips)
   const typed = Boolean(p.hook || p.hookTitle || p.points.length || p.ending)
-  const first: PointsScript[] = typed ? [{ ...(p.points.length ? {} : about(0)), ...(await writePoints(kind, p, clips, topic, o)) }] : []
-  const known = first.flatMap((s) => [s.hook, pointsNarration(s)])
-  const free: PointsParams = typed ? { ...p, hook: '', hookTitle: '', points: [], ending: '' } : p
+  const known: string[] = []
+  // cả lượt đọc chung một bài thì chủ đề riêng của từng video không dùng được
+  const free: PointsParams = { ...p, ...(typed ? { hook: '', hookTitle: '', points: [], ending: '' } : {}), ...(count > 1 && !vary ? { topics: undefined } : {}) }
   // bài dài thì mỗi lượt viết ít hơn, để Claude không phải trả lời quá dài
   const most = p.durationSec > 60 ? 3 : 5
   const lacks: string[] = []
   const write = async (at: number[], done: PointsScript[], again: boolean): Promise<(PointsScript | undefined)[]> => {
-    const r = await ask('pointset', SetSchema, pointsPrompt(kind, free, c.coded, topic, o.guide, { at, done, again }), 4000 + 3200 * at.length, { ...o, claude })
-    return r.scripts.slice(0, at.length).map((x, k) => {
+    if (!claude) return []
+    return (await compose(kind, free, c, topic, { ...o, claude }, { at, done, again })).map((x, k) => {
       let got: ReturnType<typeof scriptOf>
       try {
         got = scriptOf(kind, free, x, c, known)
@@ -361,11 +476,32 @@ export async function writeScripts(kind: PointKind, p: PointsParams, count: numb
       }
       const angle = shortTitle(clean(x.angle ?? ''), 70)
       lacks.push(...got.lacks)
-      return { ...about(at[k]), ...(angle ? { angle } : {}), ...got.script }
+      return { ...(vary || count === 1 ? about(at[k]) : {}), ...(angle ? { angle } : {}), ...got.script }
     })
   }
-  const { list, same } = await writeApart(first, count, most, write, spokenOf)
-  if (!list.length) throw new Error('Claude không viết được kịch bản nào — thử ghi chủ đề cụ thể hơn.')
+  /** (0.16) «Viết lại bài này»: bài mới phải khác cả bài vừa bỏ lẫn các video kia; Claude không viết được thì giữ bài cũ */
+  const redone = async (list: PointsScript[]): Promise<PointsScript[]> => {
+    const out = [...list]
+    const dropped = new Map<number, PointsScript[]>()
+    for (const i of p.redo ?? []) {
+      if (!claude || !out[i]?.ai) continue
+      // nhắc vài bài gần nhất thôi, kẻo lời dặn dài thêm mỗi lần bấm
+      const had = [...(dropped.get(i) ?? []), out[i]].slice(-3)
+      dropped.set(i, had)
+      const [next] = await write([i], [...out.filter((_, k) => k !== i), ...had], true)
+      if (next) out[i] = next
+    }
+    return out
+  }
+  if (!vary || !claude) {
+    const one = { ...(count > 1 ? {} : about(0)), ...(await writePoints(kind, count > 1 ? { ...p, topics: undefined } : p, clips, topic, o)) }
+    return noted(await redone([one]), vary ? [`Chưa kết nối Claude nên ${count} video đọc chung một bài. Kết nối Claude để mỗi video một lời khác nhau.`] : [])
+  }
+  const first: PointsScript[] = typed ? [{ ...(p.points.length ? {} : about(0)), ...(await writePoints(kind, p, clips, topic, o)) }] : []
+  known.push(...first.flatMap((s) => [s.hook, pointsNarration(s)]))
+  const { list: wrote, same } = await writeApart(first, count, most, write, spokenOf)
+  if (!wrote.length) throw new Error('Claude không viết được kịch bản nào — thử ghi chủ đề cụ thể hơn.')
+  const list = await redone(wrote)
   return noted(list, [
     ...(same.length ? [`Lời video ${same.map((i) => i + 1).join(', ')} còn khá giống video khác. Ghi thêm thông tin hoặc yêu cầu để Claude có nhiều chuyện để kể hơn.`] : []),
     ...(list.length < count ? [`Claude chỉ viết được ${list.length} kịch bản cho ${count} video, các video sau đọc lại từ đầu.`] : []),

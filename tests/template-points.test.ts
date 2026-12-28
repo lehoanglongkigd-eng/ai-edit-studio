@@ -22,7 +22,6 @@ import { matchClips, pointsNarration, pointsPrompt, relevance, shortTitle, write
 import { isCard, nearPoints, supplyPoints } from '../src/main/templates/points/supply'
 import { planOf } from '../src/main/templates/runner'
 import { ttsProblem, viVoices } from '@shared/tts-voices'
-import { buildPointsJob, emptyPoints, pointsProblems } from '../src/renderer/src/components/templates/points-form'
 
 const reply = vi.hoisted(() => ({ value: null as unknown, prompts: [] as string[] }))
 vi.mock('../src/main/brain/claude/client', async (orig) => ({
@@ -455,16 +454,16 @@ describe('dựng theo ý', () => {
     b.graphics.forEach((g, i) => expect(g).toMatchObject({ slot: 'top', graphic: { kind: 'newsbox', compact: true, kicker: POINTS[i].label, headline: POINTS[i].title } }))
     b.graphics.forEach((g) => expect(g.dur).toBeLessThanOrEqual(4))
     expect(c.graphics[0].graphic).toEqual({ kind: 'newsbox', headline: 'Lưu lại nhé' })
-    // chuyện căng: tiếng trầm, không còn tiếng nảy và tiếng chuông
-    expect(h.fx[0].kind).toBe('cine-hit')
-    expect(b.fx.map((f) => f.kind)).toEqual(expect.arrayContaining(['whoosh-deep', 'hit']))
+    // chuyện căng: tiếng trầm, không còn tiếng nảy và tiếng chuông. (0.17) mỗi chỗ một tiếng, không lặp một cặp cho mọi ý
+    expect(['cine-hit', 'boom', 'whoosh-deep', 'bass-drop', 'hit']).toContain(h.fx[0].kind)
+    expect(new Set(b.fx.map((f) => f.kind)).size).toBeGreaterThanOrEqual(4)
     expect([...h.fx, ...b.fx].some((f) => f.kind === 'pop' || f.kind === 'ding')).toBe(false)
   })
   it('(0.13) hộp tít: lời mở đầu ngắn thì đứng hết đoạn, không có nhãn thì lấy nhãn theo không khí; thẻ chữ thì hộp ở giữa', async () => {
     const short = build('knowledge', { boxed: {}, mood: 'dramatic' }).plan.edl.scenes[0]
     expect(short.graphics[0].graphic).toMatchObject({ kicker: 'CẢNH BÁO', headline: 'Khoai chiên bị khô' })
     expect(short.subtitles).toBe(false)
-    expect(build('knowledge', { boxed: {}, mood: 'happy' }).plan.edl.scenes[0].fx[0].kind).toBe('pop')
+    expect(['cine-hit', 'boom', 'whoosh-deep', 'bass-drop']).not.toContain(build('knowledge', { boxed: {}, mood: 'happy' }).plan.edl.scenes[0].fx[0].kind)
     expect(build('beauty', { boxed: {} }).plan.edl.scenes[1].graphics[0].graphic).toMatchObject({ kind: 'newsbox', tone: 'soft' })
     const s = await supplyPoints('knowledge', 'card', POINTS.map((p) => ({ ...p, clipIds: [] })), false, '9:16', { dataDir: dir, stylePrompt: '', probe: async () => { throw new Error('x') } })
     const cards = build('knowledge', { clips: s.clips, media: s.media, ids: s.points.map((p) => p.clipIds), boxed: {} }).plan.edl.scenes[1]
@@ -523,38 +522,12 @@ describe('dựng theo ý', () => {
 })
 
 describe('giọng', () => {
-  it('máy không có giọng Việt → báo chọn Vbee / CapCut, không đọc giọng Anh; form không tự chọn giọng thay người dùng', () => {
+  it('máy không có giọng Việt → báo chọn Vbee / CapCut, không đọc giọng Anh', () => {
     const sys = { type: 'system' as const, voice: '', rate: 1 }
     const none = {} as Parameters<typeof ttsProblem>[1]
     expect(viVoices([{ lang: 'en_US' }, { lang: 'vi_VN' }])).toBe(1)
     expect(ttsProblem(sys, none, 0)).toMatch(/Vbee.*CapCut/)
     expect(ttsProblem(sys, none, 1)).toBeNull()
     expect(ttsProblem({ type: 'capcut' }, none, 0)).toBeNull()
-    const d = { ...emptyPoints('beauty'), folders: ['/src'], topic: 'Sấy tóc' }
-    expect(d.voice).toBeNull()
-    expect(pointsProblems('beauty', d, true).join()).toMatch(/Vbee.*CapCut/)
-    expect(pointsProblems('beauty', { ...d, voice: { type: 'capcut' } }, true)).toEqual([])
-  })
-})
-
-describe('form', () => {
-  const d = { ...emptyPoints('knowledge'), folders: ['/src'], voice: { type: 'capcut' as const } }
-  it('Claude viết: cần chủ đề + Claude; tự ghi: cần mở đầu + ý đủ tít và lời', () => {
-    expect(pointsProblems('knowledge', { ...d, topic: 'Khoai khô' }, true)).toEqual([])
-    expect(pointsProblems('knowledge', { ...d, topic: 'Khoai khô' }, false).join()).toContain('Claude')
-    const own = { ...d, mode: 'manual' as const, hook: 'Khoai khô?', rows: [{ label: '', title: 'Xếp chồng', say: '' }] }
-    expect(pointsProblems('knowledge', own, false)).toEqual(['Ý 1: còn thiếu lời đọc.'])
-    const ok = { ...own, rows: [{ label: '', title: 'Xếp chồng', say: 'Đừng xếp chồng khoai.' }, { label: '', title: '', say: '' }] }
-    expect(pointsProblems('knowledge', ok, false)).toEqual([])
-    const job = TemplateJobSchema.parse(buildPointsJob('knowledge', ok))
-    expect((job.template.params as PointsParams).points).toHaveLength(1)
-    expect((job.template.params as PointsParams).topic).toBe('Khoai khô?')
-  })
-  it('đổi sang «Claude viết» thì chữ tự ghi cũ không bị gửi kèm; mặc định không tạo cảnh AI', () => {
-    const job = TemplateJobSchema.parse(buildPointsJob('beauty', { ...d, topic: 'Sấy tóc', hook: 'cũ', rows: [{ label: '', title: 'cũ', say: 'cũ cũ' }] }))
-    const q = job.template.params as PointsParams
-    expect(q.hook).toBe('')
-    expect(q.points).toEqual([])
-    expect(q.missing).toBe('card')
   })
 })

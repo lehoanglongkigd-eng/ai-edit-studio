@@ -11,7 +11,7 @@ import { CapcutStyleSchema, fromVideo, type CapcutDraftInfo, type CapcutLook, ty
 import { DUCK } from '@shared/music-mood'
 import type { AudioClip, Clip, Project, TextClip, Track } from '@shared/schema/project'
 import { renameRetry } from '../fs-retry'
-import { PX_PER_SIZE } from './draft'
+import { PX_PER_SIZE, talkSpans } from './draft'
 import { MIN_MUSIC_SEC } from './library'
 
 type Json = Record<string, unknown>
@@ -243,8 +243,10 @@ export function applyStyle(p: Project, s: CapcutStyle, o: { titles: boolean; tex
     const now = level(p.tracks.filter((t) => t.role === role).flatMap((t) => t.clips))
     return want !== undefined && now ? want / now : 1
   }
-  // (0.13) mẫu từ dự án của người dùng: lúc có lời đúng mức họ để. Mẫu từ video: app đã cân theo độ to của bài lúc lên kế hoạch
-  const gains: Partial<Record<Track['role'], number>> = { music: gain('music', s.musicVolume !== undefined && !fromVideo(s) ? s.musicVolume / DUCK : undefined), sfx: gain('sfx', s.sfxVolume) }
+  // (0.13) mẫu từ dự án của người dùng: lúc có lời đúng mức họ để. Mẫu từ video: app đã cân theo độ to của bài lúc lên kế hoạch.
+  // (0.17) video không có lời thì mức «nhạc dưới lời» của mẫu không dùng được, nhạc đang là tiếng chính
+  const under = s.musicVolume !== undefined && !fromVideo(s) && talkSpans(p).length ? s.musicVolume / DUCK : undefined
+  const gains: Partial<Record<Track['role'], number>> = { music: gain('music', under), sfx: gain('sfx', s.sfxVolume) }
   const louder = (c: AudioClip, k: number, most: number): AudioClip => ({
     ...c,
     volume: r2(clamp(c.volume * k, 0, most)),

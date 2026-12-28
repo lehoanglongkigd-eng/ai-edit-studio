@@ -18,7 +18,6 @@ import type { ClipInfo } from '../src/main/templates/grid'
 import { narrationPrompt, writeNewsTakes } from '../src/main/templates/narration'
 import { writeScripts } from '../src/main/templates/points/script'
 import { JobQueue, planOf } from '../src/main/templates/runner'
-import { buildPointsJob, emptyPoints, pointsTakesFrom } from '../src/renderer/src/components/templates/points-form'
 
 vi.mock('electron', () => ({ app: { getPath: () => tmpdir(), getVersion: () => '0', isPackaged: false } }))
 
@@ -59,6 +58,8 @@ function claude(answer: (prompt: string) => unknown): void {
       parse: async (q: { messages: { content: unknown }[] }) => {
         const c = q.messages[0].content
         const prompt = typeof c === 'string' ? c : JSON.stringify(c)
+        // bài mẫu ở đây ngắn hơn số giây đặt; bước viết thêm cho đủ dài có bài kiểm tra riêng ở video-length.test.ts
+        if (prompt.includes('Lời chưa vừa độ dài')) throw new Error('giữ bài cũ')
         asked.push(prompt)
         const parsed_output = answer(prompt)
         if (!parsed_output) throw new Error('Claude giả không trả lời câu này')
@@ -355,13 +356,6 @@ describe('dán nhiều bài một lần', () => {
     expect(params(full).p).toMatchObject({ topic: 'Nguyên nhân: bình gas mini nổ; Lý do: nên đổi bình gas' })
     expect(commandProblems(full, news)).toEqual(['Ghi câu mở đầu.'])
   })
-  it('hộp Kiến thức / Beauty cũng gửi chủ đề từng video', () => {
-    const x = { ...emptyPoints('knowledge'), folders: ['D:/s'], topic: 'Bình gas mini', count: 3, takes: [{ pick: 'Nguyên nhân', text: '' }, { pick: 'Tính năng', text: '' }] }
-    const topics = (p: typeof x) => (buildPointsJob('knowledge', p).template.params as { topics?: string[] }).topics
-    expect([pointsTakesFrom(x), topics(x)]).toEqual([0, ['Nguyên nhân', 'Tính năng', '']])
-    expect([pointsTakesFrom({ ...x, mode: 'manual' }), topics({ ...x, mode: 'manual' })]).toEqual([1, ['', 'Tính năng', '']])
-    expect([pointsTakesFrom({ ...x, mode: 'manual' }, false), topics({ ...x, mode: 'manual', same: true }), topics({ ...x, count: 1 })]).toEqual([null, undefined, undefined])
-  })
 })
 
 describe('nhạc không lặp', () => {
@@ -613,6 +607,25 @@ describe('dựng 5 video một lượt', () => {
     expect(only(played.slice(0, 3).map((x) => x.path))).toBe(3)
     expect(only(played.map((x) => [x.path, x.from.sourceIn ?? x.from.trimIn]))).toBe(5)
     expect(s.notes?.join()).toContain('Kho nhạc chỉ có 3 bài')
+  }, 60_000)
+
+  it('(0.17) chỉ nhạc và chữ: không gọi giọng đọc, mỗi video một bài chữ, dài gần số giây đã đặt', async () => {
+    const line = (text: string, i: number) => ({ text, label: '', clips: [`c${i + 1}`], nearClips: [], scene: '', sceneEn: '' })
+    const wrote = (t: Tale, i: number) => ({ angle: t.angle, hook: t.title, kicker: 'THỬ LIỀN', hookClip: `c${i + 1}`, lines: [...t.says.map((x) => x.split(' ').slice(0, 6).join(' ')), `Xem kỹ chỗ này nhé ${t.title}`].map(line), ending: `Nhớ lưu lại bài ${t.title.toLowerCase()}`, hookClips: [], endingClips: [], missingInfo: [] })
+    claude((p) => (/VIẾT (\d) BÀI/.test(p) ? { scripts: TALES.slice(0, Number(/VIẾT (\d) BÀI/.exec(p)![1])).map(wrote) } : null))
+    const s = await build({ id: 'beauty', params: { topic: 'Bếp sạch mỗi tối', form: 'text', durationSec: 18 } }, 3)
+    expect(s.status, s.error ?? s.message).toBe('done')
+    expect([read.length, prepared.length]).toEqual([0, 0])
+    expect(s.timings?.voice).toBeUndefined()
+    expect(only(drafts.map((d) => words(d.project)))).toBe(3)
+    drafts.forEach((d, i) => {
+      expect(voicesOf(d.project)).toEqual([])
+      expect(words(d.project)).toContain(TALES[i].title)
+      expect(d.project.tracks.find((t) => t.role === 'music')?.clips.length).toBeGreaterThan(0)
+      expect(s.variants[i].durationSec).toBeGreaterThan(14)
+      expect(s.variants[i].durationSec).toBeLessThan(23)
+    })
+    expect(only(drafts.map((d) => opening(d.project)))).toBe(3)
   }, 60_000)
 
   it('một video hỏng giọng thì chỉ video đó lỗi', async () => {

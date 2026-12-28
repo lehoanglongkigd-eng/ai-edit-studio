@@ -187,6 +187,8 @@ const api: StudioApi = {
     list: inv(IPC.jobsList),
     cancel: inv(IPC.jobsCancel),
     remove: inv(IPC.jobsRemove),
+    retryVoice: inv(IPC.jobsRetryVoice),
+    toCapcut: inv(IPC.jobsToCapcut),
     onEvent: sub<JobState>(IPC.jobsEvent),
     scanSource: inv(IPC.jobsScanSource),
     readScript: inv(IPC.jobsReadScript),
@@ -203,6 +205,7 @@ const api: StudioApi = {
     setFolders: inv(IPC.phoneSetFolders),
   },
   capcut: {
+    open: inv(IPC.capcutOpen),
     drafts: inv(IPC.capcutDrafts),
     styles: inv(IPC.capcutStyles),
     learn: inv(IPC.capcutLearn),

@@ -66,6 +66,30 @@ function fakePeaks(seed: string, n: number): number[] {
   return out
 }
 
+const pictures = new Map<string, Promise<string | null>>()
+
+/** (0.16) một khung hình đủ nét cho khung lớn ở màn chính: đúng giây `sec` của clip, hoặc chính tấm ảnh. Bản web → null */
+export function usePicture(at: { path: string; sec?: number } | null, width = 640): string | null {
+  const [got, setGot] = useState<{ key: string; url: string | null } | null>(null)
+  const key = at ? `${at.path}|${at.sec ?? ''}|${width}` : ''
+  useEffect(() => {
+    let alive = true
+    if (!at || !isDesktop) return
+    let pr = pictures.get(key)
+    if (!pr) {
+      pr = api.media.thumbnail(at.path, at.sec, width).then((x) => (x ? mediaUrl(x) : null), () => null)
+      pictures.set(key, pr)
+    }
+    void pr.then((url) => alive && setGot({ key, url }))
+    return () => {
+      alive = false
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key])
+  // đổi sang clip khác thì giữ ảnh cũ tới khi có ảnh mới, khỏi chớp đen
+  return at ? (got?.url ?? null) : null
+}
+
 const pathThumbCache = new Map<string, Promise<string | null>>()
 
 /** ảnh nhỏ cho một file theo đường dẫn (ảnh → chính file; video → khung đầu do app trích, có cache). Bản web → null */

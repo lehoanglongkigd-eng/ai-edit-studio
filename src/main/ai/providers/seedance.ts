@@ -69,7 +69,7 @@ export function seedanceError(status: number, body: unknown, model: string): See
       code,
     )
   if (status === 401 || /Authentication|InvalidApiKey|Unauthorized/i.test(code))
-    return new SeedanceError('Seedance: khoá API sai hoặc đã bị thu hồi — dán lại khoá BytePlus ModelArk ở Cài đặt → Nguồn media', code)
+    return new SeedanceError('Seedance: khoá API sai hoặc đã bị thu hồi — dán lại khoá BytePlus ModelArk ở Cài đặt → Ảnh và nhạc', code)
   if (/Overdue|Balance|Arrears|Insufficient|PaymentRequired/i.test(all) || status === 402)
     return new SeedanceError('Seedance: tài khoản BytePlus chưa nạp tiền / hết tiền (cần số dư ≥ 30 USD hoặc mua gói) — nạp ở console.byteplus.com', code)
   if (/ModelNotOpen|NotActivated|ModelAccessDenied/i.test(all) || (status === 403 && !/Sensitive/i.test(all)))
@@ -169,7 +169,7 @@ export function seedanceFootage(cfg: SeedanceConfig, apiKey: string | null, deps
     source: 'ai-video',
     supports: (k) => k === 'video' || k === 'any',
     async generate(req, signal) {
-      if (!apiKey) throw new SeedanceError('Chưa nhập khoá Seedance (BytePlus ModelArk) ở Cài đặt → Nguồn media', 'no-key')
+      if (!apiKey) throw new SeedanceError('Chưa nhập khoá Seedance (BytePlus ModelArk) ở Cài đặt → Ảnh và nhạc', 'no-key')
       const ref = req.refImage && !req.refImage.hasPeople && existsSync(req.refImage.path) ? req.refImage.path : null
       const dur = seedanceDuration(cfg.model, req.durationSec)
       const res = seedanceResolution(cfg.model, cfg.resolution)

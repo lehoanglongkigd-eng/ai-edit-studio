@@ -1,11 +1,13 @@
-/** Cài đặt → Chung: thư mục dự án / video Mẫu nhanh, kết nối Claude (MCP), cập nhật + nhật ký */
+/** Cài đặt → Chung: nơi lưu, ra lệnh từ Claude, cập nhật + nhật ký, dọn dung lượng */
 import { FolderOpen } from 'lucide-react'
-import { api } from '../../api'
-import { saveProject } from '../../App'
+import { useEffect, useState } from 'react'
+import type { CacheUsage } from '@shared/ipc'
+import { api, cleanError } from '../../api'
+import { editor } from '../../store/editor'
 import { Field } from '../ui'
 import { ClaudeMcpSection } from '../templates/TemplateSettings'
 import { UpdateSettings } from '../Updates'
-import { Block, type SettingsCtx } from './common'
+import { Block, fmtBytes, type SettingsCtx } from './common'
 
 function FolderInput({ value, placeholder, title, onChange }: { value: string | undefined; placeholder?: string; title: string; onChange(v: string | undefined): void }) {
   return (
@@ -30,17 +32,57 @@ export function GeneralPage({ ctx }: { ctx: SettingsCtx }) {
   return (
     <>
       <Block id="folders" ctx={ctx}>
-        <Field label="Thư mục dự án">
-          <FolderInput value={s.projectsDir} placeholder={info?.projectsDir || 'Documents/AI Edit Studio'} title="Thư mục lưu dự án" onChange={(v) => edit((x) => void (x.projectsDir = v))} />
+        <Field label="Ảnh bìa, giọng đọc">
+          <FolderInput value={s.projectsDir} placeholder={info?.projectsDir || 'Documents/AI Edit Studio'} title="Thư mục lưu ảnh bìa, giọng đọc và bản dựng" onChange={(v) => edit((x) => void (x.projectsDir = v))} />
         </Field>
-        <Field label="Video Mẫu nhanh">
-          <FolderInput value={s.templates?.outDir} placeholder="Để trống = ~/Movies/NSV Edit" title="Thư mục xuất video Mẫu nhanh" onChange={(v) => edit((x) => void (x.templates = { ...x.templates, outDir: v }))} />
+        <Field label="Video xuất">
+          <FolderInput value={s.templates?.outDir} placeholder={info?.outDir || 'Videos/CUKCUK'} title="Thư mục lưu video app tự xuất" onChange={(v) => edit((x) => void (x.templates = { ...x.templates, outDir: v }))} />
         </Field>
       </Block>
       {ctx.show('mcp') && <ClaudeMcpSection s={s} edit={edit} />}
       <Block id="updates" ctx={ctx}>
-        <UpdateSettings autoCheck={s.updates?.autoCheck !== false} onAutoCheck={(v) => edit((x) => void (x.updates = { autoCheck: v }))} onSave={() => saveProject()} />
+        <UpdateSettings autoCheck={s.updates?.autoCheck !== false} onAutoCheck={(v) => edit((x) => void (x.updates = { autoCheck: v }))} />
       </Block>
+      <Block id="cache" ctx={ctx}>
+        <CacheBox />
+      </Block>
+    </>
+  )
+}
+
+/** Dung lượng userData/cache + nút dọn phần làm lại được (không đụng file dự án còn dùng) */
+function CacheBox() {
+  const [u, setU] = useState<CacheUsage | null>(null)
+  const [busy, setBusy] = useState(false)
+  const load = (): void => void api.app.cacheUsage().then(setU, () => setU(null))
+  useEffect(load, [])
+  const clear = async (): Promise<void> => {
+    setBusy(true)
+    try {
+      const freed = await api.app.clearCache()
+      editor().notify(`Đã dọn ${fmtBytes(freed)}.`, 'success')
+    } catch (e) {
+      editor().notify(cleanError(e), 'error')
+    } finally {
+      setBusy(false)
+      load()
+    }
+  }
+  return (
+    <>
+      <Field label="Đang dùng">
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <span className="hint" style={{ margin: 0 }}>
+            {u ? `${fmtBytes(u.bytes)}, dọn được ${fmtBytes(u.clearable)}` : 'Đang đo…'}
+          </span>
+          <button className="btn sm" disabled={busy || !u?.clearable} onClick={() => void clear()}>
+            {busy ? 'Đang dọn…' : 'Dọn'}
+          </button>
+        </div>
+      </Field>
+      <div className="hint">
+        Đây là phần app nhớ sẵn để khỏi xem lại source. Dọn xong thì lượt dựng sau chậm hơn, và AI xem hình có thể tính phí lại.
+      </div>
     </>
   )
 }

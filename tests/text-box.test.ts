@@ -212,7 +212,11 @@ describe('áp mẫu đã học mà giữ chữ', () => {
     expect(q.tracks[0]).toEqual(p.tracks[0])
     expect(q.capcut).toMatchObject({ families: [], style: { id: 'cc' } })
     expect(music(q)).toBe(music(p))
-    expect(music(applyStyle(p, { ...style, link: undefined, musicVolume: 0.1 }, { titles: true, text: false })) * DUCK).toBeCloseTo(0.1, 2)
+    const own = { ...style, link: undefined, musicVolume: 0.1 }
+    const read = { ...p, tracks: [...p.tracks, { ...p.tracks.at(-1), id: 'doc', role: 'voice' }] } as Project
+    expect(music(applyStyle(read, own, { titles: true, text: false })) * DUCK).toBeCloseTo(0.1, 2)
+    // (0.17) không có lời thì nhạc là tiếng chính, không hạ theo mức «nhạc dưới lời» của mẫu
+    expect(music(applyStyle(p, own, { titles: true, text: false }))).toBe(music(p))
   })
   it('kiểu «theo mẫu» vẫn đổi chữ như trước', () => {
     const q = applyStyle(withMusic(), style, { titles: true })

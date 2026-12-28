@@ -33,7 +33,7 @@ export function ttsMissingReason(cfg: TtsProvider): string {
     case 'elevenlabs':
       return cfg.voiceId ? 'Giọng ElevenLabs cần API key — dán ở Cài đặt → Giọng đọc.' : 'Chưa nhập Voice ID ElevenLabs.'
     case 'openai-compatible':
-      return 'Chưa kết nối được dịch vụ giọng đọc — kiểm tra địa chỉ / API key ở Cài đặt AI.'
+      return 'Chưa kết nối được dịch vụ giọng đọc — kiểm tra địa chỉ / API key ở Cài đặt → Giọng đọc.'
     case 'system':
       return 'Máy này không có giọng đọc tiếng Việt — chọn giọng Vbee hoặc giọng CapCut.'
     case 'capcut':
@@ -66,7 +66,7 @@ export function registerVoiceIpc(h: { bins(): Promise<FfmpegBins>; runs: Map<str
   ipcMain.handle(IPC.voicePreview, async (_e, cfg: TtsProvider | null, text: string, emotion?: VoiceEmotion): Promise<string> => {
     const b = await h.bins()
     const { cfg: use, tts } = await resolveTts(cfg, b)
-    const say = text.trim().slice(0, 400) || 'Xin chào, đây là giọng đọc thử của NSV Edit.'
+    const say = text.trim().slice(0, 400) || 'Xin chào, đây là giọng đọc thử của CUKCUK.'
     const dir = join(paths.cache, 'tts-preview')
     await mkdir(dir, { recursive: true })
     allowPath(dir)

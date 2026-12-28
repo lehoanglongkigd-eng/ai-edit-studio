@@ -66,7 +66,7 @@ function fakeHandlers(dir: string) {
     async status(p) {
       calls.push({ method: 'status', params: p })
       return {
-        app: 'NSV Edit',
+        app: 'CUKCUK',
         version: '0.6.0-test',
         claude: true,
         tts: { engine: 'fpt', voice: 'banmai', ok: true },
@@ -201,7 +201,7 @@ describe('máy chủ điều khiển (127.0.0.1 + token)', () => {
     expect((await raw(server.port, { body: rpcBody('status'), headers: { ...auth, host: `127.0.0.1:${server.port + 1}` } })).status).toBe(403)
     const ok = await raw(server.port, { body: rpcBody('status'), headers: { ...auth, host: `localhost:${server.port}` } })
     expect(ok.status).toBe(200)
-    expect(ok.body.result.app).toBe('NSV Edit')
+    expect(ok.body.result.app).toBe('CUKCUK')
   })
 
   it('body > 1 MB → 413 (có Content-Length lẫn chunked)', async () => {
@@ -353,6 +353,9 @@ describe('cầu MCP — giao thức + công cụ với app đang chạy', () => 
     expect(create.inputSchema.properties.count.description).toContain('KHÁC NHAU')
     const news = create.inputSchema.properties.template.oneOf[0]
     expect(news.properties.params.properties.hook.properties.text.description).toContain('giọng AI')
+    // (0.17) dạng nhạc và chữ, cắt livestream, tiếng động, nhãn dán, ảnh bìa: Claude phải biết là có
+    expect(create.inputSchema.properties.template.oneOf[1].properties.params.properties.form.description).toContain('livestream')
+    for (const k of ['sfx', 'stickers', 'cover']) expect(create.inputSchema.properties[k].description, k).toBeTruthy()
     expect(create.inputSchema.properties.seed.maximum).toBeUndefined()
     expect(tools.find((t) => t.name === 'nsv_job_status')!.inputSchema.required).toEqual(['jobId'])
     expect(tools.find((t) => t.name === 'nsv_status')!.annotations.readOnlyHint).toBe(true)
@@ -365,7 +368,7 @@ describe('cầu MCP — giao thức + công cụ với app đang chạy', () => 
     const r = await c.call('nsv_status', {})
     expect(r.isError).toBeUndefined()
     expect(r.content[0].type).toBe('text')
-    expect(r.content[0].text).toContain('NSV Edit 0.6.0-test')
+    expect(r.content[0].text).toContain('CUKCUK 0.6.0-test')
     expect(r.content[0].text).toContain('sẵn sàng')
   })
 
@@ -436,11 +439,11 @@ describe('cầu MCP — app chưa chạy / tự mở / token đổi', () => {
     else process.env.ELECTRON_RUN_AS_NODE = prevRunAsNode
   })
 
-  it('không có control.json, không có --app → lỗi rõ ràng «Hãy mở NSV Edit…»', async () => {
+  it('không có control.json, không có --app → lỗi rõ ràng «Hãy mở CUKCUK…»', async () => {
     const c = client(createBridge({ userDataDir: tmp(), log: () => undefined }))
     const r = await c.call('nsv_status', {})
     expect(r.isError).toBe(true)
-    expect(r.content[0].text).toMatch(/^Hãy mở NSV Edit/)
+    expect(r.content[0].text).toMatch(/^Hãy mở CUKCUK/)
   })
 
   it('tự mở app nền (--background, detached, không truyền ELECTRON_RUN_AS_NODE) rồi chờ control.json + /health', async () => {
@@ -481,24 +484,24 @@ describe('cầu MCP — app chưa chạy / tự mở / token đổi', () => {
       void startControlServer({ dir, handlers, version: 'new' }).then((s) => servers.push(s))
       return { unref: () => undefined }
     }
-    const r = await client(createBridge({ userDataDir: dir, appPath: '/x/NSV Edit', spawnImpl, log: () => undefined })).call('nsv_status', {})
+    const r = await client(createBridge({ userDataDir: dir, appPath: '/x/CUKCUK', spawnImpl, log: () => undefined })).call('nsv_status', {})
     expect(r.isError).toBeUndefined()
     expect(spawns).toBe(1)
   })
 
   it('mở app không lên kịp / lỗi spawn → isError dễ hiểu', async () => {
-    const quiet = createBridge({ userDataDir: tmp(), appPath: '/x/NSV Edit', spawnImpl: () => ({ unref: () => undefined }), launchTimeoutMs: 500, log: () => undefined })
+    const quiet = createBridge({ userDataDir: tmp(), appPath: '/x/CUKCUK', spawnImpl: () => ({ unref: () => undefined }), launchTimeoutMs: 500, log: () => undefined })
     const r = await client(quiet).call('nsv_status', {})
     expect(r.isError).toBe(true)
     expect(r.content[0].text).toContain('chưa sẵn sàng')
 
     const broken: SpawnLike = () => ({
       unref: () => undefined,
-      on: (_ev, cb) => setTimeout(() => cb(Object.assign(new Error('spawn /x/NSV Edit ENOENT'), { code: 'ENOENT' })), 10),
+      on: (_ev, cb) => setTimeout(() => cb(Object.assign(new Error('spawn /x/CUKCUK ENOENT'), { code: 'ENOENT' })), 10),
     })
-    const r2 = await client(createBridge({ userDataDir: tmp(), appPath: '/x/NSV Edit', spawnImpl: broken, log: () => undefined })).call('nsv_status', {})
+    const r2 = await client(createBridge({ userDataDir: tmp(), appPath: '/x/CUKCUK', spawnImpl: broken, log: () => undefined })).call('nsv_status', {})
     expect(r2.isError).toBe(true)
-    expect(r2.content[0].text).toContain('Không mở được NSV Edit')
+    expect(r2.content[0].text).toContain('Không mở được CUKCUK')
     expect(r2.content[0].text).toContain('ENOENT')
   })
 
@@ -546,7 +549,7 @@ describe('cầu MCP — app chưa chạy / tự mở / token đổi', () => {
   })
 
   it('parseArgs: cờ dòng lệnh và biến môi trường', () => {
-    expect(parseArgs(['--user-data-dir', '/a b/c', '--app', '/x/NSV Edit'], {})).toEqual({ userDataDir: '/a b/c', appPath: '/x/NSV Edit' })
+    expect(parseArgs(['--user-data-dir', '/a b/c', '--app', '/x/CUKCUK'], {})).toEqual({ userDataDir: '/a b/c', appPath: '/x/CUKCUK' })
     expect(parseArgs(['--user-data-dir=/d'], {})).toEqual({ userDataDir: '/d', appPath: undefined })
     expect(parseArgs([], { NSV_USER_DATA: '/env' })).toEqual({ userDataDir: '/env', appPath: undefined })
   })
@@ -697,7 +700,7 @@ describe('cài vào Claude Desktop / Claude Code (file tạm)', () => {
     expect(cmd.startsWith('claude mcp add nsv-edit --scope user -e ELECTRON_RUN_AS_NODE=1 -- ')).toBe(true)
     expect(cmd).toContain("'/Applications/NSV Edit.app/Contents/MacOS/NSV Edit'")
 
-    const tricky = buildServerEntry({ execPath: "/Apps/Bob's NSV $HOME `x`/NSV Edit", bridgePath: '/b/nsv-mcp.cjs', userDataDir: '/u/AI Edit Studio', appPath: 'C:\\Program Files\\NSV' })
+    const tricky = buildServerEntry({ execPath: "/Apps/Bob's NSV $HOME `x`/CUKCUK", bridgePath: '/b/nsv-mcp.cjs', userDataDir: '/u/AI Edit Studio', appPath: 'C:\\Program Files\\NSV' })
     const tc = claudeCodeCommand(tricky)
     if (process.platform === 'win32') return
     // chạy qua sh thật: thay `claude` bằng printf để xem từng đối số shell nhận được

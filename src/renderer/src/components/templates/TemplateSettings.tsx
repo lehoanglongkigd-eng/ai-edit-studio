@@ -1,9 +1,10 @@
-/** Cài đặt cho Mẫu nhanh: Kết nối Claude (MCP) (mục Chung), Kho nhạc theo mood (mục Nguồn media & nhạc) */
+/** Cài đặt: Ra lệnh từ Claude (mục Chung), Kho nhạc (mục Ảnh và nhạc) */
 import { Bot, Copy, FolderOpen, FolderPlus, Music2, RefreshCw, Trash2, X } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import type { ControlInfo, MusicLibInfo } from '@shared/ipc'
 import { autoPickable, MOODS, moodLabel, type LibTrack, type MusicMood } from '@shared/music-mood'
 import type { AppSettings } from '@shared/schema/settings'
+import { blockTitle } from '@shared/settings-index'
 import { api, cleanError } from '../../api'
 import { editor } from '../../store/editor'
 import { Field, Section, Toggle } from '../ui'
@@ -34,8 +35,8 @@ export function ClaudeMcpSection({ s, edit }: { s: AppSettings; edit: Edit }) {
   }
   const cd = info?.claudeDesktop
   return (
-    <Section title="Kết nối Claude (MCP) — ra lệnh dựng video từ Claude">
-      <Field label="Cổng điều khiển">
+    <Section title={blockTitle('mcp')}>
+      <Field label="Cho phép">
         <Toggle
           checked={enabled}
           disabled={busy}
@@ -48,13 +49,13 @@ export function ClaudeMcpSection({ s, edit }: { s: AppSettings; edit: Edit }) {
               .then(setInfo, (e) => editor().notify(cleanError(e), 'error'))
               .finally(() => setBusy(false))
           }}
-          label="Cho phép Claude Desktop / Claude Code điều khiển app (chỉ trong máy này, có mã bảo vệ)"
+          label="Claude trên máy này được gửi lệnh dựng cho app"
         />
       </Field>
       {info && (
         <div className="hint" style={{ marginTop: -2 }}>
-          {info.running ? `Đang chạy · cổng ${info.port}` : enabled ? 'Đang khởi động…' : 'Đang tắt'}
-          {!info.bridgeReady && ' · bản dev chưa có cầu MCP (chạy npm run build)'}
+          {info.running ? 'Đang chờ lệnh.' : enabled ? 'Đang khởi động…' : 'Đang tắt.'}
+          {!info.bridgeReady && ' Bản này chưa đóng gói phần kết nối.'}
         </div>
       )}
       <Field label="Claude Desktop">
@@ -68,7 +69,7 @@ export function ClaudeMcpSection({ s, edit }: { s: AppSettings; edit: Edit }) {
             </button>
           )}
           <span className="hint" style={{ margin: 0 }}>
-            {cd ? (cd.installed ? (cd.stale ? 'đã cài nhưng trỏ sai bản app — bấm cập nhật' : 'đã cài ✓') : 'chưa cài') : ''}
+            {cd ? (cd.installed ? (cd.stale ? 'Đã cài nhưng trỏ sang bản cũ, bấm Cập nhật.' : 'Đã cài.') : 'Chưa cài.') : ''}
           </span>
         </div>
       </Field>
@@ -78,11 +79,11 @@ export function ClaudeMcpSection({ s, edit }: { s: AppSettings; edit: Edit }) {
             <code title={info.claudeCodeCommand}>{info.claudeCodeCommand}</code>
             <button
               className="icon-btn"
-              title="Copy lệnh"
+              title="Chép lệnh" aria-label="Chép lệnh"
               onClick={() =>
                 void navigator.clipboard.writeText(info.claudeCodeCommand).then(
-                  () => editor().notify('Đã copy lệnh — dán vào Terminal để thêm NSV Edit vào Claude Code.', 'success'),
-                  () => editor().notify('Không copy được, hãy chọn và copy tay.', 'error'),
+                  () => editor().notify('Đã chép lệnh. Dán vào Terminal để thêm CUKCUK vào Claude Code.', 'success'),
+                  () => editor().notify('Không chép được, bạn bôi đen rồi chép tay nhé.', 'error'),
                 )
               }
             >
@@ -94,9 +95,8 @@ export function ClaudeMcpSection({ s, edit }: { s: AppSettings; edit: Edit }) {
         )}
       </Field>
       <div className="hint">
-        Cài xong, khởi động lại Claude Desktop rồi nói kiểu: «Tôi vừa chép clip vào thư mục ~/Footage/Bao-lu, dựng 3 video thời sự 30 giây, nhạc kịch tính,
-        có CTA». Claude tự xem source, viết hook / chữ / CTA rồi gọi app dựng và xuất MP4 — app không cần mở cửa sổ. Cài vào Claude Desktop chỉ thêm mục
-        «nsv-edit», giữ nguyên các mục khác và có bản sao lưu.
+        Cài xong thì mở lại Claude Desktop rồi nhắn kiểu: «Dựng 3 video thời sự 30 giây từ thư mục D:\Source\Bao-lu, nhạc kịch tính». Claude xem source, viết
+        lời rồi gửi lệnh cho app này.
       </div>
     </Section>
   )
@@ -134,7 +134,7 @@ export function MusicLibrarySection({ s, edit }: { s: AppSettings; edit: Edit })
   }
   return (
     <Section
-      title="Kho nhạc theo mood — Mẫu nhanh tự chọn bài"
+      title={blockTitle('music')}
       right={
         <button className="btn sm ghost" disabled={busy} onClick={() => load(true)} title="Quét lại thư mục nhạc (bài mới / bài đã xoá)">
           <RefreshCw size={12} className={busy ? 'spin' : undefined} /> Quét lại
@@ -144,7 +144,7 @@ export function MusicLibrarySection({ s, edit }: { s: AppSettings; edit: Edit })
       <Field label="Thư mục nhạc">
         <div className="lib-folders">
           <div className="lib-folder dim">
-            <Music2 size={12} /> Kho nhạc của app (nhạc tải / nhạc tìm online)
+            <Music2 size={12} /> Kho nhạc của app
           </div>
           {folders.map((f) => (
             <div key={f} className="lib-folder">
@@ -168,10 +168,10 @@ export function MusicLibrarySection({ s, edit }: { s: AppSettings; edit: Edit })
         </div>
       </Field>
       <Field label="Kho CapCut">
-        <Toggle checked={capcut} onChange={(v) => setLibSettings({ capcut: v })} label="Dùng nhạc + tiếng động CapCut bạn từng dùng trên máy này (ưu tiên hơn nhạc khác). Muốn thêm bài: cho bài đó vào một dự án CapCut rồi bấm «Quét lại»" />
+        <Toggle checked={capcut} onChange={(v) => setLibSettings({ capcut: v })} label="Ưu tiên nhạc và tiếng động CapCut bạn từng dùng trên máy này. Muốn thêm bài thì cho bài đó vào một dự án CapCut rồi bấm Quét lại" />
       </Field>
       <Field label="Tìm online">
-        <Toggle checked={online} onChange={(v) => setLibSettings({ online: v })} label="Mood thiếu bài → tìm nhạc cho phép dùng thương mại (Openverse: CC0 / CC-BY), tải 2 bài vào kho" />
+        <Toggle checked={online} onChange={(v) => setLibSettings({ online: v })} label="Thiếu bài hợp không khí thì tìm nhạc được phép dùng thương mại, tải về kho" />
       </Field>
       {lib && (
         <>
@@ -185,7 +185,7 @@ export function MusicLibrarySection({ s, edit }: { s: AppSettings; edit: Edit })
               </button>
             ))}
             <button className="btn sm ghost" style={{ marginLeft: 'auto' }} onClick={() => setOpen(!open)}>
-              {open ? 'Ẩn danh sách' : 'Xem / sửa mood từng bài'}
+              {open ? 'Ẩn danh sách' : 'Xem từng bài'}
             </button>
           </div>
           {open && (

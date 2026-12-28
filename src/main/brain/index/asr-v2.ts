@@ -63,7 +63,8 @@ export function groupSegments(segs: SpeechSegment[], totalSec: number, maxLen = 
   return res.map((c) => ({ start: Math.max(0, c.start - PAD), end: Math.min(totalSec, c.end + PAD) })).filter((c) => c.end - c.start >= 0.25)
 }
 
-async function writeWav(path: string, pcm: Int16Array): Promise<void> {
+/** file wav mono 16 bit */
+export function pcmWav(pcm: Int16Array, rate: number): Buffer {
   const hdr = Buffer.alloc(44)
   hdr.write('RIFF', 0)
   hdr.writeUInt32LE(36 + pcm.byteLength, 4)
@@ -71,13 +72,13 @@ async function writeWav(path: string, pcm: Int16Array): Promise<void> {
   hdr.writeUInt32LE(16, 16)
   hdr.writeUInt16LE(1, 20)
   hdr.writeUInt16LE(1, 22)
-  hdr.writeUInt32LE(RATE, 24)
-  hdr.writeUInt32LE(RATE * 2, 28)
+  hdr.writeUInt32LE(rate, 24)
+  hdr.writeUInt32LE(rate * 2, 28)
   hdr.writeUInt16LE(2, 32)
   hdr.writeUInt16LE(16, 34)
   hdr.write('data', 36)
   hdr.writeUInt32LE(pcm.byteLength, 40)
-  await writeFile(path, Buffer.concat([hdr, Buffer.from(pcm.buffer, pcm.byteOffset, pcm.byteLength)]))
+  return Buffer.concat([hdr, Buffer.from(pcm.buffer, pcm.byteOffset, pcm.byteLength)])
 }
 
 async function cutChunks(pcm: Int16Array, chunks: SpeechSegment[], dir: string, tag: string): Promise<string[]> {
@@ -86,7 +87,7 @@ async function cutChunks(pcm: Int16Array, chunks: SpeechSegment[], dir: string, 
     const a = Math.max(0, Math.floor(chunks[i].start * RATE))
     const b = Math.min(pcm.length, Math.ceil(chunks[i].end * RATE))
     const p = join(dir, `${tag}-${String(i).padStart(3, '0')}.wav`)
-    await writeWav(p, pcm.subarray(a, Math.max(a + 1, b)))
+    await writeFile(p, pcmWav(pcm.subarray(a, Math.max(a + 1, b)), RATE))
     paths.push(p)
   }
   return paths

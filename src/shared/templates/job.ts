@@ -9,6 +9,7 @@
  */
 import { z } from 'zod'
 import { WordingSchema } from './wording'
+import { SfxLevelSchema, VideoFormSchema, type VideoForm } from './form'
 import { hasTopics, TOPIC_MAX } from './takes'
 import { MusicMoodSchema } from '../music-mood'
 import { AspectRatioSchema } from '../schema/project'
@@ -188,7 +189,7 @@ export type PointKind = (typeof POINT_KINDS)[number]
 /** một ý của video: nhãn nhỏ («Bí quyết 1», «Bước 2»), tít ngắn trên hình, lời đọc */
 export const PointSchema = z.object({
   label: z.string().trim().max(24).optional(),
-  title: z.string().trim().min(1).max(60),
+  title: z.string().trim().min(1).max(90),
   say: z.string().trim().min(2).max(700),
   /** (0.11) tít app tự rút từ lời người dùng → Claude được đặt lại cho gọn */
   auto: z.boolean().optional(),
@@ -198,8 +199,8 @@ export type Point = z.infer<typeof PointSchema>
 /** (0.14) kịch bản người dùng tự viết cho riêng một video */
 export const PointsTakeSchema = z.object({
   hook: z.string().trim().min(2).max(400),
-  hookTitle: z.string().trim().max(60).default(''),
-  points: z.array(PointSchema).min(1).max(7),
+  hookTitle: z.string().trim().max(90).default(''),
+  points: z.array(PointSchema).min(1).max(12),
   ending: z.string().trim().max(400).default(''),
 })
 
@@ -211,14 +212,16 @@ export const TextLookSchema = z.enum(['auto', 'box', 'slim', 'sample'])
 export type TextLook = z.infer<typeof TextLookSchema>
 
 export const PointsParamsSchema = z.object({
-  /** chủ đề video (VD «3 lỗi khiến tóc khô khi sấy») */
+  /** chủ đề video (VD «3 lỗi khiến tóc khô khi sấy»); dạng 'live' = muốn lấy đoạn nói về gì */
   topic: z.string().trim().min(2).max(400),
+  /** (0.17) xem `VideoFormSchema`. 'text': `points[].title` là chữ hiện trên hình, `say` chép lại đúng chữ đó */
+  form: VideoFormSchema.default('voice'),
   /** lời mở đầu giọng AI đọc; trống = Claude viết */
   hook: z.string().trim().max(400).default(''),
   /** tít ngắn trên hình ở đoạn mở đầu; trống = Claude viết (không có Claude: rút từ lời mở đầu) */
-  hookTitle: z.string().trim().max(60).default(''),
-  /** các ý theo thứ tự; trống = Claude viết 3–5 ý theo chủ đề + footage */
-  points: z.array(PointSchema).max(7).default([]),
+  hookTitle: z.string().trim().max(90).default(''),
+  /** các ý theo thứ tự; trống = Claude viết 3–5 ý theo chủ đề + footage. (0.17) dạng 'text' nhiều câu ngắn nên tới 12 */
+  points: z.array(PointSchema).max(12).default([]),
   /** lời kết giọng AI đọc; trống = Claude viết (người dùng tự ghi các ý thì trống = không có lời kết) */
   ending: z.string().trim().max(400).default(''),
   /**
@@ -232,6 +235,11 @@ export const PointsParamsSchema = z.object({
    */
   vary: z.boolean().optional(),
   topics: TopicsSchema,
+  /**
+   * (0.16) «Viết lại bài này»: video (đếm từ 0) người dùng đã bấm viết lại, theo đúng thứ tự bấm. Lúc dựng làm lại y các bước đó nên ra
+   * đúng những bài đã xem (Claude trả lời gì app đều nhớ). Chỉ tính cho bài Claude viết trọn
+   */
+  redo: z.array(z.number().int().min(0).max(19)).max(30).optional(),
   /** thông tin thật về sản phẩm / chủ đề — Claude chỉ được dùng con số, công dụng có ở đây */
   facts: z.string().trim().max(6000).default(''),
   voice: TtsProviderSchema.optional(),
@@ -316,7 +324,7 @@ export function pointsAsNews(p: PointsParams, s: { hook: string; narration: stri
 export const TemplateExportSchema = z.object({
   /** tự xuất MP4 sau khi dựng */
   on: z.boolean().default(true),
-  /** thư mục ra (bỏ trống = ~/Movies/NSV Edit) */
+  /** thư mục ra (bỏ trống = ~/Movies/CUKCUK) */
   dir: z.string().optional(),
   quality: z.enum(['draft', 'standard', 'high']).default('standard'),
   hardware: z.boolean().default(true),
@@ -368,6 +376,12 @@ export const TemplateJobSchema = z.object({
   export: TemplateExportSchema.default({ on: true, quality: 'standard', hardware: true }),
   /** (0.10) dựng xong tự tạo dự án CapCut (Windows) · `style` = mã «mẫu của tôi» học từ dự án CapCut của người dùng */
   capcut: z.object({ on: z.boolean().default(false), style: z.string().max(40).optional() }).optional(),
+  /** (0.17) tiếng động; bỏ trống = 'auto' */
+  sfx: SfxLevelSchema.optional(),
+  /** (0.17) nhãn dán trong kho CapCut, chỉ đặt ở chỗ hợp lời */
+  stickers: z.boolean().optional(),
+  /** (0.17) ảnh bìa: khung hình mạnh nhất kèm tít, đặt làm bìa dự án CapCut và lưu thành ảnh riêng để đăng */
+  cover: z.boolean().optional(),
   template: TemplateSpecSchema,
 })
 export type TemplateJob = z.output<typeof TemplateJobSchema>
@@ -399,6 +413,11 @@ export const TEMPLATE_KINDS: TemplateKind[] = [
 ]
 
 export const templateLabel = (id: TemplateId): string => TEMPLATE_KINDS.find((k) => k.id === id)?.label ?? id
+/**
+ * (0.17) lượt dựng thuộc dạng nào; Thời sự kiểu cũ giữ giọng trong clip cũng là cắt lời thật nhưng vẫn mở bằng giọng AI. Lượt dựng từ bản 0.16
+ * trở về trước đọc thẳng từ đĩa nên chưa có mục này: hồi đó chỉ có đọc lời
+ */
+export const formOfJob = (job: Pick<TemplateJob, 'template'>): VideoForm => (job.template.id === 'news' ? 'voice' : (job.template.params.form ?? 'voice'))
 
 // ───────── trạng thái job (hàng đợi ở main, hiện ở bảng job và trả cho Claude qua MCP) ─────────
 
@@ -416,7 +435,7 @@ export interface JobVariant {
   videoFile?: string
   /** ảnh xem trước (vài khung ghép) */
   previewFile?: string
-  /** (0.9) thumbnail cho nền tảng `_vN_thumb.jpg` */
+  /** (0.9) thumbnail cho nền tảng `_vN_thumb.jpg` · (0.17) hoặc ảnh bìa app ghép từ khung hình và tít */
   thumbnailFile?: string
   /** (0.10) dự án CapCut đã tạo */
   capcut?: { name: string; folder: string; notes: string[] }
@@ -470,7 +489,14 @@ export interface PlanScript {
   angle?: string
   hook: string
   hookTitle: string
+  /** (0.16) nhãn và tít trong hộp chữ lớn lúc mở đầu, có khi khác `hookTitle` */
+  kicker?: string
+  headline?: string
   hookClip?: string
+  /** (0.17) cắt livestream: câu mở màn nằm ở giây này của `hookClip` */
+  hookAt?: number
+  /** (0.16) Claude viết bài này nên bấm «Viết lại» được; bài người dùng tự viết thì không */
+  ai?: boolean
   points: { label?: string; title: string; say: string; clipIds: string[]; /** (0.15) source không có cảnh đúng việc, `clipIds` là cảnh gần nhất */ near?: boolean; /** mô tả ảnh AI sẽ vẽ cho ý này */ image?: string }[]
   ending: string
   /** thời lượng đọc ước tính (giây) */
@@ -492,6 +518,23 @@ export interface JobPlan {
   warnings: string[]
 }
 
+/** (0.16) lượt dựng đang cần người dùng: máy tính, điện thoại và thông báo Windows cùng đọc chỗ này */
+export interface JobNeed {
+  /** hands = app đang tự bấm trong CapCut, rời chuột ra · open = CapCut đang mở dự án khác, chờ về trang chủ (0.17) · voice = chờ người dùng tạo giọng trong CapCut */
+  kind: 'hands' | 'open' | 'voice'
+  /** tên dự án giọng trong CapCut */
+  project: string
+  /** giọng cần chọn */
+  voice?: string
+  /** vì sao app không tự bấm được */
+  why?: string
+  /** có nút cho app làm tiếp (voice: bấm lại, open: đóng dự án đang mở). Chỉ khi chưa bấm «Tạo lời nói» lần nào nên không lo trừ điểm hai lần */
+  retry?: boolean
+  /** CapCut đã tạo được mấy câu trên tổng số */
+  have?: number
+  total?: number
+}
+
 export interface JobState {
   id: string
   job: TemplateJob
@@ -500,6 +543,7 @@ export interface JobState {
   progress: number
   stage: string
   message: string
+  need?: JobNeed
   /** (0.10) lưu ý chung của cả mẻ (thiếu cảnh, nhạc…) — hiện ở bảng Job và màn hình ra lệnh */
   notes?: string[]
   /** (0.11) kịch bản + cảnh cho từng ý (mẫu theo ý) */
@@ -516,4 +560,6 @@ export interface JobState {
   error?: string
   /** thời gian từng bước (giây) — đo hiệu năng */
   timings?: Record<string, number>
+  /** (0.17) nghe bản ghi dài: dự kiến nghe xong lúc nào (ms), tính theo tốc độ thật đang chạy */
+  heardAt?: number
 }

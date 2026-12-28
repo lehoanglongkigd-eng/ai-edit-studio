@@ -509,7 +509,7 @@ export async function runMontage(input: MontageInput, deps: MontageDeps): Promis
         const def = sfxDef('whoosh')!
         const path = await deps.sfx('whoosh')
         const pr = await probe(path)
-        const a = assetFromProbe(pr.path, 'audio', { ...pr.meta, hasVideo: false }, { type: 'generated', provider: 'nsv-sfx', license: 'SFX dựng sẵn của NSV Edit', createdAt: startedAt }, { tags: ['sfx'], name: `SFX · ${def.label}` })
+        const a = assetFromProbe(pr.path, 'audio', { ...pr.meta, hasVideo: false }, { type: 'generated', provider: 'nsv-sfx', license: 'SFX dựng sẵn của CUKCUK', createdAt: startedAt }, { tags: ['sfx'], name: `SFX · ${def.label}` })
         project.assets.push(a)
         for (const c of cuts) sfxTrack.clips.push(createAudioClip(a, Math.max(0, c.start - sec(def.dur / 2)), { volume: 0.55, ai: { generated: true, runId, reason: 'Whoosh ở chuyển cảnh' } }))
         say(0.8, `Thêm whoosh ở ${cuts.length} chuyển cảnh`)

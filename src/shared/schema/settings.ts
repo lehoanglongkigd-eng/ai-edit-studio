@@ -153,7 +153,7 @@ export const AppSettingsSchema = z.object({
     .optional(),
   /** Cổng cho Claude (MCP): cho phép Claude Desktop / Claude Code ra lệnh dựng video */
   control: z.object({ enabled: z.boolean() }).optional(),
-  /** Mẫu nhanh: thư mục xuất video mặc định (bỏ trống = ~/Movies/NSV Edit) */
+  /** Mẫu nhanh: thư mục xuất video mặc định (bỏ trống = ~/Movies/CUKCUK) */
   templates: z.object({ outDir: z.string().optional() }).optional(),
   /** Chung: tự lưu bản khôi phục mỗi N giây (mặc định 20) */
   general: z.object({ autosaveSec: z.number().int().min(5).max(300) }).optional(),

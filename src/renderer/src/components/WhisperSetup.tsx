@@ -1,5 +1,5 @@
 /**
- * Nút «Tự cài nhận lời nói» (whisper.cpp + model) — ở Cài đặt AI, Mẫu nhanh (thân «Giọng của mẫu») và Tự động dựng.
+ * Nút cài bộ nghe lời nói (whisper.cpp + model) — ở Cài đặt, mục AI, và ở màn chính khi chọn «Cắt livestream» mà máy chưa có.
  * Lượt cài chạy ở main, chung cho cả app: đóng hộp thoại vẫn tải tiếp, mở lại thấy cùng tiến độ; xong thì Cài đặt đã bật whisper.cpp.
  */
 import { AlertTriangle, CheckCircle2, Download, Loader2, RefreshCw, X } from 'lucide-react'
@@ -10,18 +10,18 @@ import { api, cleanError } from '../api'
 import { editor } from '../store/editor'
 
 const STEP: Record<NonNullable<WhisperInstallEvent['step']>, string> = {
-  plan: 'Đang chuẩn bị…',
-  binary: 'Đang tải chương trình whisper.cpp',
-  check: 'Đang chạy thử chương trình…',
-  model: 'Đang tải model nhận lời nói',
-  save: 'Đang lưu cài đặt…',
+  plan: 'Đang chuẩn bị',
+  binary: 'Đang tải chương trình nghe lời nói',
+  check: 'Đang chạy thử',
+  model: 'Đang tải phần tiếng Việt',
+  save: 'Đang lưu',
 }
 const MB = 2 ** 20
 
 function rate(e: WhisperInstallEvent): string {
   if (!e.bytesPerSec || e.received == null || !e.total) return ''
   const s = (e.total - e.received) / e.bytesPerSec
-  return ` · ${(e.bytesPerSec / MB).toFixed(1)} MB/s · còn ~${s < 60 ? `${Math.max(1, Math.round(s))} giây` : `${Math.round(s / 60)} phút`}`
+  return `, còn khoảng ${s < 60 ? `${Math.max(1, Math.round(s))} giây` : `${Math.round(s / 60)} phút`}`
 }
 
 export function WhisperSetup({ onInstalled }: { onInstalled(s: PublicSettings, r: { binaryPath: string; modelPath: string }): void }) {
@@ -51,7 +51,7 @@ export function WhisperSetup({ onInstalled }: { onInstalled(s: PublicSettings, r
     return api.ai.onWhisperInstall((e) => {
       setEv(e)
       if (e.state === 'done') {
-        editor().notify('Đã cài và bật nhận lời nói (whisper.cpp) — app nghe được lời trong clip', 'success')
+        editor().notify('Xong. App nghe được lời nói trong clip rồi.', 'success')
         finish(e)
       }
     })
@@ -81,7 +81,7 @@ export function WhisperSetup({ onInstalled }: { onInstalled(s: PublicSettings, r
           <span>{STEP[ev.step ?? 'plan']}</span>
           {ev.total ? (
             <span className="hint">
-              {Math.round((ev.received ?? 0) / MB)}/{Math.round(ev.total / MB)} MB{rate(ev)}
+              {Math.round((ev.received ?? 0) / MB)} trên {Math.round(ev.total / MB)} MB{rate(ev)}
             </span>
           ) : null}
           <button className="btn sm" style={{ marginLeft: 'auto' }} onClick={() => void api.ai.cancelWhisperInstall()}>
@@ -93,14 +93,14 @@ export function WhisperSetup({ onInstalled }: { onInstalled(s: PublicSettings, r
             <div style={{ width: `${Math.min(100, (100 * (ev.received ?? 0)) / ev.total)}%` }} />
           </div>
         ) : null}
-        <div className="hint">Đóng hộp thoại này app vẫn tải tiếp. Mạng rớt thì bấm lại để tải tiếp phần còn lại.</div>
+        <div className="hint">Đóng hộp này app vẫn tải tiếp. Rớt mạng thì bấm lại để tải phần còn lại.</div>
       </div>
     )
 
   if (ev.state === 'done')
     return (
       <div className="hint whisper-ok">
-        <CheckCircle2 size={12} /> Đã bật nhận lời nói (whisper.cpp), chạy offline trên máy.
+        <CheckCircle2 size={12} /> Đã bật, chạy ngay trên máy.
       </div>
     )
 
@@ -118,7 +118,7 @@ export function WhisperSetup({ onInstalled }: { onInstalled(s: PublicSettings, r
       </div>
     )
 
-  if (plan.binary.status === 'unsupported') return <div className="hint">Máy này chưa tự cài được. Hãy cài whisper.cpp thủ công rồi điền đường dẫn ở Cài đặt AI → Nhận lời nói.</div>
+  if (plan.binary.status === 'unsupported') return <div className="hint">Máy này chưa tự cài được. Bạn cài whisper.cpp rồi điền đường dẫn ở trên.</div>
 
   const err = ev.state === 'error' && ev.code !== 'cancel' ? ev : null
   const ready = plan.downloadMB === 0
@@ -134,7 +134,7 @@ export function WhisperSetup({ onInstalled }: { onInstalled(s: PublicSettings, r
       <div className="whisper-row">
         <button className="btn sm primary" onClick={() => void start()}>
           <Download size={12} />{' '}
-          {ready ? 'Bật whisper.cpp (đã có trên máy)' : err ? `Thử lại${resume ? ` (còn ${plan.downloadMB} MB)` : ''}` : resume ? `Tải tiếp (còn ${plan.downloadMB} MB)` : `Tự cài nhận lời nói (tải ${plan.downloadMB} MB)`}
+          {ready ? 'Bật (máy đã có sẵn)' : err ? `Thử lại${resume ? ` (còn ${plan.downloadMB} MB)` : ''}` : resume ? `Tải tiếp (còn ${plan.downloadMB} MB)` : `Cài (tải ${plan.downloadMB} MB)`}
         </button>
         {err?.code === 'vcredist' && (
           <button className="btn sm" onClick={() => void api.ai.openVcRedist()}>
@@ -144,7 +144,7 @@ export function WhisperSetup({ onInstalled }: { onInstalled(s: PublicSettings, r
       </div>
       {!ready && !err && (
         <div className="hint">
-          Cài whisper.cpp và model large-v3-turbo vào máy để nhận lời tiếng Việt offline, không mất phí.{ev.state === 'error' && ev.code === 'cancel' ? ' Đã tạm dừng, bấm để tải tiếp.' : ''}
+          Cài một lần (whisper.cpp), nghe tiếng Việt ngay trên máy, không mất phí.{ev.state === 'error' && ev.code === 'cancel' ? ' Đã tạm dừng, bấm để tải tiếp.' : ''}
         </div>
       )}
     </div>

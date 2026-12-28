@@ -215,21 +215,25 @@ export function runFfprobeJson(bins: FfmpegBins, args: string[]): Promise<unknow
 }
 
 /** Lấy mẫu âm thanh PCM 16-bit mono (dùng cho waveform) */
-export function decodePcmMono(bins: FfmpegBins, src: string, sampleRate: number): Promise<Int16Array> {
+/** `part` = chỉ giải mã một khúc (giây trong file), dùng cho bản ghi dài cả tiếng */
+export function decodePcmMono(bins: FfmpegBins, src: string, sampleRate: number, part?: { from: number; sec: number; signal?: AbortSignal }): Promise<Int16Array> {
   return new Promise((resolve, reject) => {
     const child = spawn(
       bins.ffmpeg,
-      ['-hide_banner', '-nostdin', '-loglevel', 'error', '-i', src, '-vn', '-ac', '1', '-ar', String(sampleRate), '-f', 's16le', 'pipe:1'],
+      ['-hide_banner', '-nostdin', '-loglevel', 'error', ...(part ? ['-ss', part.from.toFixed(3), '-t', part.sec.toFixed(3)] : []), '-i', src, '-vn', '-ac', '1', '-ar', String(sampleRate), '-f', 's16le', 'pipe:1'],
       { windowsHide: true },
     )
     const chunks: Buffer[] = []
     let err = ''
+    const stop = (): void => void child.kill('SIGKILL')
+    part?.signal?.addEventListener('abort', stop, { once: true })
     child.stdout.on('data', (d: Buffer) => chunks.push(d))
     child.stderr.on('data', (d: Buffer) => {
       err += d.toString()
     })
     child.on('error', reject)
     child.on('close', (code) => {
+      part?.signal?.removeEventListener('abort', stop)
       if (code !== 0) return reject(new Error(err.slice(-800)))
       const b = Buffer.concat(chunks)
       resolve(new Int16Array(b.buffer, b.byteOffset, Math.floor(b.byteLength / 2)))

@@ -57,7 +57,7 @@ public static class Hand {
   public static void Type(string s) { foreach (char c in s) { Key(0, c, 4); Key(0, c, 6); Thread.Sleep(15); } }
   public static string State() {
     Pt p; GetCursorPos(out p); var l = new Last(); l.Size = 8; GetLastInputInfo(ref l);
-    return "{\"x\":" + p.X + ",\"y\":" + p.Y + ",\"idleMs\":" + unchecked((uint)Environment.TickCount - l.Time) + ",\"desk\":" + (GetForegroundWindow() == IntPtr.Zero ? "false" : "true") + "}";
+    return "{\"x\":" + p.X + ",\"y\":" + p.Y + ",\"idleMs\":" + unchecked((uint)Environment.TickCount - l.Time) + ",\"desk\":" + (GetForegroundWindow() == IntPtr.Zero ? "false" : "true") + ",\"front\":" + GetForegroundWindow().ToInt64() + "}";
   }
   public static Bitmap Shot(int x, int y, int w, int h, int zoom) {
     var b = new Bitmap(w, h, PixelFormat.Format32bppArgb);

@@ -235,17 +235,14 @@ describe('kiểm tra kết nối AI — Seedance', () => {
     s.providers.footage.seedance = { enabled: true, model: FLASH, resolution: '720p', maxPerRun: 4 }
     return s
   }
-  it('bật mà thiếu khoá → lỗi; có khoá → OK + nối vào bộ não lấp cảnh thiếu', async () => {
+  it('bật mà thiếu khoá → lỗi; có khoá → OK', async () => {
     const miss = await checkAiHealth(deps(withSeedance(), {}))
     expect(miss.items.find((i) => i.id === 'seedance')).toMatchObject({ state: 'error' })
-    expect(miss.links.find((l) => l.from === 'footage')?.state).toBe('error')
     const d = deps(withSeedance(), { seedance: 'ark' })
     const h = await checkAiHealth(d)
     expect(h.items.find((i) => i.id === 'seedance')).toMatchObject({ state: 'ok' })
     expect(h.items.find((i) => i.id === 'seedance')?.message).toMatch(/4 clip/)
     expect(d.urls).toEqual([`${BASE}/contents/generations/tasks/cgt-nsv-health-check`])
-    expect(h.links.find((l) => l.from === 'footage')).toMatchObject({ state: 'ok' })
-    expect(h.links.find((l) => l.from === 'footage')?.label).toMatch(/Seedance/)
   })
   it('chưa bật → không gọi BytePlus', async () => {
     const d = deps(structuredClone(DEFAULT_SETTINGS), { seedance: 'ark' })

@@ -71,7 +71,7 @@ export function aiFillPlan(clients: FootageClient[], wanted: number, maxAi: numb
   const text = !wanted
     ? 'Không thiếu cảnh nào'
     : !src.length
-      ? `Thiếu ${wanted} cảnh nhưng chưa bật nguồn AI nào (Seedance / ảnh OpenAI ở Cài đặt → Nguồn media) — dùng lại hình có sẵn`
+      ? `Thiếu ${wanted} cảnh nhưng chưa bật nguồn AI nào (Seedance / ảnh OpenAI ở Cài đặt → Ảnh và nhạc) — dùng lại hình có sẵn`
       : `Sẽ tạo tối đa ${count} cảnh AI bằng ${sources.join(', ')}${wanted > count ? ` (thiếu ${wanted}, giới hạn ${maxAi} / lần dựng)` : ''}`
   return { count, sources, text }
 }

@@ -64,7 +64,7 @@ import { testClaude } from './ai/claude-check'
 import { checkAiHealth } from './ai/health'
 import { listVbeeVoices } from './ai/providers/vbee-voices'
 import { listElevenVoices } from './ai/providers/eleven-voices'
-import { APP_NAME } from '@shared/app'
+import { APP_NAME, OLD_NAME } from '@shared/app'
 import { copyStyleFromVideo } from './ai/copystyle'
 import { analyzeSamples } from './sample'
 import { applySample, applySampleLayout, musicInPoint } from './sample/apply'
@@ -82,7 +82,8 @@ import { runFfmpegCapture } from './media/ffmpeg'
 import { analyzeMotion, analyzeVideo, detectBeats, visionFrames, type MotionAnalysis, type VideoAnalysis } from './media/analyze'
 import { learnFromProject } from './templates/learn'
 import { lookAt, type EyeServices } from './media/eye'
-import { computeWaveform, detectSceneCuts, kindFromExt, limiter, makeThumbnail, mapLimit, probeMedia, scanMediaFolder } from './media/probe'
+import { computeWaveform, detectSceneCuts, kindFromExt, mapLimit, probeMedia, scanMediaFolder } from './media/probe'
+import { heavy, thumbFile } from './media/thumb-file'
 import { inspectVoiceSource, prepareARoll, prepareVoice } from './media/voice-prep'
 import { resourcePath, visionBin } from './resources'
 import { allowPath } from './protocol'
@@ -138,10 +139,10 @@ export function abortRuns(): void {
   whisperSetup.cancel()
 }
 
-/** nơi app tự cài whisper.cpp: Windows %LOCALAPPDATA%\NSV Edit\whisper (không để model 874 MB trong Roaming), máy khác userData/whisper */
+/** nơi app tự cài whisper.cpp: Windows %LOCALAPPDATA%\NSV Edit\whisper (tên cũ của app, Cài đặt đang trỏ vào đó; không để model 874 MB trong Roaming), máy khác userData/whisper */
 function whisperRoot(): string {
   const local = process.platform === 'win32' ? process.env.LOCALAPPDATA : ''
-  return local ? join(local, APP_NAME, 'whisper') : join(app.getPath('userData'), 'whisper')
+  return local ? join(local, OLD_NAME, 'whisper') : join(app.getPath('userData'), 'whisper')
 }
 
 /** 0.7.2 — nút «Tự cài nhận lời nói»: tải whisper.cpp (Windows) + model, xong bật luôn trong Cài đặt AI */
@@ -253,8 +254,59 @@ interface RecoveryData {
 
 const brainHelpers: BrainIpcHelpers = { bins, cached, eyeLooker, allowProjectAssets, runs, upright: uprightLook }
 
-/** thumbnail / sóng âm: giao diện gọi một lần mỗi ô media → mở thư mục hàng trăm clip đẻ hàng trăm ffmpeg cùng lúc (hết RAM trên máy 8 GB) — xếp hàng, tối đa 3 */
-const heavy = limiter(3)
+// 0.8 — «Edit theo mẫu»: học từ clip mẫu / câu lệnh (tiến độ + huỷ; kết quả chưa lưu — renderer xem lại rồi lưu)
+async function runSample(req: SampleRequest, ctrl: AbortController, progress: (p: Omit<SampleProgress, 'runId'>) => void): Promise<SampleResult> {
+  const [settings, styles, b] = await Promise.all([loadSettings(), listStyles(), bins()])
+  const base = styles.find((s) => s.id === req.baseStyleId) ?? styles[0]
+  if (!base) throw new Error('Chưa có kiểu edit gốc')
+  for (const f of req.files) allowPath(dirname(f.path))
+  const llm = settings.providers.llm
+  const model = llm.type === 'anthropic' ? llm.model : settings.providers.vision?.type === 'anthropic' ? settings.providers.vision.model : undefined
+  const a = settings.providers.asr
+  const whisper = a.type === 'whisper-cpp' && a.binaryPath && a.modelPath ? { binaryPath: a.binaryPath, modelPath: a.modelPath, language: a.language || 'vi' } : null
+  const tmpDir = join(paths.cache, 'tmp')
+  return analyzeSamples(req, {
+    bins: b,
+    base,
+    apiKey: await getSecret('anthropic'),
+    model,
+    tmpRoot: tmpDir,
+    transcribe: whisper ? (p) => cached('asr2', p, `v1|${whisper.modelPath}`, () => transcribeHost({ bins: b, whisper, asr: null, audioPath: p, sourcePath: p, tmpDir, signal: ctrl.signal })) : null,
+    cacheClaude: (key, make) => cachedByKey('sample-claude', key, make),
+    signal: ctrl.signal,
+    progress,
+  })
+}
+// link TikTok / YouTube → clip mẫu (yt-dlp cài một lần khi người dùng đồng ý)
+const ytdlpDeps = (): YtdlpDeps => ({ root: join(paths.userData, 'tools'), platform: process.platform, arch: process.arch, fetch: (url, init) => net.fetch(url, init) })
+const linksDir = (): string => join(samplesDir(), 'links')
+async function fetchLink(url: string, progress: (p: Omit<SampleLinkProgress, 'runId'>) => void, signal: AbortSignal): Promise<SampleLinkResult> {
+  // dọn clip tạm cũ hơn 1 ngày
+  const dir = linksDir()
+  for (const f of await readdir(dir).catch(() => [] as string[])) {
+    const p = join(dir, f)
+    const st = await stat(p).catch(() => null)
+    if (st && Date.now() - st.mtimeMs > 86_400_000) await rm(p, { force: true }).catch(() => undefined)
+  }
+  const r = await fetchLinkClip(url, { deps: ytdlpDeps(), outDir: dir, ffmpeg: (await bins()).ffmpeg, progress, signal })
+  allowPath(dir)
+  return r
+}
+/** (0.16) «Học từ link» bấm trên điện thoại: tải clip, xem, lưu thành «mẫu của tôi». Công cụ tải video thì phải cài trước ở PC, không tự cài */
+export const phoneLearn = {
+  ready: async (): Promise<boolean> => ytdlpInstalled(ytdlpDeps()),
+  run: async (link: string, say: (progress: number, message: string) => void): Promise<{ id: string; name: string }> => {
+    const ctrl = new AbortController()
+    const clip = await fetchLink(link, (p) => say(p.progress * 0.3, p.message), ctrl.signal)
+    try {
+      const res = await runSample({ runId: newId('learn'), files: [{ path: clip.path, own: false, link: clip.url, title: clip.title }] }, ctrl, (p) => say(0.3 + p.progress * 0.7, p.message))
+      const s = await learnFromVideo(res, { runId: '', path: clip.path, title: clip.title, link: clip.url, name: '' }, await bins())
+      return { id: s.id, name: s.name }
+    } finally {
+      await rm(clip.path, { force: true }).catch(() => undefined)
+    }
+  },
+}
 
 export function registerIpc(): void {
   setWhisperHome(whisperRoot())
@@ -279,6 +331,7 @@ export function registerIpc(): void {
       ffprobe: { ok: Boolean(ff), path: ff?.ffprobe ?? '', version: ff?.probeVersion ?? '' },
       userData: paths.userData,
       projectsDir: paths.projectsDir(s),
+      outDir: paths.outDir(s),
       dev: !app.isPackaged,
     }
   })
@@ -329,30 +382,7 @@ export function registerIpc(): void {
     allowPath(folder)
     return scanMediaFolder(folder)
   })
-  ipcMain.handle(IPC.thumbnail, async (_e, src: string, atSec?: number) => {
-    try {
-      const st = await stat(src)
-      const key = createHash('sha1').update(`${src}|${st.size}|${st.mtimeMs}|${atSec ?? 0.5}|sdr`).digest('hex').slice(0, 20) // |sdr (0.9.4): ảnh HDR làm lại đúng màu
-      const dir = join(paths.cache, 'thumbs')
-      const out = join(dir, `${key}.jpg`)
-      if (!existsSync(out)) {
-        const ok = await heavy(async () => {
-          if (existsSync(out)) return true
-          await mkdir(dir, { recursive: true })
-          const b = await bins()
-          const pr = await probeMedia(b, src)
-          if (pr.kind === 'audio') return false
-          const at = atSec ?? Math.min(1, (pr.meta.duration ?? 0) / 2e6)
-          await makeThumbnail(b, src, out, pr.kind, at)
-          return true
-        })
-        if (!ok) return null
-      }
-      return out
-    } catch {
-      return null
-    }
-  })
+  ipcMain.handle(IPC.thumbnail, (_e, src: string, atSec?: number, width?: number) => thumbFile(bins, src, atSec, width))
   ipcMain.handle(IPC.waveform, async (_e, src: string) => {
     try {
       const st = await stat(src)
@@ -693,7 +723,7 @@ export function registerIpc(): void {
         if (!sample) throw new Error('Kiểu edit này chưa có mẫu đã học — học clip mẫu trước rồi nhập chủ đề.')
         if (!topic.topic.trim()) throw new Error('Chưa nhập chủ đề.')
         const key = await getSecret('anthropic')
-        if (!key) throw new Error('Dựng theo mẫu + chủ đề cần kết nối Claude (để viết nội dung theo chủ đề) — dán API key ở Cài đặt → Kết nối Claude.')
+        if (!key) throw new Error('Dựng theo mẫu + chủ đề cần kết nối Claude (để viết nội dung theo chủ đề) — dán API key ở Cài đặt → AI.')
         const llm = settings.providers.llm
         const model = llm.type === 'anthropic' && llm.model ? llm.model : DEFAULT_CLAUDE_MODEL
         send({ runId, stage: 'script', progress: 0, message: `Claude đang viết nội dung theo chủ đề «${topic.topic.trim()}»…`, level: 'info' })
@@ -712,7 +742,7 @@ export function registerIpc(): void {
           aiCost.usd += got.usage?.usd ?? 0
           send({ runId, stage: 'plan', progress: -1, message: `Đã tạo ${n}/${maxAi} cảnh AI${got.usage?.credits ? ` (${got.usage.credits} credit)` : ''}`, level: 'info' })
         })
-        if (!ai.length) send({ runId, stage: 'plan', progress: -1, message: 'Chưa bật nguồn AI (Seedance / ảnh OpenAI ở Cài đặt → Nguồn media) → cảnh thiếu dùng lại hình có sẵn.', level: 'warn' })
+        if (!ai.length) send({ runId, stage: 'plan', progress: -1, message: 'Chưa bật nguồn AI (Seedance / ảnh OpenAI ở Cài đặt → Ảnh và nhạc) → cảnh thiếu dùng lại hình có sẵn.', level: 'warn' })
         providers.footage = [...ai, ...providers.footage.filter((f) => f.source === 'placeholder')]
         // chế độ y chang: chữ do kịch bản theo mẫu quyết định (không tự thêm tên cảnh), cảnh thiếu luôn được tạo
         const exact: EditingStyle = { ...style, footage: { ...style.footage, autoGenerate: true }, text: { ...style.text, titles: { ...style.text.titles, showSceneTitles: false } } }
@@ -846,30 +876,8 @@ export function registerIpc(): void {
     const saved = await saveStyle(r.style, `Copy style từ ${basename(src)}`)
     return { style: saved, changes: r.changes, usedClaude: r.usedClaude }
   })
-  // 0.8 — «Edit theo mẫu»: học từ clip mẫu / câu lệnh (tiến độ + huỷ; kết quả chưa lưu — renderer xem lại rồi lưu)
-  const runSample = async (e: IpcMainInvokeEvent, req: SampleRequest, ctrl: AbortController): Promise<SampleResult> => {
-    const [settings, styles, b] = await Promise.all([loadSettings(), listStyles(), bins()])
-    const base = styles.find((s) => s.id === req.baseStyleId) ?? styles[0]
-    if (!base) throw new Error('Chưa có kiểu edit gốc')
-    for (const f of req.files) allowPath(dirname(f.path))
-    const llm = settings.providers.llm
-    const model = llm.type === 'anthropic' ? llm.model : settings.providers.vision?.type === 'anthropic' ? settings.providers.vision.model : undefined
-    const a = settings.providers.asr
-    const whisper = a.type === 'whisper-cpp' && a.binaryPath && a.modelPath ? { binaryPath: a.binaryPath, modelPath: a.modelPath, language: a.language || 'vi' } : null
-    const tmpDir = join(paths.cache, 'tmp')
-    return analyzeSamples(req, {
-      bins: b,
-      base,
-      apiKey: await getSecret('anthropic'),
-      model,
-      tmpRoot: tmpDir,
-      transcribe: whisper ? (p) => cached('asr2', p, `v1|${whisper.modelPath}`, () => transcribeHost({ bins: b, whisper, asr: null, audioPath: p, sourcePath: p, tmpDir, signal: ctrl.signal })) : null,
-      cacheClaude: (key, make) => cachedByKey('sample-claude', key, make),
-      signal: ctrl.signal,
-      progress: (p) => {
-        if (!e.sender.isDestroyed()) e.sender.send(IPC.sampleProgress, { runId: req.runId, ...p } satisfies SampleProgress)
-      },
-    })
+  const sampleSay = (e: IpcMainInvokeEvent, runId: string) => (p: Omit<SampleProgress, 'runId'>): void => {
+    if (!e.sender.isDestroyed()) e.sender.send(IPC.sampleProgress, { runId, ...p } satisfies SampleProgress)
   }
   // (0.11) «Học mẫu mới» từ link / file video → mẫu của tôi (lưu luôn, dùng lúc ra lệnh)
   ipcMain.handle(IPC.capcutLearnVideo, async (e, r: CapcutLearnVideoRequest): Promise<CapcutLearnVideoResult> => {
@@ -877,9 +885,9 @@ export function registerIpc(): void {
     const runId = String(r?.runId ?? '')
     runs.set(runId, ctrl)
     try {
-      const req: CapcutLearnVideoRequest = { runId, path: String(r.path), ...(r.title ? { title: String(r.title) } : {}), ...(r.link ? { link: String(r.link) } : {}), name: String(r.name ?? ''), kind: r.kind === 'beauty' ? 'beauty' : 'knowledge' }
-      const res = await runSample(e, { runId, files: [{ path: req.path, own: false, ...(req.link ? { link: req.link } : {}), ...(req.title ? { title: req.title } : {}) }] }, ctrl)
-      return { style: await learnFromVideo(res, req), usedClaude: res.usedClaude, costUsd: res.costUsd, warnings: res.warnings }
+      const req: CapcutLearnVideoRequest = { runId, path: String(r.path), ...(r.title ? { title: String(r.title) } : {}), ...(r.link ? { link: String(r.link) } : {}), name: String(r.name ?? ''), ...(r.kind ? { kind: r.kind === 'beauty' ? 'beauty' : 'knowledge' } : {}) }
+      const res = await runSample({ runId, files: [{ path: req.path, own: false, ...(req.link ? { link: req.link } : {}), ...(req.title ? { title: req.title } : {}) }] }, ctrl, sampleSay(e, runId))
+      return { style: await learnFromVideo(res, req, await bins()), usedClaude: res.usedClaude, costUsd: res.costUsd, warnings: res.warnings }
     } finally {
       runs.delete(runId)
     }
@@ -888,7 +896,7 @@ export function registerIpc(): void {
     const ctrl = new AbortController()
     runs.set(req.runId, ctrl)
     try {
-      const result = await runSample(e, req, ctrl)
+      const result = await runSample(req, ctrl, sampleSay(e, req.runId))
       // clip «của tôi» tải từ link → chép sang chỗ giữ lâu (thư mục link tạm bị dọn sau 1 ngày) để dùng âm thanh gốc
       for (const src of result.style.sample?.sources ?? []) {
         if (src.kind !== 'link' || !src.own || !src.file || !existsSync(src.file)) continue
@@ -929,9 +937,6 @@ export function registerIpc(): void {
     }
   })
   ipcMain.handle(IPC.sampleCancel, (_e, runId: string) => void runs.get(runId)?.abort())
-  // link TikTok / YouTube → clip mẫu (yt-dlp cài một lần khi người dùng đồng ý)
-  const ytdlpDeps = (): YtdlpDeps => ({ root: join(paths.userData, 'tools'), platform: process.platform, arch: process.arch, fetch: (url, init) => net.fetch(url, init) })
-  const linksDir = (): string => join(samplesDir(), 'links')
   ipcMain.handle(IPC.sampleLinkStatus, () => {
     const a = ytdlpAsset(process.platform, process.arch)
     return { installed: ytdlpInstalled(ytdlpDeps()), supported: Boolean(a), sizeMB: a ? Math.round(a.size / 1048576) : 0 }
@@ -948,17 +953,7 @@ export function registerIpc(): void {
         if (!req.install) throw new Error('Cần cài công cụ tải video trước.')
         await installYtdlp(deps, progress, ctrl.signal)
       }
-      // dọn clip tạm cũ hơn 1 ngày
-      const dir = linksDir()
-      for (const f of await readdir(dir).catch(() => [] as string[])) {
-        const p = join(dir, f)
-        const st = await stat(p).catch(() => null)
-        if (st && Date.now() - st.mtimeMs > 86_400_000) await rm(p, { force: true }).catch(() => undefined)
-      }
-      const b = await bins()
-      const r = await fetchLinkClip(req.url, { deps, outDir: dir, ffmpeg: b.ffmpeg, progress, signal: ctrl.signal })
-      allowPath(dir)
-      return r
+      return await fetchLink(req.url, progress, ctrl.signal)
     } finally {
       runs.delete(req.runId)
     }
@@ -985,7 +980,7 @@ export function registerIpc(): void {
     const b = await bins()
     const providers = await buildProviders(settings, await secretSnapshot(), b, [])
     const svc = mediaServices(b, providers)
-    if (!svc.describe) throw new Error('Chưa cấu hình AI thị giác trong Cài đặt AI.')
+    if (!svc.describe) throw new Error('Chưa bật phần xem hình trong Cài đặt → AI.')
     const out: MediaDescription[] = []
     let done = 0
     await mapLimit(list, 3, async (p) => {

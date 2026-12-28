@@ -119,7 +119,7 @@ export const SampleAnalysisSchema = z.object({
     .describe('SFX nên chèn để giống mẫu (mốc + âm giống nhất); rỗng nếu mẫu không dùng SFX'),
   rules: z.array(z.string()).describe('5–10 quy tắc dựng cụ thể, đo được (tiếng Việt)'),
 })
-export type SampleAnalysis = z.infer<typeof SampleAnalysisSchema>
+export type SampleAnalysis = z.infer<typeof SampleAnalysisSchema> & { /** (0.17) */ about?: SampleAboutWire }
 export type SampleTextLook = z.infer<typeof SampleTextLookSchema>
 
 /**
@@ -154,7 +154,19 @@ export const SampleAnalysisWireSchema = SampleAnalysisSchema.extend({
     )
     .describe('SFX nên chèn để giống mẫu (mốc + âm giống nhất); rỗng nếu mẫu không dùng SFX'),
 })
+/** (0.17) clip này là loại video gì. Hỏi chung lượt đo bố cục vì lược đồ kia đã sát giới hạn của API */
+const ABOUT = z.object({
+  form: z
+    .enum(['voice', 'text', 'live'])
+    .describe('voice = có giọng đọc / lồng tiếng kể chuyện trên các cảnh; text = chỉ nhạc và chữ trên hình, không ai nói; live = người trong hình nói thật và lời đó là nội dung chính (livestream, bán hàng, phỏng vấn, nói trước máy)'),
+  subject: z.enum(['knowledge', 'beauty']).describe('beauty = làm đẹp: tóc, da, trang điểm, mỹ phẩm, thời trang; knowledge = mọi chuyện khác'),
+  name: z.string().describe('Tên ngắn 2–5 chữ tiếng Việt để người dùng nhận ra clip này trong danh sách (vd "Cảnh báo bình gas", "Son lì da thật"); không dùng chữ "mẫu", "video", "clip"'),
+  coverSec: z.number().describe('Giây của khung dễ nhận ra và đẹp nhất trong các khung ở trên (tít hoặc chủ thể rõ) — đúng một số giây đã ghi'),
+})
+export type SampleAboutWire = z.infer<typeof ABOUT>
+
 export const SampleLayoutWireSchema = z.object({
+  about: ABOUT.optional(),
   texts: z.array(z.object({ role: TEXT_ROLE, ...TEXT_LAYOUT })).describe('Mỗi loại chữ THẤY trong mẫu một mục (phụ đề, tít, chú thích)'),
 })
 export type SampleLayoutWire = z.infer<typeof SampleLayoutWireSchema>
@@ -231,7 +243,7 @@ export function normalizeSampleAnalysis(w: SampleAnalysisWire, layout?: SampleLa
     // id lạ → tìm SFX miễn phí theo chính câu Claude ghi
     return { ...x, sound: 'other', otherQuery: x.otherQuery.trim() || id.replace(/[-_]+/g, ' ') }
   })
-  return { ...w, texts, transitions: transitions.length ? transitions : [{ type: 'none', share: 1, speed: 'normal' }], sfx }
+  return { ...w, texts, transitions: transitions.length ? transitions : [{ type: 'none', share: 1, speed: 'normal' }], sfx, ...(layout?.about ? { about: layout.about } : {}) }
 }
 
 /** Số đo gửi kèm cho Claude (đã đo bằng FFmpeg) */
@@ -337,6 +349,7 @@ export async function claudeAnalyzeSample(o: ClaudeSampleOptions): Promise<{ ana
           'y/x là tâm khối chữ (gồm cả khối nền): 0 = mép trên / trái, 1 = mép dưới / phải; widthFrac là bề rộng khối so với khung. Px đo trên khung rộng 1080.',
           'Khối nền có viền dày / bóng đặc lệch (kiểu box tin tức) thì ghi đủ màu viền, độ dày, màu bóng, độ lệch, độ mờ (0 = bóng đặc). Nhãn nhỏ dính trên box (vd «CHẤN ĐỘNG») ghi vào kickerText + màu.',
           'timing = "video" khi cùng một box giữ nguyên suốt video; example: chép đúng chữ thấy được (giữ dấu tiếng Việt).',
+          'about (bắt buộc ghi): clip là loại video gì. «Có lời» đo từ âm thanh có thể là lời bài hát: không thấy ai nói, không có phụ đề chạy theo lời thì vẫn là "text".',
         ]
           .filter(Boolean)
           .join('\n'),

@@ -67,6 +67,8 @@ export async function scanWithRules(
   const files: string[] = []
   const ignored: IgnoredFile[] = []
   const seen = new Map<string, string>()
+  // (0.17) chọn thẳng một file, VD một bản ghi livestream: source chỉ có file đó
+  if ((await stat(folder).catch(() => null))?.isFile()) return { files: kindOf(folder) ? [folder] : [], ignored }
 
   async function walk(dir: string, depth: number): Promise<void> {
     let entries

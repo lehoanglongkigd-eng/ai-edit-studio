@@ -35,10 +35,10 @@ function saveQr(text: string, pc: string): void {
   m.forEach((row, y) => row.forEach((on, x) => on && g.fillRect((x + 4) * cell, (y + 4) * cell, cell, cell)))
   g.textAlign = 'center'
   g.font = '600 32px Inter, "Segoe UI", sans-serif'
-  g.fillText(`NSV Edit · ${pc}`, w / 2, w + 10)
+  g.fillText(`CUKCUK · ${pc}`, w / 2, w + 10)
   const a = document.createElement('a')
   a.href = c.toDataURL('image/png')
-  a.download = `NSV-Edit-ma-QR-${pc}.png`
+  a.download = `CUKCUK-ma-QR-${pc}.png`
   a.click()
 }
 
@@ -71,7 +71,8 @@ export function PhoneDialog({ onClose }: { onClose(): void }) {
   return (
     <Modal
       title="Ra lệnh từ điện thoại"
-      icon={<Smartphone size={16} color="var(--accent)" />}
+      className="from-home"
+      icon={<Smartphone size={16} />}
       onClose={onClose}
       width={680}
       footer={
@@ -87,7 +88,7 @@ export function PhoneDialog({ onClose }: { onClose(): void }) {
       ) : (
         <>
           <Toggle checked={info.on} onChange={(v) => void (busy ? undefined : run(api.phone.setOn(v)))} label="Cho điện thoại gửi lệnh dựng video" />
-          <div className="hint">PC phải đang thức và mở NSV Edit thì mới nhận được lệnh. Chỉ bật khi PC ở mạng nhà hoặc công ty.</div>
+          <div className="hint">PC phải đang thức và mở CUKCUK thì mới nhận được lệnh. Chỉ bật khi PC ở mạng nhà hoặc công ty.</div>
           {info.problem && <div className="callout warn" style={{ marginTop: 10 }}>{info.problem}</div>}
           {info.on && !info.folders.length && (
             <div className="callout warn" style={{ marginTop: 10 }}>
@@ -145,7 +146,7 @@ export function PhoneDialog({ onClose }: { onClose(): void }) {
             </div>
           )}
           {info.on && info.running && (
-            <div className="hint">Quét rồi mà trang không mở: Windows có thể đang chặn. Khi Windows hỏi quyền mạng cho NSV Edit, chọn «Cho phép» với mạng Riêng tư.</div>
+            <div className="hint">Quét rồi mà trang không mở: Windows có thể đang chặn. Khi Windows hỏi quyền mạng cho CUKCUK, chọn «Cho phép» với mạng Riêng tư.</div>
           )}
           {info.on && info.running && info.links[0]?.kind !== 'anywhere' && (
             <>
@@ -173,7 +174,7 @@ export function PhoneDialog({ onClose }: { onClose(): void }) {
             <FolderPlus size={13} /> Thêm thư mục
           </button>
           <div className="hint">Thêm thư mục mẹ một lần, ví dụ thư mục chứa mọi bộ source của thương hiệu. Điện thoại mở được mọi thư mục con bên trong, kể cả thư mục tạo sau này.</div>
-          <div className="hint">Source đã dựng trên PC gần đây tự có sẵn. Điện thoại chỉ thấy tên thư mục, không xem được file.</div>
+          <div className="hint">Source đã dựng trên PC gần đây tự có sẵn. Điện thoại thấy tên thư mục và ảnh nhỏ chụp từ clip, không mở hay tải được file.</div>
         </>
       )}
     </Modal>

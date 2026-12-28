@@ -2,9 +2,10 @@
  * (0.11) KỊCH BẢN NGƯỜI DÙNG TỰ VIẾT: dán nguyên bài → mở đầu, các ý, lời kết. Lời giữ nguyên chữ, chỉ bỏ nhãn chỉ dẫn («Mở đầu:»,
  * «Kết:») vì giọng đọc không đọc nhãn (hàm thuần).
  * (0.14) Dán nhiều bài, mỗi bài mở bằng dòng «Video 1», «Video 2»… → mỗi video đọc một bài.
+ * (0.17) Video chỉ có nhạc và chữ thì mỗi dòng là một câu trên hình, xem `text-form.ts`.
  */
 import type { Point } from './job'
-import { estimateSpeechSec } from './timing'
+import { QUIET_TAIL, readSec, type VoicePace } from './timing'
 
 /** khoảng 2,5 phút đọc — dài hơn thì không còn là video ngắn */
 export const OWN_MAX = 2500
@@ -140,11 +141,17 @@ export function parseScript(text: string): OwnScript | null {
   }
 }
 
-/** kịch bản → chữ để người dùng sửa tiếp trong ô «Tự viết» (đọc lại bằng parseScript ra đúng kịch bản đó) */
-export function scriptText(s: { hook: string; hookTitle?: string; points: { label?: string; title: string; say: string }[]; ending: string }): string {
+/**
+ * kịch bản → chữ để người dùng sửa tiếp trong ô «Tự viết» (đọc lại bằng parseScript ra đúng kịch bản đó). Ý nào chưa có nhãn thì ghi
+ * «Ý 1», «Ý 2» cho dễ sửa; (0.16) `asTyped` = giữ đúng như người dùng đã ghi, không thêm nhãn hay tít họ không ghi
+ */
+export function scriptText(s: { hook: string; hookTitle?: string; points: { label?: string; title: string; say: string; auto?: boolean }[]; ending: string }, asTyped = false): string {
   return [
     `Mở đầu: ${s.hookTitle ? `${s.hookTitle}\n` : ''}${s.hook}`,
-    ...s.points.map((p, i) => `${p.label && LABEL.test(p.label) ? p.label : `Ý ${i + 1}`}: ${p.title}\n${p.say}`),
+    ...s.points.map((p, i) => {
+      const label = p.label && LABEL.test(p.label) ? p.label : asTyped ? '' : `Ý ${i + 1}`
+      return `${label ? `${label}: ` : ''}${asTyped && p.auto ? '' : `${p.title}\n`}${p.say}`
+    }),
     ...(s.ending ? [`Kết: ${s.ending}`] : []),
   ].join('\n\n')
 }
@@ -162,9 +169,9 @@ export interface OwnPart {
 
 /**
  * (0.14) các bài dán một lần, chia theo dòng «Video 1», «Video 2»… Chữ sau dấu hai chấm là tên bài (không đọc) khi bài có ghi «Mở
- * đầu:», còn không thì là câu đầu của bài. Không có dòng nào như vậy thì cả ô là một bài.
+ * đầu:», còn không thì là câu đầu của bài. Không có dòng nào như vậy thì cả ô là một bài. `read` = cách đọc một bài
  */
-export function ownParts(text: string): OwnPart[] {
+export function ownParts(text: string, read: (text: string) => OwnScript | null = parseScript): OwnPart[] {
   const parts: { name: string; lines: string[] }[] = []
   const before: string[] = []
   let alone = false
@@ -176,7 +183,7 @@ export function ownParts(text: string): OwnPart[] {
     } else if (parts.length) parts[parts.length - 1].lines.push(line)
     else if (line.trim()) before.push(line.trim())
   }
-  const part = (t: string): OwnPart => ({ script: parseScript(t), chars: t.trim().length })
+  const part = (t: string): OwnPart => ({ script: read(t), chars: t.trim().length })
   // trên bài đầu chỉ được có tên cả tệp («Kịch bản tháng 12»); có cả câu thì đó là một bài đang nhắc tới clip 1, clip 2
   const titled = before.length === 1 && parts.length > 1 && !alone && before[0].length <= 80 && !/[.!?…,:;]$/.test(before[0])
   if (!parts.length || (before.length && !titled)) return text.trim() ? [part(text)] : []
@@ -187,10 +194,10 @@ export function ownParts(text: string): OwnPart[] {
 export const parseScripts = (text: string): OwnScript[] => ownParts(text).flatMap((x) => (x.script ? [x.script] : []))
 
 /** nhiều kịch bản → chữ để sửa tiếp trong ô «Tự viết» (đọc lại bằng parseScripts ra đúng từng bài) */
-export const scriptsText = (list: (Parameters<typeof scriptText>[0] & { angle?: string })[]): string =>
-  list.length === 1 ? scriptText(list[0]) : list.map((s, i) => `=== Video ${i + 1}${s.angle ? `: ${s.angle}` : ''} ===\n\n${scriptText(s)}`).join('\n\n')
+export const scriptsText = (list: (Parameters<typeof scriptText>[0] & { angle?: string })[], asTyped = false): string =>
+  list.length === 1 ? scriptText(list[0], asTyped) : list.map((s, i) => `=== Video ${i + 1}${s.angle ? `: ${s.angle}` : ''} ===\n\n${scriptText(s, asTyped)}`).join('\n\n')
 
-/** đọc hết kịch bản này mất khoảng mấy giây */
-export function scriptSec(s: OwnScript): number {
-  return Math.round([s.hook, ...s.points.map((p) => p.say), s.ending].reduce((a, x) => a + estimateSpeechSec(x), 0))
+/** video đọc kịch bản này dài khoảng mấy giây; biết giọng nào đọc thì tính theo tốc độ thật của giọng đó (0.16) */
+export function scriptSec(s: Pick<OwnScript, 'hook' | 'ending'> & { points: { say: string }[] }, voice?: VoicePace | null): number {
+  return Math.round([s.hook, ...s.points.map((p) => p.say), s.ending].reduce((a, x) => a + readSec(x, voice), 0) + (voice ? QUIET_TAIL : 0))
 }

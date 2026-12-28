@@ -38,7 +38,7 @@ function lookOf(t: SampleText, d: FromSampleDeps): CapcutLook {
   }
 }
 
-export function styleFromSample(r: Pick<SampleResult, 'style' | 'counts' | 'usedClaude'>, d: FromSampleDeps): Omit<CapcutStyle, 'id' | 'name' | 'kind' | 'from' | 'createdAt'> {
+export function styleFromSample(r: Pick<SampleResult, 'style' | 'counts' | 'usedClaude' | 'about'>, d: FromSampleDeps): Omit<CapcutStyle, 'id' | 'name' | 'kind' | 'from' | 'createdAt'> {
   const p = r.style.sample
   if (!p) throw new Error('Chưa đọc được phong cách của video này. Thử video khác.')
   const n = r.counts ?? { cuts: 0, flashes: 0, sec: 0 }
@@ -75,5 +75,9 @@ export function styleFromSample(r: Pick<SampleResult, 'style' | 'counts' | 'used
     ...(mood ? { mood } : {}),
     ...(titles.length ? { boxed: titles.some((t) => Boolean(t.kicker || t.style.background)) } : {}),
     ...(guide.length ? { guide: guide.slice(0, 12) } : {}),
+    // (0.17) dạng video, tiếng động nhiều hay ít, có dán nhãn hay không
+    ...(r.about?.form ? { form: r.about.form } : {}),
+    ...(r.about ? { sfx: r.about.sfx } : {}),
+    ...(r.about?.stickers !== undefined ? { stickers: r.about.stickers } : {}),
   }
 }

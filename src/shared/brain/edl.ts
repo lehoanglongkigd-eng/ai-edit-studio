@@ -98,7 +98,8 @@ export const EdlBrollSchema = z.object({
 })
 export type EdlBroll = z.infer<typeof EdlBrollSchema>
 
-export const GraphicSlotSchema = z.enum(['auto', 'top', 'middle', 'lower'])
+/** 'low' (0.17) = chỗ của phụ đề, cho video chỉ có nhạc và chữ */
+export const GraphicSlotSchema = z.enum(['auto', 'top', 'middle', 'lower', 'low'])
 export const EdlGraphicSchema = z.object({
   id: z.string(),
   graphic: GraphicSchema,
@@ -149,10 +150,26 @@ export const FxKindSchema = z.enum([
   'notify',
   'shutter',
   'drop',
+  // 0.17: thêm tiếng cho mỗi chỗ một khác — xem shared/templates/sfx-plan.ts
+  'page',
+  'reverse',
+  'success',
+  'typing',
+  'click',
+  'message',
+  'level-up',
+  'chime',
+  'gong',
+  'magic',
+  'tada',
+  'swell',
+  'water-drop',
+  'wind',
+  'applause',
 ])
 export type FxKind = z.infer<typeof FxKindSchema>
 /** fx là tiếng (SFX) — id trùng id trong src/shared/sfx.ts */
-export const SOUND_FX: readonly FxKind[] = ['whoosh', 'pop', 'swoosh', 'riser', 'riser-short', 'hit', 'boom', 'cine-hit', 'bass-drop', 'ding', 'punch', 'whoosh-deep', 'tape-stop', 'glitch', 'heartbeat', 'drum-roll', 'whoosh-double', 'swipe', 'zoom', 'bubble', 'tap', 'sparkle', 'cash', 'coin', 'alarm', 'wrong', 'ticktock', 'notify', 'shutter', 'drop']
+export const SOUND_FX: readonly FxKind[] = ['whoosh', 'pop', 'swoosh', 'riser', 'riser-short', 'hit', 'boom', 'cine-hit', 'bass-drop', 'ding', 'punch', 'whoosh-deep', 'tape-stop', 'glitch', 'heartbeat', 'drum-roll', 'whoosh-double', 'swipe', 'zoom', 'bubble', 'tap', 'sparkle', 'cash', 'coin', 'alarm', 'wrong', 'ticktock', 'notify', 'shutter', 'drop', 'page', 'reverse', 'success', 'typing', 'click', 'message', 'level-up', 'chime', 'gong', 'magic', 'tada', 'swell', 'water-drop', 'wind', 'applause']
 /** (0.9.3) tiếng "vút" ở điểm cắt — xoay vòng cho đỡ nhàm (whoosh vẫn chiếm nửa) */
 export const CUT_SFX: readonly FxKind[] = ['whoosh', 'swipe', 'whoosh', 'whoosh-double', 'whoosh', 'zoom']
 /** (0.9.3) tiếng khi chữ hiện ra — xoay vòng */
@@ -162,15 +179,23 @@ export const HOOK_SFX = ['hit', 'boom', 'cine-hit', 'bass-drop', 'whoosh-deep', 
 export type HookSfx = (typeof HOOK_SFX)[number]
 export const isSoundFx = (k: FxKind): boolean => SOUND_FX.includes(k)
 /** riser: tiếng dâng KẾT THÚC đúng điểm neo (bắt đầu sớm bằng độ dài file) */
-export const ENDS_AT_ANCHOR: readonly FxKind[] = ['riser', 'riser-short']
+export const ENDS_AT_ANCHOR: readonly FxKind[] = ['riser', 'riser-short', 'reverse', 'swell']
+/** (0.17) tiếng lướt qua: chỗ TO NHẤT của tiếng trùng điểm neo; các tiếng khác thì chỗ bắt đầu kêu trùng điểm neo */
+export const PASSES_ANCHOR: readonly FxKind[] = ['whoosh', 'swoosh', 'whoosh-double', 'swipe', 'zoom', 'whoosh-deep', 'page', 'wind']
+/** (0.17) tiếng nhỏ nhẹ: để thấp hơn các tiếng nện */
+export const SOFT_SFX: readonly FxKind[] = ['whoosh', 'swoosh', 'pop', 'ding', 'whoosh-double', 'swipe', 'zoom', 'bubble', 'tap', 'sparkle', 'page', 'success', 'typing', 'click', 'message', 'level-up', 'chime', 'magic', 'tada', 'water-drop', 'wind', 'applause']
 export const EdlFxSchema = z.object({
   kind: FxKindSchema,
   anchor: AnchorSchema,
   dur: z.number().positive().optional(),
   /** độ to SFX (1 = chuẩn) */
   gain: z.number().min(0).max(2).optional(),
+  /** (0.17) một loại tiếng có nhiều bài thu trong kho CapCut: lấy bài thứ mấy (vượt số bài thì quay vòng) */
+  pick: z.number().int().min(0).optional(),
 })
 export type EdlFx = z.infer<typeof EdlFxSchema>
+/** (0.17) khoá của một file tiếng: loại tiếng, kèm bài thu nếu có chọn */
+export const soundKey = (f: Pick<EdlFx, 'kind' | 'pick'>): string => (f.pick === undefined ? f.kind : `${f.kind}#${f.pick}`)
 
 export const SceneStatusSchema = z.enum(['ok', 'partial', 'not_shot'])
 export const EdlSceneSchema = z.object({

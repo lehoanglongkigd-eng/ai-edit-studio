@@ -93,7 +93,9 @@ describe('áp mẫu', () => {
     tracks: [
       { id: '1', type: 'text', role: 'text', clips: [text({}), text({ id: 'y1', start: 3 * SEC }), text({ id: 'the', start: 6 * SEC, transform: T }), text({ id: 'nhan', kind: 'caption', start: 3 * SEC, transform: { ...T, y: 0.15 } }), text({ id: 'sub', kind: 'subtitle', transform: { ...T, y: 0.8 } })] },
       { id: '2', type: 'audio', role: 'music', clips: [song] },
+      { id: '3', type: 'audio', role: 'voice', volume: 1, clips: [{ ...song, id: 'doc', volume: 1, keyframes: undefined }] },
     ],
+    assets: [],
   } as unknown as Project
   const get = (q: Project, id: string) => q.tracks[0].clips.find((c) => c.id === id) as TextClip
   it('tít, phụ đề, nhãn, nhạc theo mẫu; tít giữa thẻ chữ giữ chỗ; bản gốc không đổi', () => {
@@ -179,7 +181,7 @@ describe('màn hình ra lệnh', () => {
   it('(0.13) nói trước chữ và nhạc sẽ ra sao', () => {
     const know = targetOf('knowledge', [])
     const hint = (x: Partial<typeof d>, to = know) => vibeHints({ ...d, text: '', topic: 'Khoai chiên bị khô', ...x }, to)
-    expect(hint({}).look).toContain('Mẫu nhanh')
+    expect(hint({}).look).toContain('hộp trắng')
     expect(hint({}).music).toContain('App chọn theo nội dung')
     expect(hint({ topic: 'Liên tiếp những vụ nổ bình gas' }).music).toContain('nhạc kịch tính')
     expect(hint({ text: 'nhịp nhanh, nhạc vui tươi' }).music).toContain('Bạn dặn nhạc vui vẻ')
@@ -187,7 +189,7 @@ describe('màn hình ra lệnh', () => {
     expect(hint({ look: 'slim' }).look).toContain('Tít trắng gọn')
     const learnt = { ...STYLE, id: 'cc_2', kind: 'knowledge' as const, link: 'https://x', mood: 'news' as const }
     expect(hint({}, targetOf('cc_2', [learnt])).music).toContain('Theo mẫu: nhạc tin tức')
-    expect(hint({}, targetOf('cc_2', [learnt])).look).toContain('Mẫu nhanh')
+    expect(hint({}, targetOf('cc_2', [learnt])).look).toContain('hộp trắng')
     expect(hint({ look: 'sample' }, targetOf('cc_2', [learnt])).look).toContain('mẫu đã chọn')
     expect(hint({}, targetOf('news', [])).look).toBe('')
   })

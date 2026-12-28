@@ -10,6 +10,7 @@ import { mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { app, safeStorage } from 'electron'
+import { APP_NAME, OLD_NAME } from '@shared/app'
 import type { RecentProject, StyleVersion } from '@shared/ipc'
 import { migrateImageSettings } from '@shared/ai-image'
 import { AppSettingsSchema, cleanSecret, DEFAULT_SETTINGS, SECRET_NAMES, type AppSettings, type PublicSettings, type SecretName, type SettingsUpdate } from '@shared/schema/settings'
@@ -47,6 +48,11 @@ export const paths = {
   },
   projectsDir(settings: AppSettings): string {
     return settings.projectsDir || join(safeGetPath('documents') || homedir(), 'AI Edit Studio')
+  },
+  /** nơi lưu video app tự xuất. (0.17) máy đã có thư mục mang tên cũ của app thì xuất tiếp vào đó, khỏi chia video ra hai nơi */
+  outDir(settings: AppSettings): string {
+    const base = safeGetPath('videos') || join(homedir(), process.platform === 'win32' ? 'Videos' : 'Movies')
+    return settings.templates?.outDir?.trim() || join(base, existsSync(join(base, OLD_NAME)) ? OLD_NAME : APP_NAME)
   },
 }
 

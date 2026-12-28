@@ -207,7 +207,7 @@ export async function applySampleSfx(project: Project, sample: SampleProfile, d:
     if (ref.path && existsSync(ref.path)) return { path: ref.path, name: ref.name, license: ref.license }
     const id = ref.kind === 'builtin' ? ref.id : ref.fallbackId
     if (!id || !d.sfx) return null
-    return { path: await d.sfx(id), name: ref.kind === 'builtin' ? ref.name : id, license: 'SFX dựng sẵn của NSV Edit' }
+    return { path: await d.sfx(id), name: ref.kind === 'builtin' ? ref.name : id, license: 'SFX dựng sẵn của CUKCUK' }
   }
   const placed: { at: number; rule: SfxRule; asset: Asset }[] = []
   for (const rule of rules) {

@@ -9,7 +9,7 @@
  *   song song. Kết quả thêm: chất lượng hình, mặt người, chữ trên hình, LỌC SOURCE (verdicts — chưa tính lạc đề, cần hook).
  */
 import { mkdir, readFile, rm } from 'node:fs/promises'
-import { basename, join, resolve } from 'node:path'
+import { basename, dirname, extname, join, resolve } from 'node:path'
 import type Anthropic from '@anthropic-ai/sdk'
 import { zodOutputFormat } from '@anthropic-ai/sdk/helpers/zod'
 import { z } from 'zod'
@@ -39,6 +39,8 @@ export interface CatalogDeps {
   /** (0.9.4) Mắt Thần cho cả loạt clip (cache theo file) — không có = bỏ qua */
   eye?(clips: EyeClip[], signal?: AbortSignal): Promise<Map<string, ClipEye>>
   tmpDir: string
+  /** (0.17) bản ghi dài để cắt livestream: chỉ cần biết có file nào, dài bao nhiêu, khỏi giải mã xem hình */
+  light?: boolean
   signal?: AbortSignal
   say?(progress: number, message: string): void
   warn?(message: string): void
@@ -141,7 +143,8 @@ export async function buildCatalog(folders: string[], deps: CatalogDeps): Promis
   lap('scan')
 
   // vai trò theo thư mục/tên file (không nghe lời, không Mắt Thần — nhanh)
-  const idx = await buildMediaIndex({ root: roots[0], files, ignored: scans.flatMap((s) => s.ignored), quick: true }, { probe: deps.probe, signal: deps.signal, onProgress: (p, m) => say(0.02 + p * 0.18, m) })
+  const root = extname(roots[0]) && files.includes(roots[0]) ? dirname(roots[0]) : roots[0]
+  const idx = await buildMediaIndex({ root, files, ignored: scans.flatMap((s) => s.ignored), quick: true }, { probe: deps.probe, signal: deps.signal, onProgress: (p, m) => say(0.02 + p * 0.18, m) })
   const visual = idx.media.filter((m) => (m.kind === 'video' && (m.durationSec ?? 0) >= 0.6) || m.kind === 'image').filter((m) => m.role !== 'music' && m.role !== 'sfx' && m.role !== 'voice' && m.role !== 'logo')
   const audio = idx.media.filter((m) => m.kind === 'audio')
   if (!visual.length) throw new EmptySourceError('Source không có video/ảnh dùng được (chỉ có âm thanh hoặc file hỏng).')
@@ -167,7 +170,7 @@ export async function buildCatalog(folders: string[], deps: CatalogDeps): Promis
   const dir = join(deps.tmpDir, `sense-${Date.now().toString(36)}`)
   const sheets = new Map<string, { file: string; delta: number; frames: number; cols: number; rows: number }>()
   const motions = new Map<string, MotionAnalysis | null>()
-  const vids = visual.filter((m) => m.kind === 'video')
+  const vids = deps.light ? [] : visual.filter((m) => m.kind === 'video')
   if (todo.length) await mkdir(dir, { recursive: true })
 
   // Mắt Thần nhìn cả loạt — song song với giải mã (Neural Engine, không tranh CPU)

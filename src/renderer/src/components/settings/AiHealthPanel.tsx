@@ -1,9 +1,8 @@
 /**
- * Cài đặt AI → «Tình trạng & liên kết AI» (0.8): gọi thật từng AI đã cấu hình (Claude, giọng đọc, Replicate, stock,
- * whisper…) bằng lệnh miễn phí / gần như miễn phí, rồi vẽ các liên kết giữa chúng. Liên kết còn đứt có nút nối một
- * chạm (bật AI thị giác bằng khoá Claude, bật whisper.cpp đã có trên máy) — sửa vào bản nháp, bấm Lưu để giữ.
+ * Cài đặt → AI → «Kiểm tra kết nối» (0.8): gọi thật từng dịch vụ đã cấu hình bằng lệnh miễn phí hoặc gần như miễn phí. Chỗ nào bật được
+ * ngay thì có nút, sửa vào bản nháp, bấm Lưu để giữ.
  */
-import { CheckCircle2, CircleSlash, Link2, Loader2, RefreshCw, TriangleAlert, XCircle } from 'lucide-react'
+import { CheckCircle2, CircleSlash, Loader2, TriangleAlert, XCircle } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
 import { applyHealthFix, FIX_LABEL, type AiHealth, type HealthFix, type HealthState } from '@shared/ai-health'
 import type { AppSettings } from '@shared/schema/settings'
@@ -27,7 +26,7 @@ export function AiHealthPanel({ ctx }: { ctx: SettingsCtx }) {
   const [res, setRes] = useState<AiHealth | null>(null)
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
-  const [fixed, setFixed] = useState<string[]>([])
+  const [fixed, setFixed] = useState(false)
 
   const run = async (settings: AppSettings = draftOf(ctx.s)): Promise<void> => {
     setBusy(true)
@@ -41,41 +40,34 @@ export function AiHealthPanel({ ctx }: { ctx: SettingsCtx }) {
     }
   }
 
-  /** nối một hoặc tất cả liên kết còn đứt: sửa bản nháp rồi kiểm tra lại ngay trên bản nháp mới */
+  /** bật một chỗ: sửa bản nháp rồi kiểm tra lại ngay trên bản nháp mới */
   const fix = async (fixes: HealthFix[]): Promise<void> => {
     const whisper = fixes.includes('asr-whisper') ? await api.ai.detectWhisper().catch(() => null) : null
     const next = draftOf(ctx.s)
     const done = fixes.filter((f) => applyHealthFix(next, f, whisper))
-    if (!done.length) return setErr(fixes.includes('asr-whisper') && !whisper ? 'Không còn thấy whisper.cpp trên máy — cài lại ở mục «Nhận lời nói» bên dưới.' : '')
+    if (!done.length) return setErr(fixes.includes('asr-whisper') && !whisper ? 'Máy không còn bộ nghe lời nói. Cài lại ở mục Nghe lời nói trong clip.' : '')
     ctx.edit((x) => void done.forEach((f) => applyHealthFix(x, f, whisper)))
-    setFixed((cur) => [...new Set([...cur, ...done.map((f) => FIX_LABEL[f])])])
+    setFixed(true)
     await run(next)
   }
 
-  const fixes = res ? [...new Set([...res.items, ...res.links].flatMap((x) => (x.fix ? [x.fix] : [])))] : []
   const count = (st: HealthState): number => (res ? res.items.filter((i) => i.state === st).length : 0)
 
   return (
     <div className="ai-health">
       <div className="ai-health-bar">
         <button className="btn sm primary" disabled={busy} onClick={() => void run()}>
-          {busy ? <Loader2 size={13} className="spin" /> : <RefreshCw size={13} />} {res ? 'Kiểm tra lại' : 'Kiểm tra tất cả'}
+          {busy && <Loader2 size={13} className="spin" />} {res ? 'Kiểm tra lại' : 'Kiểm tra'}
         </button>
-        {fixes.length > 0 && (
-          <button className="btn sm" disabled={busy} onClick={() => void fix(fixes)} title={fixes.map((f) => FIX_LABEL[f]).join(' · ')}>
-            <Link2 size={13} /> Nối tất cả ({fixes.length})
-          </button>
-        )}
         {res && !busy && (
           <span className="hint">
-            {count('ok')} chạy tốt{count('warn') ? ` · ${count('warn')} cần nối` : ''}
-            {count('error') ? ` · ${count('error')} lỗi` : ''} · lúc {new Date(res.checkedAt).toLocaleTimeString('vi-VN')}
+            {[`${count('ok')} chạy tốt`, count('warn') ? `${count('warn')} nên bật` : '', count('error') ? `${count('error')} lỗi` : ''].filter(Boolean).join(', ')}
           </span>
         )}
       </div>
-      {!res && !busy && <div className="hint">Gọi thử từng AI đã cấu hình (Claude ~0,0001 USD, còn lại miễn phí — không tạo video, không đọc giọng) và xem AI nào đang nối với AI nào.</div>}
+      {!res && !busy && <div className="hint">Xem Claude và các dịch vụ bạn đã dán khoá có đang chạy không. Gần như miễn phí.</div>}
       {err && <div className="ai-health-err">{err}</div>}
-      {fixed.length > 0 && <div className="settings-note">Đã nối: {fixed.join(' · ')} — bấm «Lưu» ở dưới để giữ.</div>}
+      {fixed && <div className="settings-note">Đã bật. Bấm Lưu ở dưới để giữ.</div>}
       {res && (
         <>
           <div className="ai-health-list">
@@ -89,23 +81,6 @@ export function AiHealthPanel({ ctx }: { ctx: SettingsCtx }) {
                 {it.fix && (
                   <button className="btn sm ghost" disabled={busy} onClick={() => void fix([it.fix!])}>
                     {FIX_LABEL[it.fix]}
-                  </button>
-                )}
-              </div>
-            ))}
-          </div>
-          <div className="ai-health-sub">Liên kết giữa các AI</div>
-          <div className="ai-health-list">
-            {res.links.map((l) => (
-              <div key={`${l.from}-${l.to}`} className={`ai-health-row link ${l.state}`}>
-                <span className="ai-health-ic">{ICON[l.state]}</span>
-                <div className="ai-health-txt">
-                  <b>{l.label}</b>
-                  <span>{l.message}</span>
-                </div>
-                {l.fix && (
-                  <button className="btn sm ghost" disabled={busy} onClick={() => void fix([l.fix!])}>
-                    Nối
                   </button>
                 )}
               </div>

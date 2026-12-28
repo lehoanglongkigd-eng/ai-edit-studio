@@ -138,7 +138,7 @@ const STYLE_TEXT: Record<ScriptBrief['style'], string> = {
 
 const SYSTEM = [
   'Bạn là biên kịch video ngắn bán hàng (TikTok / Reels / Shorts / livestream teaser) cho thương hiệu gia dụng Việt Nam. Viết bằng tiếng Việt tự nhiên, nói được ngay, không sáo rỗng.',
-  'Kịch bản dùng cho app NSV Edit: app nghe lời host đã quay để chọn lần quay, đọc cột Voice bằng file thu sẵn hoặc giọng AI, và tự dựng. Vì vậy:',
+  'Kịch bản dùng cho app CUKCUK: app nghe lời host đã quay để chọn lần quay, đọc cột Voice bằng file thu sẵn hoặc giọng AI, và tự dựng. Vì vậy:',
   '• Mỗi câu một dòng. Câu host ngắn (≤ 18 chữ), dễ nói một hơi, không chứa chỉ dẫn diễn xuất — chỉ dẫn để ở cột visual.',
   '• Câu host (nói trước máy) để ở cột host; câu đọc thuyết minh phủ B-roll để ở cột vo. Không lặp cùng câu ở cả hai cột.',
   '• Số, giá, ngày viết đúng như cần đọc: "900K", "1 triệu 590", "27/11". Không bịa thông số / giá / ưu đãi không có trong brief hoặc tài liệu.',
@@ -222,7 +222,7 @@ const clean = (d: z.infer<typeof OutDocSchema>): ScriptDoc =>
   })
 
 async function ask<T>(schema: z.ZodType<T>, content: Block[], o: WriteOptions, effort: 'low' | 'medium' | 'high'): Promise<{ out: T; costUsd: number; model: string }> {
-  if (!o.apiKey && !process.env.ANTHROPIC_API_KEY) throw new Error('Viết kịch bản cần kết nối Claude — dán API key ở Cài đặt → Cài đặt AI → Claude.')
+  if (!o.apiKey && !process.env.ANTHROPIC_API_KEY) throw new Error('Viết kịch bản cần kết nối Claude — dán API key ở Cài đặt → AI.')
   const client = claudeClient(o.apiKey)
   const fmt = zodOutputFormat(schema)
   const meter = new UsageMeter()

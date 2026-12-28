@@ -25,12 +25,12 @@ describe('nhật ký app', () => {
 
   it('console.log / error của main → file (vẫn in ra console), lỗi ghi ngay, dòng nhiều dòng thụt lề', async () => {
     dir = await mkdtemp(join(tmpdir(), 'nsv-log-'))
-    const file = initLog(dir, 'NSV Edit test')
+    const file = initLog(dir, 'CUKCUK test')
     expect(file).toBe(join(dir, 'logs', 'nsv-edit.log'))
     expect(logDir()).toBe(join(dir, 'logs'))
     console.error('[vbee] lỗi HTTP 400: Bad Request', { voice: 'sg_female_thaotrinh_full_44k-phg' })
     let text = await readFile(file!, 'utf8')
-    expect(text).toMatch(/\[info\] ──── NSV Edit test ────/)
+    expect(text).toMatch(/\[info\] ──── CUKCUK test ────/)
     expect(text).toMatch(/\[error\] \[vbee\] lỗi HTTP 400: Bad Request \{ voice: 'sg_female_thaotrinh_full_44k-phg' \}/)
     console.log('[job a1] dòng 1\ndòng 2')
     writeLog('warn', 'GPU văng')

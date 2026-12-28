@@ -32,7 +32,7 @@ module.exports = {
   appId: 'vn.aieditstudio.app',
   // tên hiển thị (tên .app/.exe, Dock, lối tắt) — tên nội bộ trong package.json giữ "AI Edit Studio"
   // để thư mục dữ liệu & key đã lưu không đổi; tên file bộ cài giữ AI-Edit-Studio-* cho bản cũ tự cập nhật được
-  productName: 'NSV Edit',
+  productName: 'CUKCUK',
   copyright: 'Copyright © 2026',
   directories: {
     buildResources: 'build',
@@ -65,7 +65,10 @@ module.exports = {
   },
   win: {
     target: [{ target: 'nsis', arch: ['x64'] }],
-    icon: 'build/icon.png',
+    // (0.17) app đổi tên thành CUKCUK nhưng file chạy và thư mục cài giữ tên cũ: quyền mạng của Windows (điện thoại), biểu tượng
+    // đã ghim ở thanh tác vụ và kết nối Claude Desktop đều nhớ đúng đường dẫn này
+    executableName: 'NSV Edit',
+    icon: 'build/icon.ico',
     artifactName: ARTIFACT_WIN,
   },
   nsis: {
@@ -73,6 +76,6 @@ module.exports = {
     perMachine: false,
     allowToChangeInstallationDirectory: true,
     createDesktopShortcut: true,
-    shortcutName: 'NSV Edit',
+    shortcutName: 'CUKCUK',
   },
 }

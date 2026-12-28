@@ -160,7 +160,7 @@ export function applyInserts(assigned: Assigned[], inserts: PlannedInsert[], t: 
 }
 
 const line = (id: string, text: string): SpecLine => ({ id, text, codes: [], numbers: [], delivery: 'vo' })
-const scene = (id: string, index: number, label: string, lines: SpecLine[]): SpecScene => ({
+export const specScene = (id: string, index: number, label: string, lines: SpecLine[]): SpecScene => ({
   id,
   index,
   label,
@@ -170,6 +170,25 @@ const scene = (id: string, index: number, label: string, lines: SpecLine[]): Spe
   productCodes: [],
   notes: [],
 })
+
+/** các shot của một phần → B-roll của cảnh đó, neo theo giây tính từ đầu cảnh */
+export const shotsOf = (assigned: Assigned[], sec: Assigned['section'], s0: number): EdlBroll[] =>
+  assigned
+    .filter((a) => a.section === sec)
+    .map((a, i) => ({
+      id: `${sec}.b${i + 1}`,
+      src: { mediaId: a.clipId, in: a.in, out: Math.max(a.out, a.in + 0.05) },
+      anchor: { at: 'scene', offset: r3(Math.max(0, a.start - s0)) },
+      dur: Math.max(0.3, r3(a.dur)),
+      motion: a.motion,
+      ...(a.speed < 0.999 ? { speed: a.speed } : {}),
+      ...(a.transition ? { transitionIn: a.transition } : {}),
+      why: a.what.slice(0, 120),
+    }))
+
+/** (0.9.4) màu: giữ gốc (không chỉnh gì) · tự cân an toàn + look nhẹ (≤ 0,3 — look mạnh + tự cân từng làm cháy sáng) */
+export const gradeOf = (color: NewsParams['color'], mood: MusicMood): Grade =>
+  color === 'original' ? { amount: 0, autoBalance: false, matchRef: false } : { look: LOOK[mood].look, amount: Math.min(0.3, LOOK[mood].amount), autoBalance: true, matchRef: false }
 
 export function planNews(inp: NewsPlanInput): NewsPlan {
   const { params: p, timing: t, mood } = inp
@@ -185,7 +204,7 @@ export function planNews(inp: NewsPlanInput): NewsPlan {
     v: 1,
     title: inp.job.name,
     source: 'text',
-    scenes: [scene('hook', 0, 'Hook', [hookLine]), scene('body', 1, 'Thân', bodyLines), ...(t.cta ? [scene('cta', 2, 'CTA', [])] : [])],
+    scenes: [specScene('hook', 0, 'Hook', [hookLine]), specScene('body', 1, 'Thân', bodyLines), ...(t.cta ? [specScene('cta', 2, 'CTA', [])] : [])],
     lint: [],
     interpreted: false,
     hash: createHash('sha1')
@@ -223,19 +242,6 @@ export function planNews(inp: NewsPlanInput): NewsPlan {
   const a1 = inp.assigned ? inp.assigned : noReplay(a0.assigned, inp.clips, { shown: avoid }).assigned
   const assigned = inserts.length ? applyInserts(a1, inserts, t, (m) => warnings.push(m)) : a1
   const fxLevel: FxLevel = inp.fx ?? 'normal'
-  const brollOf = (sec: 'hook' | 'body' | 'cta', s0: number): EdlBroll[] =>
-    assigned
-      .filter((a) => a.section === sec)
-      .map((a, i) => ({
-        id: `${sec}.b${i + 1}`,
-        src: { mediaId: a.clipId, in: a.in, out: Math.max(a.out, a.in + 0.05) },
-        anchor: { at: 'scene', offset: r3(Math.max(0, a.start - s0)) },
-        dur: Math.max(0.3, r3(a.dur)),
-        motion: a.motion,
-        ...(a.speed < 0.999 ? { speed: a.speed } : {}),
-        ...(a.transition ? { transitionIn: a.transition } : {}),
-        why: a.what.slice(0, 120),
-      }))
 
   // ── HOOK ──
   const hookVoiceLen = Math.max(0.3, hookTake.out - hookTake.in)
@@ -270,7 +276,7 @@ export function planNews(inp: NewsPlanInput): NewsPlan {
     lengthSec: r3(t.hook.end - t.hook.start),
     // khung tít / tít chạy chữ đã nói lời hook → không thêm phụ đề
     subtitles: !card && !hookTitle,
-    broll: brollOf('hook', t.hook.start),
+    broll: shotsOf(assigned, 'hook', t.hook.start),
     graphics: hookGraphics,
     fx: [
       { kind: inp.hookSfx ?? 'hit', anchor: { at: 'scene', offset: 0 }, gain: 0.9 },
@@ -337,7 +343,7 @@ export function planNews(inp: NewsPlanInput): NewsPlan {
     vo: bodyTake && inp.body ? [{ id: 'body.v', lineIds: [BODY_LINE], src: { mediaId: inp.body.entry.id, in: bodyTake.in, out: bodyTake.out }, why: 'Voice AI đọc tiếp lời thân' }] : [],
     lengthSec: r3(bodyLen),
     subtitles: (Boolean(bodyTake) || segs.length > 0) && p.subtitles === 'narration',
-    broll: segs.length ? [] : brollOf('body', t.body.start),
+    broll: segs.length ? [] : shotsOf(assigned, 'body', t.body.start),
     graphics: bodyGraphics,
     fx: bodyFx,
     why: segs.length ? 'Thân: giọng của mẫu — các đoạn lời Claude chọn' : p.body.form === 'voice' ? 'Thân: nhạc + voice đọc tiếp' : 'Thân: nhạc theo mood, cắt theo nhịp',
@@ -361,7 +367,7 @@ export function planNews(inp: NewsPlanInput): NewsPlan {
       aroll: [],
       vo: [],
       lengthSec: r3(ctaLen),
-      broll: brollOf('cta', t.cta.start),
+      broll: shotsOf(assigned, 'cta', t.cta.start),
       graphics: ctaText ? [{ id: 'cta.t', graphic: gossip ? { kind: 'punch', line1: ctaText } : { kind: 'cta', text: ctaText }, anchor: { at: 'scene', offset: 0.08 }, dur: r3(Math.max(1, ctaLen - 0.08)), slot: boxAll ? freeSlot : 'middle', fromScript: true }] : [],
       fx,
       why: 'CTA: câu chốt + SFX chốt hạ',
@@ -393,9 +399,6 @@ export function planNews(inp: NewsPlanInput): NewsPlan {
     }
   } else warnings.push('Không có nhạc cho mood này — video chỉ có voice + SFX.')
 
-  // (0.9.4) màu: giữ gốc (không chỉnh gì) · tự cân an toàn + look nhẹ (≤ 0,3 — look mạnh + tự cân từng làm cháy sáng)
-  const grade: Grade =
-    p.color === 'original' ? { amount: 0, autoBalance: false, matchRef: false } : { look: LOOK[mood].look, amount: Math.min(0.3, LOOK[mood].amount), autoBalance: true, matchRef: false }
   const edl: Edl = {
     v: 1,
     by: 'template',
@@ -406,9 +409,9 @@ export function planNews(inp: NewsPlanInput): NewsPlan {
     scenes,
     subtitles: { on: hookScene.subtitles === true || bodyScene.subtitles === true, mode: 'karaoke' },
     ...(music ? { music } : {}),
-    grade,
+    grade: gradeOf(p.color, mood),
     notes: [
-      `Mẫu nhanh · Thời sự · ${gossip ? 'Hóng biến' : 'Bản tin'} · bản ${inp.variant}`,
+      `Thời sự · ${gossip ? 'Hóng biến' : 'Bản tin'} · bản ${inp.variant}`,
       `Mood ${mood}`,
       ...(segs.length ? [`Giọng của mẫu: ${segs.length} đoạn lời`] : []),
       ...(nb ? [`Box tin tức ${nb.span === 'video' ? 'suốt video' : 'ở hook'} (${nb.position})`] : []),

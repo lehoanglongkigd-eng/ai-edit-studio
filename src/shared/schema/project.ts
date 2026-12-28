@@ -608,6 +608,26 @@ export const ProjectSettingsSchema = z.object({
   exportDir: z.string().optional(),
 })
 
+/** (0.17) một nhãn dán trong kho CapCut của người dùng, dán lên hình ở một lúc; chỉ có trong dự án CapCut, bản xem trong app không vẽ */
+export const StickerPlaceSchema = z.object({
+  /** mã trong kho CapCut */
+  id: z.string(),
+  name: z.string(),
+  start: TimeUs,
+  duration: DurationUs,
+  /** tâm hình (0–1 của khung) */
+  x: z.number(),
+  y: z.number(),
+  /** bề ngang hình so với bề ngang khung */
+  width: z.number().positive(),
+  /** độ, chiều kim đồng hồ */
+  rotation: z.number(),
+  flip: z.boolean().optional(),
+  /** chữ nào trong lời khiến app dán nhãn này */
+  why: z.string().optional(),
+})
+export type StickerPlace = z.infer<typeof StickerPlaceSchema>
+
 export const ProjectSchema = z.object({
   schemaVersion: z.string(),
   id: z.string().min(1),
@@ -633,6 +653,7 @@ export const ProjectSchema = z.object({
   fonts: z.array(z.object({ family: z.string(), source: z.literal('google') })).optional(),
   /** (0.10) «mẫu của tôi» đã áp: lúc sang CapCut gắn đúng phông, hiệu ứng chữ, chuyển cảnh; `families` = phông app của chữ đã đổi kiểu */
   capcut: z.object({ style: CapcutStyleSchema, families: z.array(z.string()) }).optional(),
+  stickers: z.array(StickerPlaceSchema).optional(),
 })
 
 export type AspectRatio = z.infer<typeof AspectRatioSchema>

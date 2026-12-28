@@ -1,5 +1,5 @@
 /**
- * DANH MỤC CÔNG CỤ MCP của NSV Edit — tên, mô tả (cho Claude đọc), inputSchema sinh từ zod, cách trình bày kết quả.
+ * DANH MỤC CÔNG CỤ MCP của CUKCUK — tên, mô tả (cho Claude đọc), inputSchema sinh từ zod, cách trình bày kết quả.
  * Không import electron / src/main: file này được bundle vào out/mcp/nsv-mcp.cjs.
  */
 import { existsSync, readFileSync, statSync } from 'node:fs'
@@ -209,13 +209,13 @@ const CreateArgsSchema = TemplateJobSchema.omit({ v: true, origin: true })
 export const TOOLS: ToolDef[] = [
   tool({
     name: 'nsv_status',
-    title: 'Tình trạng NSV Edit',
+    title: 'Tình trạng CUKCUK',
     method: 'status',
     schema: ControlParams.status,
     annotations: { readOnlyHint: true, openWorldHint: false },
     description:
-      'Gọi ĐẦU TIÊN. Tình trạng NSV Edit: phiên bản, đã nối Claude chưa, giọng AI đang dùng (tts.ok = false kèm problem → video sẽ thiếu tiếng đọc: ' +
-      'báo người dùng sửa ở Cài đặt AI hoặc chọn giọng khác qua nsv_list_voices), số bài nhạc theo mood, job đang chạy/chờ, thư mục xuất MP4 mặc định. ' +
+      'Gọi ĐẦU TIÊN. Tình trạng CUKCUK: phiên bản, đã nối Claude chưa, giọng AI đang dùng (tts.ok = false kèm problem → video sẽ thiếu tiếng đọc: ' +
+      'báo người dùng sửa ở Cài đặt → Giọng đọc hoặc chọn giọng khác qua nsv_list_voices), số bài nhạc theo mood, job đang chạy/chờ, thư mục xuất MP4 mặc định. ' +
       'App chưa mở thì cầu nối tự mở nền (nếu đã cài từ trong app).',
     format: (s: ControlStatus) => {
       const head = [
@@ -282,14 +282,14 @@ export const TOOLS: ToolDef[] = [
   }),
   tool({
     name: 'nsv_create_videos',
-    title: 'Dựng video theo mẫu (Thời sự · Kiến thức · Beauty)',
+    title: 'Dựng video (đọc lời, nhạc và chữ, cắt livestream)',
     method: 'createVideos',
     schema: CreateArgsSchema,
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     toParams: (args) => ({ ...args, origin: 'mcp' }),
     docs: {
       name: 'Tên job / tiền tố tên file',
-      sourceFolders: 'Thư mục footage (đường dẫn tuyệt đối)',
+      sourceFolders: 'Thư mục footage, hoặc thẳng một file video (đường dẫn tuyệt đối). Cắt livestream: ghi file livestream',
       count: 'Số video KHÁC NHAU dựng từ cùng source. knowledge / beauty để Claude viết: mỗi video một kịch bản, giọng đọc, tít, nhạc riêng. news, hoặc đã tự ghi lời: đặt template.params.vary = true (từ video 2 Claude viết khác) hay tự ghi template.params.scripts; không đặt thì các video chung lời, chỉ khác cảnh',
       aspect: '9:16 dọc (mặc định, TikTok/Reels/Shorts) hoặc 16:9 ngang',
       styleId: 'Phong cách dựng trong app (bỏ trống = mặc định)',
@@ -325,20 +325,24 @@ export const TOOLS: ToolDef[] = [
       'template.params.scripts': 'Tự ghi lời cho TỪNG video (đặt count = số bài). knowledge / beauty: [{hook, hookTitle?, points: [{title, say}], ending?}]; news: [{hook, headline?, narration}]',
       'template.params.hookTitle': '(knowledge / beauty) Tít mở đầu trên hình; trống = tự viết',
       'template.params.ending': '(knowledge / beauty) Lời kết giọng AI đọc',
-      capcut: '{on: true} = dựng xong tự tạo dự án CapCut để người dùng sửa tiếp (Windows). style = mã trong capcutStyles của nsv_status («mẫu của tôi», học từ dự án CapCut của họ) — khi đó template.id = kind của mẫu',
-      'template.params.textLook': "(knowledge / beauty) Chữ trên hình: 'auto' (mặc định — kiến thức dùng hộp) | 'box' tít trong hộp trắng viền đen, phụ đề đỏ viền trắng như Mẫu nhanh | 'slim' tít trắng gọn | 'sample' đúng phông, màu của mẫu đã học",
+      capcut: '{on: true} = dựng xong tự tạo dự án CapCut để người dùng sửa tiếp (Windows). style = mã trong capcutStyles của nsv_status («mẫu của tôi», học từ clip mẫu họ gửi) — khi đó template.id = kind và template.params.form = form của mẫu',
+      sfx: 'Tiếng động: auto (mặc định, theo mẫu đã học và lời) | more nhiều hơn | less ít hơn | off không có',
+      stickers: 'true = thêm nhãn dán trong kho CapCut trên máy, chỉ đặt ở chỗ hợp lời (chỉ thấy trong dự án CapCut, không có trong MP4)',
+      cover: 'true = mỗi video thêm một ảnh bìa dọc 1080×1920 (khung hình mạnh nhất kèm tít), lưu cạnh dự án; đường dẫn ở thumbnailFile của nsv_job_status',
+      'template.params.form': "(knowledge / beauty) 'voice' (mặc định) giọng AI đọc | 'text' chỉ nhạc và chữ trên hình, không giọng đọc (hợp clip beauty quay đẹp) | 'live' cắt các đoạn nói thật trong video dài như livestream: app nghe hết rồi Claude trong app chọn đoạn, mỗi video một đoạn khác nhau; topic = muốn lấy đoạn nói về gì. Cần speech = true ở nsv_status",
+      'template.params.textLook': "(knowledge / beauty) Chữ trên hình: 'auto' (mặc định — kiến thức dùng hộp) | 'box' tít trong hộp trắng viền đen, phụ đề đỏ viền trắng | 'slim' tít trắng gọn | 'sample' đúng phông, màu của mẫu đã học",
       'template.params.transitions': '(knowledge / beauty) true (mặc định) — chuyển cảnh khi sang ý mới; đưa sang CapCut thành chuyển cảnh trong kho CapCut trên máy',
       'template.params.illustrate': "(knowledge / beauty) Ảnh AI minh hoạ: 'off' (mặc định) | 'missing' ý thiếu cảnh | 'each' mỗi ý một ảnh — TỐN PHÍ, chỉ đặt khi người dùng nói rõ",
       'template.params.missing': "(knowledge / beauty) Ý không có cảnh khớp: 'card' (mặc định, miễn phí: app vẽ thẻ chữ, thiếu từ hai ý thì lấy cảnh gần nhất) | 'reuse' luôn lấy cảnh gần nhất | 'ai' tạo cảnh AI — TỐN PHÍ, chỉ đặt khi người dùng nói rõ",
     },
     description:
       'Dựng video từ thư mục source rồi TỰ XUẤT MP4. Trả jobId ngay; theo dõi bằng nsv_job_status.\n' +
-      '■ template.id "knowledge" (chia sẻ kiến thức) | "beauty" (làm đẹp): params {topic, facts?, points?, durationSec?} — app viết kịch bản, ghép cảnh từng ý.\n' +
+      '■ template.id "knowledge" (chia sẻ kiến thức) | "beauty" (làm đẹp): params {topic, facts?, points?, durationSec?} — app viết kịch bản, ghép cảnh; form "text" chỉ nhạc và chữ, "live" cắt đoạn hay trong livestream.\n' +
       '■ template.id "news" (Thời sự), params:\n' +
       '• hook.text: câu mở đầu giọng AI đọc, 1–2 câu giật ≤ 25 từ. hook.card {kicker, headline?, fromHook?} trống thì Claude trong app viết. hook.clip: cảnh mở đầu (auto | file).\n' +
       "• body: {form:'speech'} giữ lời nói thật (cần whisper; durationSec = mục tiêu) | {form:'music'} chỉ nhạc, BẮT BUỘC durationSec | {form:'voice', narration} | {form:'voice', ai:true} app tự viết lời thân.\n" +
       '• mood: auto (Claude chọn nhạc theo hook) | dramatic|news|happy|review|daily|calm|epic.\n' +
-      '• newsbox {on:true} = box tin tức cố định. notes = ghi chú của người dùng, chuyển NGUYÊN VĂN (chỉ khi ghi chú yêu cầu chèn cảnh app mới tạo cảnh AI).\n' +
+      '• newsbox {on:true} = box tin tức cố định. notes = ghi chú của người dùng, chuyển NGUYÊN VĂN.\n' +
       "• texts {on, lines} chỉ khi người dùng đưa chữ. cta {on, text ≤ 80, sfx}.\n" +
       'count = số video khác nhau. Mỗi video một hook → nhiều job cùng batch. VD: {"sourceFolders":["/Users/a/Footage"],"count":2,"template":{"id":"news","params":{"hook":{"text":"…"},"body":{"form":"speech"},"durationSec":30}}}',
     format: (r: CreateResult) => [
@@ -398,14 +402,14 @@ export const TOOLS: ToolDef[] = [
   }),
   tool({
     name: 'nsv_open_project',
-    title: 'Mở dự án trong app',
+    title: 'Đưa dự án sang CapCut',
     method: 'openProject',
     schema: ControlParams.openProject,
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     docs: { file: 'projectFile từ nsv_job_status (đường dẫn tuyệt đối)' },
     description:
-      'Mở một file dự án (projectFile trong nsv_job_status) trong cửa sổ NSV Edit để người dùng chỉnh tay trên timeline hoặc «Sửa bằng lời». Chỉ gọi khi người dùng muốn xem/chỉnh trong app.',
-    format: (r: { ok: boolean }) => [text(r.ok ? 'Đã mở dự án trong NSV Edit.' : 'Không mở được dự án.')],
+      'Tạo dự án CapCut từ một file dự án (projectFile trong nsv_job_status) để người dùng sửa tiếp trong CapCut. Chỉ gọi khi job đó chưa đưa sang CapCut (variants[].capcut trống) và người dùng muốn sửa.',
+    format: (r: { ok: boolean }) => [text(r.ok ? 'CUKCUK đang đưa dự án sang CapCut.' : 'Không mở được dự án.')],
   }),
 ]
 
@@ -421,14 +425,15 @@ export function toolList(): McpTool[] {
 
 /** hướng dẫn gửi kèm initialize — Claude đọc một lần khi kết nối */
 export const SERVER_INSTRUCTIONS = [
-  'NSV Edit là app dựng video tự động trên máy người dùng. Khi được nhờ «edit/dựng N clip (kiểu thời sự…) từ thư mục X»:',
+  'CUKCUK là app dựng video tự động trên máy người dùng. Khi được nhờ «edit/dựng N clip (kiểu thời sự…) từ thư mục X»:',
   '1. nsv_status — kiểm tra app, giọng AI (tts.ok), kho nhạc. Giọng lỗi → báo người dùng.',
   '2. nsv_scan_source với thư mục đó — đọc danh sách file và XEM ảnh contact sheet để hiểu footage. Footage có người nói → thêm withSpeech: true để đọc lời trong clip.',
   '3. Tự viết nội dung tiếng Việt khớp footage: hook mở đầu thật giật (1–2 câu, kiểu kênh hóng biến / săn sao), câu CTA chốt. Không bịa chi tiết không có.',
   '4. nsv_create_videos (template news): có người nói → body.form "speech" (Claude trong app chọn đoạn lời hay, viết tít); không → "music". Để mood "auto" (Claude trong app chọn nhạc theo hook). count = số clip người dùng muốn; muốn mỗi clip một lời hook khác thì gọi nhiều job (count 1) cùng batch {id, name, total, index} để các video không trùng cảnh / lời / nhạc. Tít dài quá khung thì app tự rút gọn.',
   '   Video chia sẻ kiến thức / mẹo → template "knowledge"; làm đẹp, tóc, da → "beauty": gửi topic + facts (chỉ thông tin người dùng đưa hoặc thấy trên footage), để app viết ý; hoặc tự viết hook + points. missing "ai" tốn phí → chỉ khi người dùng đồng ý.',
+  '   Clip quay đẹp chỉ cần nhạc và chữ → params.form "text". Lấy nội dung từ livestream → sourceFolders là file livestream, params.form "live", topic = muốn lấy đoạn nói về gì; nghe lần đầu mất khoảng một phần ba độ dài livestream, báo trước cho người dùng.',
   '   Người dùng có ghi chú dựng (nhịp, hiệu ứng, thiếu cảnh…) → đưa nguyên văn vào params.notes; muốn box tin tức cố định → params.newsbox {on:true}; chỉ định cảnh mở đầu → hook.clip {mode:"file", path}.',
   '5. nsv_job_status với waitSec 45, lặp lại tới khi done/error — không cần hỏi lại người dùng giữa chừng.',
-  '6. Báo đường dẫn từng file MP4 (+ cảnh báo). Người dùng muốn chỉnh tay → nsv_open_project.',
+  '6. Báo đường dẫn từng file MP4 (+ cảnh báo). Người dùng muốn sửa tiếp trong CapCut → đặt capcut {on:true} ngay khi tạo, hoặc nsv_open_project.',
   'Mọi đường dẫn là đường dẫn tuyệt đối trên máy người dùng.',
 ].join('\n')

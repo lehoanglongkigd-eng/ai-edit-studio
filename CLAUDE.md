@@ -1,10 +1,11 @@
-# NSV Edit (AI Edit Studio): ghi chú cho Claude
+# CUKCUK (AI Edit Studio, tên cũ NSV Edit): ghi chú cho Claude
 
 Claude Code tự đọc file này mỗi khi mở dự án, trên Mac hay Windows. Nó gom những điều đã thống nhất với chủ dự án qua phiên chat «APP NSV» trên Mac (01–13/12/2026). Bản chữ đầy đủ của phiên đó: `NSV-Edit-doan-chat-APP-NSV.md`, file này không nằm trong repo; chủ dự án tự chép sang máy.
 
 ## Dự án
 
-- App desktop dựng video tự động bằng AI, giao diện kiểu CapCut. AI dựng xong, người dùng chỉnh tiếp trên timeline. Chạy trên macOS (arm64, x64) và Windows x64.
+- App desktop ra lệnh cho CapCut dựng video. App là «đầu não»: đọc source, học clip mẫu, viết lời, chọn cảnh, giọng, nhạc, tiếng động; CapCut là nơi dựng và chỉnh tay. Windows x64 đưa sang CapCut; macOS (arm64, x64) chỉ xuất MP4.
+- Từ 0.17 (28/12/2026) giao diện chỉ còn ba tấm «Source + Mẫu = Video», tông đỏ burgundy và trắng kem. Chủ dự án muốn tinh gọn, ai cũng dùng được: đừng thêm lại timeline, mục «Đã dựng» hay «Công cụ khác».
 - Công nghệ: Electron + TypeScript + React + Zustand + Immer + zod. Build bằng electron-vite, đóng gói bằng electron-builder 26, test bằng vitest.
 - Repo GitHub công khai: `lehoanglongkigd-eng/ai-edit-studio`, nhánh `main`.
 - Tài liệu (đọc khi cần):
@@ -12,17 +13,19 @@ Claude Code tự đọc file này mỗi khi mở dự án, trên Mac hay Windows
   - `docs/RELEASE.md`: phát hành và cập nhật.
   - `docs/TIMELINE_SCHEMA.md`: schema dự án.
   - `docs/ROADMAP.md`.
-  - `docs/QUY-TRINH-NSV.md`: cây thư mục dự án chuẩn NSV.
+  - `docs/QUY-TRINH-NSV.md`: cách dùng app, viết cho người dùng.
   - `CHANGELOG.md`: lịch sử từng bản, mới nhất ở trên.
 - Bố cục mã:
   - `src/main`: tiến trình Electron chính.
     - `render/`: `exporter.ts` xuất video, `graph.ts` dựng filter FFmpeg, `hw.ts` tăng tốc phần cứng.
-    - `templates/`: Mẫu nhanh (`runner.ts`, `news/plan.ts`, `grid.ts`, `editor.ts`).
-    - `brain/` và `ai/`: dựng AI, Director, Montage.
-    - `sample/`: Edit theo mẫu.
+    - `templates/`: hàng đợi dựng (`runner.ts`, `service.ts`), Thời sự (`news/plan.ts`, `grid.ts`, `editor.ts`), nghe lời nói (`listen.ts`), thông báo góc màn hình (`notice.ts`).
+      - `points/` là Kiến thức, Beauty và mẫu của người dùng: `script.ts` + `plan.ts` cho video đọc lời, `text.ts` nhạc và chữ, `live-cut.ts` + `live.ts` cắt livestream, `moments.ts` + `sounds.ts` chọn chỗ và loại tiếng động.
+    - `capcut/`: ghi dự án CapCut, kho nhạc, hiệu ứng và nhãn dán CapCut trên máy, học mẫu từ clip (`host.ts`, `from-sample.ts`), bộ tự bấm giọng (`auto-voice.ts`, `robot.ps1`).
+    - `phone/`: trang ra lệnh trên điện thoại (`page.html`, `host.ts`, `server.ts`), mặc định tắt.
+    - `brain/`, `ai/`, `sample/`: đọc hiểu source, gọi Claude và các dịch vụ AI. Còn vài luồng dựng cũ (Director, Montage, Edit theo mẫu) không có cửa vào trên giao diện nữa.
     - `updater*.ts`: tự cập nhật.
-  - `src/renderer`: giao diện React (`App.tsx`, `components/…`, `store/editor.ts`).
-  - `src/shared`: schema zod (`schema/project.ts`, `templates/job.ts`, …) và hàm dùng chung.
+  - `src/renderer`: giao diện React. Màn duy nhất nằm ở `components/home/` (`SourceSheet`, `SampleSheet`, `VideoSheet`, lúc dựng là `JobSheet`; màu ở `home.css`), Cài đặt ở `components/settings/`.
+  - `src/shared`: schema zod (`schema/project.ts`, `templates/job.ts`, …) và hàm dùng chung. Máy tính và điện thoại cùng lấy chữ từ `templates/progress.ts`, `templates/say.ts`, lệnh ra từ `command.ts`, tên app từ `app.ts`.
   - `src/mcp`: MCP server `nsv-edit`, để Claude Desktop ra lệnh dựng video.
   - `tests/`: toàn bộ test vitest.
 
@@ -32,7 +35,7 @@ Claude Code tự đọc file này mỗi khi mở dự án, trên Mac hay Windows
 |---|---|
 | Cài thư viện (máy mới) | `npm install` |
 | Kiểm tra kiểu | `npm run typecheck` |
-| Chạy toàn bộ test | `node node_modules/vitest/vitest.mjs run` (khoảng 870 test, khoảng 25 s) |
+| Chạy toàn bộ test | `node node_modules/vitest/vitest.mjs run` (khoảng 1.240 test; chia `--shard=1/4` … `4/4` chạy cùng lúc thì chưa tới 1 phút) |
 | Chạy app khi phát triển | `npm run dev` |
 | Xem giao diện bằng trình duyệt (dữ liệu giả) | `node node_modules/vite/bin/vite.js --config vite.web.config.mts --port 5199 --strictPort` |
 | Sửa schema dự án xong | `npm run schema` (sinh lại `schemas/*.json`) |
@@ -89,6 +92,8 @@ Claude Code tự đọc file này mỗi khi mở dự án, trên Mac hay Windows
   - Mỗi khúc tự nhớ lần dựng có dùng GPU không. Lỗi NVENC/D3D11VA thì khúc nào cũng làm lại bằng phần mềm. Đã sửa ở 0.9.8.
 - **`assignClips` (grid.ts) sửa thẳng vào map `used` được truyền vào.** Muốn so sánh trước và sau thì phải chụp lại bản sao trước khi gọi.
 - **Mô tả tool MCP trong `src/mcp/tools.ts` phải ≤ 1200 ký tự.** Có test kiểm tra trong `tests/mcp-bridge.test.ts`.
+- **Đổi tên app thì giữ nguyên các chỗ sau**, kẻo máy đang dùng mất cài đặt hoặc không cập nhật được: `appId`, `productName` «AI Edit Studio» (thư mục dữ liệu), tên bộ cài `AI-Edit-Studio-*`, `NSV Edit.exe`, mã MCP `nsv-edit`, `%LOCALAPPDATA%\NSV Edit\whisper`.
+- **Lệnh cũ trên đĩa thiếu trường mới.** `job.json` được đọc thẳng, không qua zod, nên mọi trường thêm sau phải có giá trị thay thế (vd `formOfJob`). Đã làm trang điện thoại lỗi lúc làm 0.17.
 - **Mac: app chạy thẳng từ .dmg bị macOS «dời chỗ» (AppTranslocation).** Updater đọc `/sbin/mount` (`updater.ts`) và dò ra đường dẫn gốc (`translocationOrigin` trong `updater-core.ts`).
 - **Chỉ có trên Mac:**
   - OCR Apple Vision (`src/main/media/eye.ts`, `npm run build:vision`).
@@ -96,11 +101,8 @@ Claude Code tự đọc file này mỗi khi mở dự án, trên Mac hay Windows
   - Trên Windows các phần này tự lùi về cách khác; test nào cần chúng thì tự bỏ qua.
 - **Dữ liệu của app không nằm trong repo:** cài đặt, khoá API, thư viện nhạc, job, giọng AI đã tạo. Nó nằm trong thư mục dữ liệu app trên từng máy. Sang máy mới, người dùng tự nhập lại khoá trong Cài đặt.
 
-## Trạng thái (13/12/2026)
+## Trạng thái (28/12/2026)
 
-- Bản mới nhất là **0.9.8**, đã phát hành. Nội dung:
-  - Windows xuất đủ giọng hook.
-  - GPU lỗi thì tự chuyển sang mã hoá phần mềm.
-  - Có ô «Tên video + Lưu vào» ở đầu các luồng dựng.
-- Đang chờ chủ dự án thử trên Windows: mở lại dự án Mẫu nhanh rồi Xuất. Video phải có giọng hook ở đầu và tiếng dài bằng hình.
-- Kế hoạch 0.9 (trang chủ 2 lối vào, Seedance + OpenAI ảnh, Edit theo mẫu chép y chang, Mẫu nhanh nâng cấp, thumbnail) đã làm qua các bản 0.9.0 → 0.9.8; chi tiết trong `CHANGELOG.md`.
+- Bản đã phát hành trên GitHub: **0.17.0** (tên CUKCUK, giao diện ba tấm, nhạc và chữ, cắt livestream, nhãn dán, ảnh bìa). Bản 0.16.0 chỉ dùng thử trên một máy, không phát hành: các máy khác đi thẳng từ 0.15.0 lên 0.17.0.
+- Mã nguồn đầy đủ của 0.16.0 (còn timeline và các công cụ cũ): `release/0.16.0/ma-nguon-0.16.0.zip`, chỉ có trên máy của chủ dự án.
+- Chưa thử trên CapCut thật ở 0.17: nhãn dán, ảnh bìa, cắt livestream, cách bấm giọng mới. Chưa thử với Claude thật: học mẫu, chọn đoạn livestream, chọn khung làm ảnh bìa.

@@ -1,18 +1,17 @@
 /**
- * Mục lục hộp Cài đặt (kiểu CapCut): 5 mục ở cột trái, mỗi mục gồm các khối; ô «Tìm cài đặt…» lọc khối theo tên + từ khoá
+ * Mục lục hộp Cài đặt: 4 mục ở cột trái, mỗi mục gồm các khối; ô «Tìm cài đặt…» lọc khối theo tên + từ khoá
  * (không dấu, gõ «giong doc» vẫn ra «Giọng đọc»). Thuần — dùng chung cho giao diện và test.
  */
 import type { AppSettings, SecretName } from './schema/settings'
 import { normalizeVi } from './text-vi'
 
-export type SettingsTab = 'ai' | 'voice' | 'media' | 'performance' | 'general'
+export type SettingsTab = 'ai' | 'voice' | 'media' | 'general'
 
 export const SETTINGS_TABS: { id: SettingsTab; label: string; hint: string }[] = [
-  { id: 'ai', label: 'Cài đặt AI', hint: 'Claude, AI thị giác, nhận lời nói, bộ não' },
-  { id: 'voice', label: 'Giọng đọc', hint: 'Giọng AI, tách giọng khỏi nhạc' },
-  { id: 'media', label: 'Nguồn media & nhạc', hint: 'Stock, AI tạo hình, kho nhạc' },
-  { id: 'performance', label: 'Hiệu năng', hint: 'Proxy, GPU, FFmpeg, bộ nhớ đệm, tự lưu' },
-  { id: 'general', label: 'Chung', hint: 'Thư mục, kết nối Claude, cập nhật' },
+  { id: 'ai', label: 'AI', hint: 'Claude, xem hình, nghe lời nói' },
+  { id: 'voice', label: 'Giọng đọc', hint: 'Giọng AI để đọc lời' },
+  { id: 'media', label: 'Ảnh và nhạc', hint: 'Ảnh AI, kho hình miễn phí, kho nhạc' },
+  { id: 'general', label: 'Chung', hint: 'Nơi lưu, cập nhật, ra lệnh từ Claude, dọn dung lượng' },
 ]
 
 export type SettingsBlockId =
@@ -21,17 +20,10 @@ export type SettingsBlockId =
   | 'director'
   | 'vision'
   | 'asr'
-  | 'brain'
   | 'tts'
-  | 'isolate'
   | 'footage'
   | 'music'
-  | 'audd'
-  | 'proxy'
-  | 'render'
-  | 'ffmpeg'
   | 'cache'
-  | 'autosave'
   | 'folders'
   | 'mcp'
   | 'updates'
@@ -45,25 +37,18 @@ export interface SettingsBlock {
 }
 
 export const SETTINGS_BLOCKS: SettingsBlock[] = [
-  { id: 'health', tab: 'ai', title: 'Tình trạng & liên kết AI', keywords: 'kiểm tra kết nối hoạt động lỗi hỏng liên kết nối tình trạng test' },
-  { id: 'llm', tab: 'ai', title: 'Claude / LLM — đọc hiểu kịch bản, chọn hình', keywords: 'claude anthropic api key llm ollama lm studio openai model suy luận' },
-  { id: 'director', tab: 'ai', title: 'Claude đạo diễn — chi phí & độ sâu', keywords: 'chi phí usd tiền giới hạn trần đạo diễn suy nghĩ effort shot haiku' },
-  { id: 'vision', tab: 'ai', title: 'AI thị giác — xem nội dung media để khớp hình', keywords: 'vision nhìn hình ảnh mắt qwen llava' },
-  { id: 'asr', tab: 'ai', title: 'Nhận lời nói (ASR) — nghe lời trong clip, căn chữ', keywords: 'whisper whisper.cpp nhận dạng giọng nói asr phụ đề lời speech transcribe' },
-  { id: 'brain', tab: 'ai', title: 'Bộ não Kiểu Edit', keywords: 'tự học học kiểu edit phiên bản' },
-  { id: 'tts', tab: 'voice', title: 'Giọng đọc AI (TTS)', keywords: 'tts giọng vbee fpt viettel elevenlabs giọng máy openai đọc thử nghe thử token app id' },
-  { id: 'isolate', tab: 'voice', title: 'Xử lý giọng thu sẵn / tách từ video', keywords: 'tách giọng nhạc nền demucs audio-separator lọc ồn' },
-  { id: 'footage', tab: 'media', title: 'Nguồn footage tự động', keywords: 'pexels pixabay stock comfyui replicate seedance byteplus modelark bytedance video ai tạo ảnh openai gpt-image wan kling veo lệnh script' },
-  { id: 'music', tab: 'media', title: 'Kho nhạc theo mood', keywords: 'nhạc music mood thư mục nhạc openverse quét bài hát' },
-  { id: 'audd', tab: 'media', title: 'Nhận diện bài hát (AudD)', keywords: 'audd bản quyền nhận diện bài hát copyright' },
-  { id: 'proxy', tab: 'performance', title: 'Xem trước mượt (proxy)', keywords: 'proxy xem trước 4k hevc prores lag giật tua' },
-  { id: 'render', tab: 'performance', title: 'Xuất video', keywords: 'gpu phần cứng tăng tốc xuất render encode' },
-  { id: 'ffmpeg', tab: 'performance', title: 'FFmpeg', keywords: 'ffmpeg ffprobe đường dẫn' },
-  { id: 'cache', tab: 'performance', title: 'Bộ nhớ đệm', keywords: 'cache bộ nhớ đệm dung lượng dọn xoá ổ đĩa' },
-  { id: 'autosave', tab: 'performance', title: 'Tự lưu', keywords: 'tự lưu autosave khôi phục' },
-  { id: 'folders', tab: 'general', title: 'Thư mục', keywords: 'thư mục dự án lưu xuất mẫu nhanh movies đường dẫn' },
-  { id: 'mcp', tab: 'general', title: 'Kết nối Claude (MCP) — ra lệnh dựng video từ Claude', keywords: 'mcp claude desktop claude code điều khiển cổng' },
-  { id: 'updates', tab: 'general', title: 'Cập nhật ứng dụng', keywords: 'cập nhật update phiên bản nhật ký log' },
+  { id: 'health', tab: 'ai', title: 'Kiểm tra kết nối', keywords: 'kiểm tra kết nối hoạt động lỗi hỏng liên kết nối tình trạng test' },
+  { id: 'llm', tab: 'ai', title: 'AI viết kịch bản, chọn cảnh', keywords: 'claude anthropic api key llm ollama lm studio openai model suy luận' },
+  { id: 'director', tab: 'ai', title: 'Chi phí Claude mỗi lượt', keywords: 'chi phí usd tiền giới hạn trần đạo diễn suy nghĩ effort shot haiku' },
+  { id: 'vision', tab: 'ai', title: 'Xem hình trong source', keywords: 'thị giác vision nhìn hình ảnh mắt qwen llava' },
+  { id: 'asr', tab: 'ai', title: 'Nghe lời nói trong clip', keywords: 'livestream nhận lời nói căn chữ whisper whisper.cpp nhận dạng giọng nói asr phụ đề lời speech transcribe' },
+  { id: 'tts', tab: 'voice', title: 'Giọng đọc ngoài CapCut', keywords: 'tts giọng vbee fpt viettel elevenlabs giọng máy openai đọc thử nghe thử token app id' },
+  { id: 'footage', tab: 'media', title: 'Ảnh AI, video AI, kho hình miễn phí', keywords: 'nguồn footage pexels pixabay stock comfyui replicate seedance byteplus modelark bytedance video ai tạo ảnh openai gpt-image wan kling veo lệnh script' },
+  { id: 'music', tab: 'media', title: 'Kho nhạc', keywords: 'nhạc music mood thư mục nhạc openverse quét bài hát' },
+  { id: 'folders', tab: 'general', title: 'Nơi lưu', keywords: 'thư mục lưu xuất kịch bản ảnh bìa đường dẫn' },
+  { id: 'mcp', tab: 'general', title: 'Ra lệnh từ Claude', keywords: 'mcp kết nối claude desktop claude code điều khiển cổng' },
+  { id: 'updates', tab: 'general', title: 'Cập nhật', keywords: 'cập nhật ứng dụng update phiên bản nhật ký log' },
+  { id: 'cache', tab: 'general', title: 'Dọn dung lượng', keywords: 'cache bộ nhớ đệm dung lượng dọn xoá ổ đĩa' },
 ]
 
 export const blocksOf = (tab: SettingsTab): SettingsBlock[] => SETTINGS_BLOCKS.filter((b) => b.tab === tab)
@@ -86,20 +71,17 @@ export function searchSettings(query: string): Set<SettingsBlockId> | null {
 export const TAB_SECRETS: Record<SettingsTab, SecretName[]> = {
   ai: ['anthropic', 'llm', 'vision', 'asr'],
   voice: ['tts', 'fpt', 'elevenlabs', 'vbee', 'vbeeApp', 'viettel'],
-  media: ['pexels', 'pixabay', 'replicate', 'image', 'audd'],
-  performance: [],
+  media: ['pexels', 'pixabay', 'replicate', 'seedance', 'image'],
   general: [],
 }
 export function tabSlice(tab: SettingsTab, s: AppSettings): unknown {
   switch (tab) {
     case 'ai':
-      return [s.providers.llm, s.director, s.providers.vision, s.providers.asr, s.brain]
+      return [s.providers.llm, s.director, s.providers.vision, s.providers.asr]
     case 'voice':
       return [s.providers.tts, s.voice]
     case 'media':
       return [s.providers.footage, s.musicLibrary]
-    case 'performance':
-      return [s.preview, s.render, s.ffmpegPath, s.general]
     case 'general':
       return [s.projectsDir, s.templates, s.updates]
   }
@@ -116,7 +98,3 @@ export function dirtyTabs(saved: AppSettings, draft: AppSettings, secrets: Parti
   }
   return out
 }
-
-/** Mặc định / giới hạn của «Tự lưu mỗi N giây» */
-export const AUTOSAVE_DEFAULT_SEC = 20
-export const autosaveMs = (sec: number | undefined): number => Math.round(Math.min(300, Math.max(5, sec ?? AUTOSAVE_DEFAULT_SEC)) * 1000)

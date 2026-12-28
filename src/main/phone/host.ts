@@ -4,27 +4,34 @@ import { readdir, readFile, realpath, stat, writeFile } from 'node:fs/promises'
 import { hostname, networkInterfaces } from 'node:os'
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { app, ipcMain } from 'electron'
-import { aiFootageSources } from '@shared/ai-sources'
-import { styleSummary, type CapcutStyle } from '@shared/capcut-style'
-import { buildCommand, commandProblems, COUNTS, emptyCommand, needsClaude, SECS, sizeOf, takesFrom, targetOf, varietyHint, varietyOf, vibeHints, type CommandDraft, type CommandTarget } from '@shared/command'
+import { aiFootageSources, aiImageSource, canHear } from '@shared/ai-sources'
+import { LEARN_LINK, styleLine, type CapcutStyle } from '@shared/capcut-style'
+import { buildCommand, commandGaps, commandMinutes, COUNTS, coverOf, draftOfJob, draftTitle, emptyCommand, FROM_CAPCUT, needsClaude, roughDraft, secsOf, sizeOf, takesFrom, targetOf, varietyOf, varietyText, vibeHints, voiceCost, type CommandDraft, type CommandTarget, type CoverLook } from '@shared/command'
 import { MOODS } from '@shared/music-mood'
 import { IPC } from '@shared/ipc'
-import type { PhoneCheck, PhoneCommand, PhoneFolder, PhoneInfo, PhoneJob, PhoneOptions } from '@shared/phone'
+import { PhoneCommandSchema, type PhoneCheck, type PhoneCommand, type PhoneFolder, type PhoneInfo, type PhoneJob, type PhoneLesson, type PhoneOptions, type PhoneSource } from '@shared/phone'
 import type { PublicSettings, TtsProvider } from '@shared/schema/settings'
-import type { JobState, TemplateJobInput } from '@shared/templates/job'
+import { FORM_LABEL, type VideoForm } from '@shared/templates/form'
+import { AI_IMAGE_MAX, formOfJob, type JobState, type TemplateJobInput } from '@shared/templates/job'
 import { notesAskForScenes } from '@shared/templates/notes'
+import { jobHead, jobTitle, lengthText, needFar, reviewNotes, stepAt, stepNames, videoAt, videoPart, videoShort, videoTitle } from '@shared/templates/progress'
+import { jobShot, planFiles, scriptAt, spread, type Shot, type SourceFile } from '@shared/templates/shots'
+import { FACTS_SAY, FORM_SAY, IMAGE_NAME, LOOK_NAME, NEWS_SAY, READY, SFX_NAME } from '@shared/templates/say'
 import { TOPIC_CHOICES } from '@shared/templates/takes'
-import { defaultTts, VBEE_VOICES } from '@shared/tts-voices'
-import { capcutStyles } from '../capcut/host'
+import { defaultTts, ttsLabel, VBEE_VOICES } from '@shared/tts-voices'
+import { capcutLibrary, capcutStyles } from '../capcut/host'
 import { renameRetry } from '../fs-retry'
 import { kindFromExt } from '../media/probe'
 import { paths, publicSettings } from '../store'
+import { phoneAssets } from './assets'
 import page from './page.html?raw'
 import { lanAddresses, lanName, PhoneError, startPhoneServer, tailnetAddress, type PhoneHandlers, type PhoneServer } from './server'
 
 const FIRST_PORT = 8790
 const MAX_ACTIVE = 10
 const MAX_FOLDERS = 300
+/** số hình trong tấm Source trên điện thoại */
+const TILES = 4
 
 interface PhoneFile {
   on: boolean
@@ -32,10 +39,23 @@ interface PhoneFile {
   port: number
   folders: string[]
 }
+interface SourceLook {
+  video: number
+  image: number
+  files: SourceFile[]
+}
 export interface PhoneDeps {
   submit(job: TemplateJobInput): Promise<JobState>
   list(limit: number): Promise<JobState[]>
   cancel(id: string): Promise<boolean>
+  /** (0.16) «Cho app bấm lại» */
+  retryVoice(id: string): Promise<boolean>
+  /** (0.16) clip và ảnh trong một thư mục source, kể cả thư mục con */
+  scan(folder: string): Promise<SourceLook>
+  /** (0.16) ảnh nhỏ (JPEG) chụp từ clip; null = không chụp được */
+  picture(shot: { path: string; sec?: number }, width: number): Promise<Buffer | null>
+  /** (0.16) học mẫu từ link; bỏ trống = bản này không học được */
+  learn?: { ready(): Promise<boolean>; run(link: string, say: (progress: number, message: string) => void): Promise<{ id: string; name: string }> }
   log?(m: string): void
 }
 
@@ -72,6 +92,8 @@ export const folderId = (root: string, path = root): string => {
   return rel ? `${rootKey(root)}.${Buffer.from(rel).toString('base64url')}` : rootKey(root)
 }
 const isDir = (p: string): Promise<boolean> => stat(p).then((s) => s.isDirectory(), () => false)
+/** source = một thư mục, hoặc (0.17) đúng một file video khi cắt livestream */
+const isSource = (p: string): Promise<boolean> => stat(p).then((s) => s.isDirectory() || (s.isFile() && kindFromExt(p) === 'video'), () => false)
 /** tên kèm thư mục cha, vì nhiều bộ source cùng tên «Gốc» */
 const shortName = (p: string): string => [basename(dirname(p)), basename(p)].filter(Boolean).join(' › ') || p
 
@@ -80,21 +102,21 @@ export async function phoneRoots(allowed: string[], used: string[]): Promise<{ i
   const roots = [...new Set(allowed)]
   const recent = [...new Set(used)].filter((p) => isAbsolute(p) && !roots.includes(p)).slice(0, 8)
   const all = [...recent.map((path) => ({ path, recent: true })), ...roots.map((path) => ({ path, recent: false }))]
-  const ok = await Promise.all(all.map((x) => isDir(x.path)))
+  const ok = await Promise.all(all.map((x) => isSource(x.path)))
   return all.filter((_, i) => ok[i]).map((x) => ({ ...x, id: folderId(x.path), name: x.recent ? shortName(x.path) : basename(x.path) || x.path }))
 }
 
-/** mã → đường dẫn thật; ra ngoài thư mục gốc (kể cả qua lối tắt) thì không nhận */
-export async function folderPath(roots: { id: string; path: string }[], id: string): Promise<{ root: string; path: string } | null> {
+const inside = (base: string, p: string): boolean => {
+  const r = relative(base, p)
+  return !isAbsolute(r) && r.split(/[\\/]/)[0] !== '..'
+}
+/** mã → đường dẫn thật; ra ngoài thư mục gốc (kể cả qua lối tắt) thì không nhận. `clip` = một file video cũng được */
+export async function folderPath(roots: { id: string; path: string }[], id: string, clip = false): Promise<{ root: string; path: string } | null> {
   const [key, rel = ''] = id.split('.')
   const root = roots.find((r) => r.id === key)?.path
   if (!root) return null
   const path = resolve(root, Buffer.from(rel, 'base64url').toString('utf8'))
-  const inside = (base: string, p: string): boolean => {
-    const r = relative(base, p)
-    return !isAbsolute(r) && r.split(/[\\/]/)[0] !== '..'
-  }
-  if (!inside(root, path) || !(await isDir(path))) return null
+  if (!inside(root, path) || !(await (clip ? isSource : isDir)(path))) return null
   const [a, b] = await Promise.all([realpath(root), realpath(path)]).catch(() => [])
   return a && b && inside(a, b) ? { root, path } : null
 }
@@ -110,32 +132,78 @@ const roots = async (): Promise<Awaited<ReturnType<typeof phoneRoots>>> => {
 async function openPhoneFolder(id: string): Promise<PhoneFolder> {
   const from = await roots()
   const at = await folderPath(from, id)
-  if (!at) throw new PhoneError('Không còn thấy thư mục này trên PC.')
+  if (!at) throw new PhoneError('Không còn thấy thư mục này trên máy tính.')
   const list = await readdir(at.path, { withFileTypes: true }).catch(() => {
-    throw new PhoneError('PC không mở được thư mục này.')
+    throw new PhoneError('Máy tính không mở được thư mục này.')
   })
   const dirs = list.filter((e) => e.isDirectory() && !/^[.$]/.test(e.name)).slice(0, 2000)
-  const dated = await Promise.all(dirs.map(async (e) => ({ name: e.name, path: join(at.path, e.name), at: await stat(join(at.path, e.name)).then((s) => s.mtimeMs, () => 0) })))
-  const count = (kind: string): number => list.filter((e) => e.isFile() && !e.name.startsWith('.') && kindFromExt(e.name) === kind).length
+  const clips = list.filter((e) => e.isFile() && !e.name.startsWith('.') && kindFromExt(e.name) === 'video')
+  // mới sửa trước: bộ source hôm nay, buổi livestream vừa quay nằm trên cùng
+  const newest = async (from: typeof list): Promise<{ id: string; name: string }[]> => {
+    const dated = await Promise.all(from.map(async (e) => ({ name: e.name, path: join(at.path, e.name), at: await stat(join(at.path, e.name)).then((s) => s.mtimeMs, () => 0) })))
+    return dated.sort((a, b) => b.at - a.at).slice(0, MAX_FOLDERS).map((k) => ({ id: folderId(at.root, k.path), name: k.name }))
+  }
+  const [kids, files] = await Promise.all([newest(dirs), newest(clips.slice(0, 2000))])
   return {
     id,
     name: basename(at.path) || at.path,
     label: from.find((r) => r.path === at.path)?.name ?? shortName(at.path),
     up: at.path === at.root ? null : folderId(at.root, dirname(at.path)),
-    videos: count('video'),
-    images: count('image'),
-    // mới sửa trước: bộ source hôm nay nằm trên cùng
-    kids: dated.sort((a, b) => b.at - a.at).slice(0, MAX_FOLDERS).map((k) => ({ id: folderId(at.root, k.path), name: k.name })),
+    videos: clips.length,
+    images: list.filter((e) => e.isFile() && !e.name.startsWith('.') && kindFromExt(e.name) === 'image').length,
+    kids,
+    files,
   }
 }
+
+// ───────── hình cho các khung ─────────
+
+const scans = new Map<string, { until: number; run: Promise<SourceLook> }>()
+/** quét source; vừa quét xong chưa tới một phút thì lấy lại */
+function lookInto(path: string): Promise<SourceLook> {
+  const old = scans.get(path)
+  if (old && Date.now() < old.until) return old.run
+  const x = { until: Infinity, run: deps!.scan(path) }
+  scans.set(path, x)
+  x.run.then(
+    () => (x.until = Date.now() + 60_000),
+    () => scans.delete(path),
+  )
+  if (scans.size > 12) scans.delete(scans.keys().next().value!)
+  return x.run
+}
+/** chờ tối đa `ms`, chưa xong thì null (việc vẫn chạy tiếp) */
+const within = <T>(p: Promise<T>, ms: number): Promise<T | null> =>
+  new Promise((ok, bad) => {
+    const t = setTimeout(() => ok(null), ms)
+    p.then(ok, bad).finally(() => clearTimeout(t))
+  })
+/** điện thoại không mở được file trên PC nên hình đi kèm luôn trong câu trả lời */
+const pictures = (shots: Shot[], width: number): Promise<(string | null)[]> =>
+  Promise.all(
+    shots.map(async (s) => {
+      const b = s && (await deps!.picture(s, width).catch(() => null))
+      return b ? `data:image/jpeg;base64,${b.toString('base64')}` : null
+    }),
+  )
+
+/** tổng số giây video trong source */
+const lengthOf = (x: SourceLook): number => x.files.reduce((a, f) => a + (f.kind === 'video' ? f.sec : 0), 0)
 
 // ───────── lệnh từ điện thoại ─────────
 
 const hasVbee = (s: PublicSettings): boolean => s.secrets.vbee && s.secrets.vbeeApp
 const capcutOk = process.platform === 'win32'
 
+/** dịch vụ giọng khác đang chọn trong Cài đặt, khi đã có khoá */
+function otherVoice(s: PublicSettings): TtsProvider | null {
+  const v = s.providers.tts
+  return v.type === 'openai-compatible' || ((v.type === 'elevenlabs' || v.type === 'fpt' || v.type === 'viettel') && s.secrets[v.type]) ? v : null
+}
+
 function voiceOf(c: PhoneCommand, s: PublicSettings): TtsProvider | null {
-  if (c.voice === 'capcut') return capcutOk ? { type: 'capcut' } : null
+  if (c.voice === 'capcut') return capcutOk ? { type: 'capcut', ...(c.capcut === undefined ? {} : { voice: c.capcut }) } : null
+  if (c.voice === 'other') return otherVoice(s)
   if (c.voice !== 'vbee' || !hasVbee(s)) return null
   const v = defaultTts('vbee', s.providers.tts)
   if (v.type !== 'vbee' || !c.vbee || c.vbee === v.voice) return v
@@ -144,41 +212,71 @@ function voiceOf(c: PhoneCommand, s: PublicSettings): TtsProvider | null {
 }
 
 async function draftOf(c: PhoneCommand): Promise<{ d: CommandDraft; to: CommandTarget; s: PublicSettings }> {
-  const [s, styles, dir] = await Promise.all([publicSettings(), capcutStyles().catch(() => [] as CapcutStyle[]), c.folder ? roots().then((r) => folderPath(r, c.folder)) : null])
-  return { d: { ...emptyCommand(), folders: dir ? [dir.path] : [], pick: c.pick, voice: voiceOf(c, s), script: c.script, topic: c.topic, text: c.text, own: c.own, same: c.same, takes: c.takes, look: c.look, mood: c.mood, facts: c.facts, sec: c.sec, count: c.count }, to: targetOf(c.pick, styles), s }
+  const [s, styles, dir] = await Promise.all([publicSettings(), capcutStyles().catch(() => [] as CapcutStyle[]), c.folder ? roots().then((r) => folderPath(r, c.folder, true)) : null])
+  return { d: { ...emptyCommand(), folders: dir ? [dir.path] : [], pick: c.pick, mode: c.mode, voice: voiceOf(c, s), script: c.script, topic: c.topic, text: c.text, own: c.own, same: c.same, takes: c.takes, look: c.look, mood: c.mood, images: c.images, sfx: c.sfx, stickers: c.stickers, cover: c.cover, facts: c.facts, sec: c.sec, count: c.count }, to: targetOf(c.pick, styles, c.mode), s }
 }
 
-function problemsOf(d: CommandDraft, to: CommandTarget, s: PublicSettings): string[] {
-  return [...(s.secrets.anthropic || !needsClaude(d) ? [] : ['PC chưa kết nối Claude. Mở Cài đặt của NSV Edit trên PC để kết nối.']), ...commandProblems(d, to)]
+/** dạng video đang dùng thật: mẫu Thời sự luôn có giọng đọc, xem `targetOf` */
+const formOf = (d: CommandDraft, to: CommandTarget): VideoForm => (to.kind === 'news' ? 'voice' : d.mode)
+
+function problemsOf(d: CommandDraft, to: CommandTarget, s: PublicSettings): PhoneCheck['problems'] {
+  const live = formOf(d, to) === 'live'
+  return [
+    ...(live && !canHear(s) ? [{ at: 'ear' as const, say: 'Máy tính chưa nghe được lời trong clip. Trên máy tính, chọn «Cắt livestream» rồi bấm cài phần nghe, một lần là xong.' }] : []),
+    ...(s.secrets.anthropic || !needsClaude(d) ? [] : [{ at: 'claude' as const, say: `Máy tính chưa kết nối Claude. Mở Cài đặt của CUKCUK trên máy tính để kết nối${live ? '' : ', hoặc chọn «Tôi tự viết»'}.` }]),
+    ...commandGaps(d, to),
+  ]
 }
 
-export const jobForPhone = (j: JobState): PhoneJob => {
-  const active = j.status === 'running' || j.status === 'queued'
-  const p = j.job.template.params
+/** (0.16) câu gửi sang điện thoại chỉ giữ tên file, bỏ phần thư mục trên PC */
+export const noPath = (x: string): string => x.replace(/(?:\b[A-Za-z]:|\\)[\\/](?:[^\\/:*?"<>|\r\n«»]+[\\/])*|\/(?:Users|Volumes|home)\/(?:[^/\r\n«»"]+\/)*/g, '')
+
+/** kiểu chữ học từ mẫu có ghi file phông trên PC, điện thoại không cần biết */
+const coverOut = (c: CoverLook): CoverLook => (c.sample ? { ...c, sample: { ...c.sample, font: undefined, anim: undefined } } : c)
+
+const isActive = (j: JobState): boolean => j.status === 'running' || j.status === 'queued'
+export function jobForPhone(j: JobState, styles: CapcutStyle[] = [], now = Date.now()): PhoneJob {
+  const act = isActive(j)
+  const d = roughDraft(j.job, styles)
+  const head = jobHead(j, now, true)
+  const need = j.need ? needFar(j.need) : null
+  const shots = j.variants.map((_, i) => jobShot(j, i))
   return {
     id: j.id,
-    name: j.job.name,
-    text: 'topic' in p ? p.topic : p.hook.text,
-    active,
+    name: jobTitle(j.job, styles),
+    active: act,
     ok: j.status === 'done',
-    progress: j.progress,
-    message: j.message,
+    title: head.title,
+    note: noPath(head.note),
+    step: stepAt(j),
+    steps: stepNames(j.job),
+    need: need && { ...need, body: noPath(need.body) },
+    videos: j.variants.map((_, i) => ({ title: videoTitle(j, i), kicker: scriptAt(j.plan, i)?.kicker ?? '', line: videoShort(j, i), state: videoAt(j, i), part: Math.round(videoPart(j, i) * 100) / 100, real: shots[i].real, cover: Boolean(j.variants[i].thumbnailFile) })),
+    cover: coverOut(coverOf(d, targetOf(d.pick, styles, d.mode))),
+    pics: createHash('sha1').update(JSON.stringify(shots)).digest('hex').slice(0, 12),
+    reuse: !act && Boolean(draftOfJob(j.job, styles)),
+    fresh: now - (j.finishedAt ?? 0) < 3 * 3600_000,
     capcut: j.variants.flatMap((v) => (v.capcut ? [v.capcut.name] : [])),
-    notes: active ? [] : [...new Set([...j.variants.flatMap((v) => v.warnings), ...(j.notes ?? [])])].slice(0, 8),
-    at: j.createdAt,
+    notes: act ? [] : reviewNotes(j).slice(0, 8).map(noPath),
   }
 }
 
+/** điện thoại chỉ thấy và chỉ đụng được vào lệnh gửi từ điện thoại */
+const mine = async (): Promise<JobState[]> => (deps ? await deps.list(100) : []).filter((j) => j.job.origin === 'phone')
+const styleList = (): Promise<CapcutStyle[]> => capcutStyles().catch(() => [])
+
 const sent = new Map<string, Promise<PhoneJob>>()
+let lesson: PhoneLesson | null = null
 
 const handlers: PhoneHandlers = {
   async options(): Promise<PhoneOptions> {
-    const [s, styles, dirs] = await Promise.all([publicSettings(), capcutStyles().catch(() => [] as CapcutStyle[]), roots()])
+    const [s, styles, dirs, capcutVoices, canLearn] = await Promise.all([publicSettings(), styleList(), roots(), capcutOk ? capcutLibrary().then((l) => l.voices, () => []) : [], deps?.learn?.ready().catch(() => false) ?? false])
+    const other = otherVoice(s)
     const mine = defaultTts('vbee', s.providers.tts)
-    const voices = VBEE_VOICES.map((v) => ({ id: v.value, name: v.label }))
+    const voices = VBEE_VOICES.map((v) => ({ id: v.value, name: v.label.replace(/ [—·] /g, ', ') }))
     if (mine.type === 'vbee') {
       const at = voices.findIndex((v) => v.id === mine.voice)
-      voices.unshift(at >= 0 ? voices.splice(at, 1)[0] : { id: mine.voice, name: mine.name?.trim() || 'Giọng đang chọn trên PC' })
+      voices.unshift(at >= 0 ? voices.splice(at, 1)[0] : { id: mine.voice, name: mine.name?.trim() || 'Giọng đang chọn trên máy tính' })
     }
     return {
       pc: hostname(),
@@ -186,34 +284,73 @@ const handlers: PhoneHandlers = {
       claude: s.secrets.anthropic,
       vbee: hasVbee(s),
       vbeeVoices: voices,
+      capcutVoices,
+      otherVoice: other && ttsLabel(other).replace(/ · /g, ', '),
+      imageBy: aiImageSource(s),
+      imageMax: AI_IMAGE_MAX,
+      canLearn,
       folders: dirs.map(({ id, name, recent }) => ({ id, name, recent })),
       templates: [
-        { id: 'knowledge', name: 'Kiến thức', hint: '', mine: false },
-        { id: 'beauty', name: 'Beauty', hint: '', mine: false },
-        { id: 'news', name: 'Thời sự', hint: '', mine: false },
-        ...styles.map((x) => ({ id: x.id, name: x.name, hint: `${styleSummary(x).slice(0, 2).join('. ')}.`, mine: true })),
-      ],
+        ...styles.map((x) => ({ id: x.id, name: x.name, note: styleLine(x), mine: true, say: x.name, form: x.form, stickers: x.stickers })),
+        ...READY.map((x) => ({ ...x, mine: false })),
+      ].map((x) => {
+        const to = targetOf(x.id, styles)
+        return { ...x, kind: to.kind, cover: coverOut(coverOf({ ...emptyCommand(), pick: x.id, topic: x.say }, to)) }
+      }),
+      forms: (['voice', 'text', 'live'] as const).map((id) => ({ id, label: FORM_LABEL[id], secs: secsOf(id), ...FORM_SAY[id] })),
+      news: NEWS_SAY,
+      facts: FACTS_SAY,
+      names: { look: LOOK_NAME, sfx: SFX_NAME, images: IMAGE_NAME },
       moods: MOODS.map((m) => ({ id: m.id, name: m.label })),
-      secs: SECS,
       counts: COUNTS,
     }
   },
   folder: openPhoneFolder,
+  async samples(): Promise<Record<string, string>> {
+    const mine = (await styleList()).filter((x) => x.cover)
+    const pics = await pictures(mine.map((x) => ({ path: x.cover! })), 200)
+    return Object.fromEntries(mine.flatMap((x, i) => (pics[i] ? [[x.id, pics[i]!]] : [])))
+  },
+  async source(id, count): Promise<PhoneSource> {
+    const at = await folderPath(await roots(), id, true)
+    if (!at) throw new PhoneError('Không còn thấy thư mục này trên máy tính.')
+    const x = await within(lookInto(at.path), 12_000)
+    if (!x) return { ready: false }
+    const some = (n: number): Shot[] => Array.from({ length: n }, (_, i) => spread(x.files, i, n))
+    const [pics, tiles] = await Promise.all([pictures(some(count), 320), pictures(some(x.video ? TILES : Math.min(TILES, x.image)), 200)])
+    const sec = lengthOf(x)
+    return { ready: true, videos: x.video, images: x.image, long: sec >= 1 ? lengthText(sec) : '', pics, tiles }
+  },
   async check(c): Promise<PhoneCheck> {
     const { d, to, s } = await draftOf(c)
-    const from = takesFrom(d, to.kind, s.secrets.anthropic)
+    const claude = s.secrets.anthropic
+    const from = takesFrom(d, to.kind, claude)
+    const size = sizeOf(d, to.kind)
+    const vibe = vibeHints(d, to)
+    const mode = formOf(d, to)
+    const live = mode === 'live'
+    const seen = d.folders.length > 0 && ((await deps?.list(60)) ?? []).some((j) => j.status === 'done' && (!live || formOfJob(j.job) === 'live') && d.folders.every((f) => j.job.sourceFolders.includes(f)))
+    // livestream dài bao nhiêu thì nghe lâu bấy nhiêu; source đang đọc dở thì thôi, trang hỏi lại sau
+    const look = live && d.folders[0] ? await within(lookInto(d.folders[0]), 1500).catch(() => null) : null
     return {
-      ...sizeOf(d, to.kind),
+      ...size,
       news: to.kind === 'news',
-      ...vibeHints(d, to),
+      mode,
+      cover: coverOut(coverOf(d, to, vibe)),
+      titles: Array.from({ length: size.count }, (_, i) => draftTitle(d, to.kind, i, claude)),
+      look: vibe.look,
+      music: vibe.music + (capcutOk ? FROM_CAPCUT : ''),
+      moodNow: vibe.moodNow,
+      minutes: commandMinutes(d, to, { capcut: capcutOk, seen, ...(look ? { sourceSec: lengthOf(look) } : {}) }),
+      cost: voiceCost(d, to.kind, claude),
       how: varietyOf(d, to.kind),
-      variety: varietyHint(d, to.kind, s.secrets.anthropic),
+      variety: varietyText(d, to.kind, claude),
       takes: from === null ? null : { from, choices: TOPIC_CHOICES[to.kind] },
       problems: problemsOf(d, to, s),
       notes: [
-        ...(d.voice?.type === 'capcut' ? ['Giọng CapCut: app tự bấm trong CapCut trên PC, nên PC phải đang mở khoá màn hình. Giọng có dấu ✦ tốn điểm CapCut.'] : []),
-        ...(d.voice?.type === 'vbee' ? ['Vbee tính phí theo tài khoản Vbee của bạn.'] : []),
-        ...(to.kind !== 'news' && notesAskForScenes(d.text) && aiFootageSources(s).length ? ['Yêu cầu có nhắc thêm cảnh. Chỗ nào source không có, app tạo cảnh bằng AI và tính tiền vào tài khoản của bạn.'] : []),
+        ...(mode === 'voice' && d.voice?.type === 'capcut' && d.voice.voice !== '' ? ['App tự bấm tạo giọng trong CapCut, nên máy tính phải đang mở khoá màn hình.'] : []),
+        ...(mode === 'voice' && d.voice?.type === 'capcut' && d.voice.voice === '' ? ['Tới bước tạo giọng, cần người ngồi ở máy tính bấm trong CapCut.'] : []),
+        ...(to.kind !== 'news' && !live && notesAskForScenes(d.text) && aiFootageSources(s).length ? ['Yêu cầu có nhắc thêm cảnh. Chỗ nào source không có, app tạo cảnh bằng AI và tính tiền vào tài khoản của bạn.'] : []),
       ],
     }
   },
@@ -221,12 +358,12 @@ const handlers: PhoneHandlers = {
     const again = sent.get(c.once)
     if (again) return again
     const p = (async () => {
-      if (!deps) throw new PhoneError('App trên PC chưa sẵn sàng, chờ vài giây rồi gửi lại.')
+      if (!deps) throw new PhoneError('App trên máy tính chưa sẵn sàng, chờ vài giây rồi gửi lại.')
       const { d, to, s } = await draftOf(c)
       const bad = problemsOf(d, to, s)
-      if (bad.length) throw new PhoneError(bad[0])
-      if ((await deps.list(100)).filter((j) => jobForPhone(j).active).length >= MAX_ACTIVE) throw new PhoneError('PC đang có quá nhiều video chờ dựng. Đợi bớt rồi gửi tiếp.')
-      return jobForPhone(await deps.submit({ ...buildCommand(d, to, { capcut: capcutOk }), origin: 'phone' }))
+      if (bad.length) throw new PhoneError(bad[0].say)
+      if ((await deps.list(100)).filter(isActive).length >= MAX_ACTIVE) throw new PhoneError('Máy tính đang có quá nhiều video chờ dựng. Đợi bớt rồi gửi tiếp.')
+      return jobForPhone(await deps.submit({ ...buildCommand(d, to, { capcut: capcutOk }), origin: 'phone' }), await styleList())
     })()
     sent.set(c.once, p)
     // gửi hỏng thì cho gửi lại bằng cùng mã
@@ -234,9 +371,65 @@ const handlers: PhoneHandlers = {
     if (sent.size > 50) sent.delete(sent.keys().next().value!)
     return p
   },
-  jobs: async () => (deps ? await deps.list(100) : []).filter((j) => j.job.origin === 'phone').slice(0, 10).map(jobForPhone),
-  // chỉ huỷ được lệnh gửi từ điện thoại
-  cancel: async (id) => (deps && (await deps.list(100)).some((j) => j.id === id && j.job.origin === 'phone') ? deps.cancel(id) : false),
+  async jobs() {
+    const [list, styles] = await Promise.all([mine(), styleList()])
+    return list.slice(0, 10).map((j) => jobForPhone(j, styles))
+  },
+  async pics(id) {
+    const j = (await mine()).find((x) => x.id === id)
+    if (!j) return []
+    // chưa xem source xong thì lấy hình rải đều trong thư mục, như lúc soạn
+    const files = planFiles(j).length ? planFiles(j) : ((await within(Promise.all(j.job.sourceFolders.map(lookInto)), 12_000).catch(() => null)) ?? []).flatMap((x) => x.files)
+    return pictures(j.variants.map((_, i) => jobShot(j, i, files).shot), 320)
+  },
+  async cover(id, n) {
+    const j = (await mine()).find((x) => x.id === id)
+    const file = j?.variants[n - 1]?.thumbnailFile
+    const b = file ? await readFile(file).catch(() => null) : null
+    if (!j || !b) throw new PhoneError('Không còn thấy ảnh bìa này trên máy tính.')
+    return { image: `data:image/jpeg;base64,${b.toString('base64')}`, title: videoTitle(j, n - 1) }
+  },
+  again: async (id) => ((await mine()).some((j) => j.id === id) ? deps!.retryVoice(id) : false),
+  cancel: async (id) => ((await mine()).some((j) => j.id === id) ? deps!.cancel(id) : false),
+  async draft(id) {
+    const [list, styles, from] = await Promise.all([mine(), styleList(), roots()])
+    const j = list.find((x) => x.id === id)
+    const d = j && draftOfJob(j.job, styles)
+    if (!d) throw new PhoneError('Không lấy lại được lệnh này.')
+    const path = d.folders[0] ?? ''
+    const root = from.find((r) => path && inside(r.path, path))
+    const v = d.voice
+    return {
+      folderName: root ? (root.path === path ? root.name : shortName(path)) : '',
+      command: PhoneCommandSchema.parse({
+        ...d,
+        folder: root ? folderId(root.path, path) : '',
+        voice: !v || v.type === 'none' || v.type === 'system' ? null : v.type === 'capcut' || v.type === 'vbee' ? v.type : 'other',
+        ...(v?.type === 'vbee' ? { vbee: v.voice } : {}),
+        ...(v?.type === 'capcut' && v.voice !== undefined ? { capcut: v.voice } : {}),
+      }),
+    }
+  },
+  async learn(link) {
+    if (lesson && !lesson.done && !lesson.error) return lesson
+    // «Chia sẻ» của TikTok hay chép kèm cả lời giới thiệu
+    const url = (/https?:\/\/\S+/.exec(link)?.[0] ?? link).trim()
+    if (!LEARN_LINK.test(url)) throw new PhoneError('Chỉ nhận link TikTok hoặc YouTube.')
+    if (!deps?.learn || !(await deps.learn.ready().catch(() => false))) throw new PhoneError('Máy tính chưa có công cụ tải video. Trên máy tính, dán một link vào tấm «Mẫu» rồi bấm «Học», app sẽ hỏi cài một lần.')
+    const now: PhoneLesson = { message: 'Đang tải video…', progress: 0 }
+    lesson = now
+    void deps.learn
+      .run(url, (progress, message) => Object.assign(now, { progress, message }))
+      .then(
+        (done) => Object.assign(now, { progress: 1, message: 'Xong', done }),
+        (e: Error) => {
+          deps?.log?.(`[phone] học mẫu: ${e.message}`)
+          Object.assign(now, { error: noPath(e.message.split('\n')[0]).slice(0, 300) })
+        },
+      )
+    return now
+  },
+  lesson: async () => lesson,
 }
 
 // ───────── bật / tắt ─────────
@@ -249,9 +442,9 @@ async function apply(x: PhoneFile): Promise<void> {
   // bản phát triển: chạy thử chỉ trong máy, khỏi hiện hộp hỏi quyền mạng của Windows
   const bind = app.isPackaged ? undefined : process.env.NSV_PHONE_BIND
   try {
-    server = await startPhoneServer({ ports: [x.port, ...[0, 1, 2, 3, 4].map((i) => FIRST_PORT + i).filter((p) => p !== x.port), 0], ...(bind ? { bind } : {}), name: lanName(hostname()), key: x.key, page, handlers, onSeen: () => (seenAt = Date.now()), log: deps?.log })
+    server = await startPhoneServer({ ports: [x.port, ...[0, 1, 2, 3, 4].map((i) => FIRST_PORT + i).filter((p) => p !== x.port), 0], ...(bind ? { bind } : {}), name: lanName(hostname()), key: x.key, page, assets: phoneAssets, handlers, onSeen: () => (seenAt = Date.now()), log: deps?.log })
     // cổng bận chỉ đổi tạm: lần mở sau vẫn thử cổng cũ trước, để mã QR đã in / đã ghim không hỏng
-    if (server.port !== x.port && x.port) problem = 'Cổng quen của app đang bị chương trình khác dùng, nên mã QR đã lưu tạm thời không mở được. Khởi động lại PC rồi mở NSV Edit.'
+    if (server.port !== x.port && x.port) problem = 'Cổng quen của app đang bị chương trình khác dùng, nên mã QR đã lưu tạm thời không mở được. Khởi động lại PC rồi mở CUKCUK.'
     deps?.log?.(`[phone] cổng ${server.port}`)
   } catch (e) {
     problem = `Chưa bật được: ${(e as Error).message.split('\n')[0]}`

@@ -36,12 +36,12 @@ export function SecretInput({ name, ctx, placeholder }: { name: SecretName; ctx:
         className="input"
         type="password"
         autoComplete="off"
-        placeholder={has && value === undefined ? '•••••• (đã lưu, mã hoá)' : placeholder ?? 'Dán API key…'}
+        placeholder={has && value === undefined ? '•••••• (đã lưu)' : placeholder ?? 'Dán khoá API vào đây'}
         value={value ?? ''}
         onChange={(e) => ctx.setSecret(name, e.target.value)}
       />
       {has && (
-        <button className="btn sm ghost" onClick={() => ctx.setSecret(name, null)} title="Xoá key đã lưu">
+        <button className="btn sm ghost" onClick={() => ctx.setSecret(name, null)} title="Xoá khoá đã lưu">
           Xoá
         </button>
       )}

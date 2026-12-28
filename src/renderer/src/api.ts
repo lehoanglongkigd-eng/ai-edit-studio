@@ -48,6 +48,7 @@ function mockApi(): StudioApi {
         ffprobe: { ok: false, path: '', version: '' },
         userData: '',
         projectsDir: '',
+        outDir: '',
         dev: true,
       }),
       onOpenProject: () => () => undefined,

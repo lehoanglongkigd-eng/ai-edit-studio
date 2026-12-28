@@ -24,7 +24,7 @@ export interface GraphicContext {
   /** µs */
   duration: number
   aspect: AspectRatio
-  slot: 'top' | 'middle' | 'lower'
+  slot: 'top' | 'middle' | 'lower' | 'low'
   /** bộ nhận diện (phông/màu) */
   brand?: BrandKit | null
   /** mốc từ (µs, tính từ `start`) — để hiện dần khớp lời đọc */
@@ -46,6 +46,8 @@ const dy = (ar: AspectRatio, px: number): number => px / frameH(ar)
 export function graphicSlotY(ar: AspectRatio, slot: GraphicContext['slot']): number {
   if (slot === 'top') return ar === '9:16' ? 0.22 : 0.17
   if (slot === 'lower') return ar === '9:16' ? 0.57 : 0.66
+  // (0.17) không có phụ đề thì chữ đứng ngay chỗ phụ đề, khỏi che sản phẩm và mặt ở giữa khung
+  if (slot === 'low') return ar === '9:16' ? 0.751 : 0.82
   return ar === '9:16' ? 0.46 : 0.5
 }
 
@@ -156,40 +158,56 @@ export function fitNewsbox(text: string, ar: AspectRatio, maxLines = 4): { fontS
 /**
  * (0.13) hộp nhỏ cho tít từng ý: to nhất mà ≤ 2 dòng (dọc 66 → 44). Suýt vừa một dòng thì thu nhẹ cho gọn một dòng: tính hai
  * dòng mà vẽ thật chỉ một thì hộp thấp đi, nhãn hở khỏi mép hộp (Montserrat đen thật rộng hơn ước lượng 1–7%).
+ * (0.17) `tall`: câu dài được xuống dòng thứ ba thay vì thu chữ nhỏ (video chỉ có nhạc và chữ, bên dưới không có phụ đề).
  */
-export function fitPointBox(text: string, ar: AspectRatio): { fontSize: number; lines: number } {
+export function fitPointBox(text: string, ar: AspectRatio, tall = false): { fontSize: number; lines: number } {
   const v = ar === '9:16'
   const big = v ? 66 : 60
   const innerW = ((v ? 0.8 : 0.56) * (v ? 1080 : 1920) - 2 * 26) * 0.96
   const one = fitText(text, innerW, big, big - 6, 1)
-  return one.lines === 1 ? one : fitText(text, innerW, big, v ? 44 : 40, 2)
+  if (one.lines === 1) return one
+  const two = fitText(text, innerW, big, v ? 44 : 40, 2)
+  return tall && two.fontSize < big * 0.88 ? fitText(text, innerW, big, v ? 44 : 40, 3) : two
 }
 
 /**
  * (0.9.6) Cỡ chữ lớn nhất trong [small, big] để chữ IN HOA đậm nằm gọn ≤ `maxLines` dòng trong bề rộng `innerW` px (ngắt
  * dòng theo từ). Không vừa ở cỡ nhỏ nhất → trả cỡ nhỏ nhất + số dòng thật. Hàm thuần.
+ * (0.17) Suýt vừa ít hơn một dòng thì bộ vẽ thật có khi xếp được: hộp thấp đi mà nhãn vẫn chờ ở chỗ cũ. Thu thêm chút (≤ 12%) cho
+ * tới cỡ mà rộng hẹp vài phần trăm vẫn ra cùng số dòng.
  */
 export function fitText(text: string, innerW: number, big: number, small: number, maxLines: number): { fontSize: number; lines: number } {
   const words = text.trim().toUpperCase().split(/\s+/).filter(Boolean)
   const SPACE = capEm(' ')
-  const wrap = (size: number): number => {
+  /** số dòng, và dòng cuối dài bao nhiêu phần bề rộng */
+  const lay = (size: number, width = innerW): { lines: number; last: number } => {
     let lines = 1
     let cur = 0
     for (const w of words) {
       const ww = wordEm(w) * size
       const add = cur ? SPACE * size + ww : ww
-      if (cur && cur + add > innerW) {
+      if (cur && cur + add > width) {
         lines++
         cur = ww
       } else cur += add
     }
-    return lines
+    return { lines, last: cur / width }
   }
-  for (let size = big; size >= small; size -= 2) {
-    const lines = wrap(size)
-    if (lines <= maxLines) return { fontSize: size, lines }
+  /** một chữ lẻ rớt xuống dòng cuối mà thu nhẹ là lên được dòng trên thì thu */
+  const tidy = (at: { fontSize: number; lines: number }): { fontSize: number; lines: number } => {
+    if (at.lines < 2 || lay(at.fontSize).last > 0.4) return at
+    for (let size = at.fontSize - 2; size >= Math.max(small, at.fontSize * 0.88); size -= 2) if (lay(size).lines < at.lines) return { fontSize: size, lines: at.lines - 1 }
+    return at
   }
-  return { fontSize: small, lines: wrap(small) }
+  let fits: { fontSize: number; lines: number } | null = null
+  for (let size = big; size >= small && !(fits && size < fits.fontSize * 0.88); size -= 2) {
+    const { lines } = lay(size)
+    if (lines > maxLines) continue
+    if (lay(size, innerW * 1.045).lines === lines) return tidy({ fontSize: size, lines })
+    fits ??= { fontSize: size, lines }
+  }
+  // cỡ nhỏ nhất vẫn dư dòng: tính theo bề rộng thật, bộ vẽ tự thu thêm chút nếu cần
+  return fits ?? { fontSize: small, lines: lay(small, innerW * 1.045).lines }
 }
 
 /** (0.9.6) khung tít «Hóng biến»: cỡ chữ để tít ≤ 4 dòng (dọc 66 → 46, ngang 58 → 40) — hộp không phình che nửa khung */
@@ -218,11 +236,13 @@ export function fitHookTitle(text: string, ar: AspectRatio): { fontSize: number;
  */
 export function capEm(ch: string): number {
   const b = ch.normalize('NFD')[0] ?? ch
-  if (b === ' ') return 0.28
-  if (b === 'M' || b === 'W') return 0.98
-  if ('IJ1!.,:;\'"|()[]'.includes(b)) return 0.34
-  if (/[0-9]/.test(b)) return 0.64
-  return 0.74
+  return CAP_EM[b] ?? (/[a-z]/.test(b) ? CAP_EM[b.toUpperCase()] : 0.74)
+}
+/** (0.17) đo thật từ Montserrat 900: trước đây chữ nào cũng tính 0,74 nên có tít bị đoán dư một dòng, nhãn đứng xa hộp */
+const CAP_EM: Record<string, number> = {
+  ' ': 0.3, A: 0.81, B: 0.77, C: 0.74, D: 0.83, Đ: 0.85, E: 0.67, F: 0.64, G: 0.77, H: 0.8, I: 0.35, J: 0.57, K: 0.77, L: 0.62, M: 0.95, N: 0.8, O: 0.85, P: 0.74, Q: 0.85,
+  R: 0.75, S: 0.66, T: 0.65, U: 0.79, V: 0.79, W: 1.21, X: 0.76, Y: 0.71, Z: 0.69, 0: 0.69, 1: 0.42, 2: 0.61, 3: 0.61, 4: 0.71, 5: 0.62, 6: 0.66, 7: 0.65, 8: 0.68, 9: 0.66,
+  '.': 0.3, ',': 0.3, ':': 0.3, ';': 0.3, '!': 0.31, '?': 0.61, '%': 0.92, '(': 0.38, ')': 0.38, '[': 0.38, ']': 0.38, '|': 0.34, "'": 0.27, '"': 0.49, '/': 0.44, '-': 0.39, '+': 0.62, '&': 0.78,
 }
 const wordEm = (w: string): number => [...w].reduce((s, c) => s + capEm(c), 0)
 
@@ -608,7 +628,7 @@ export function buildGraphic(g: Graphic, ctx: GraphicContext): TextClip[] {
       // (0.13) `compact` = hộp nhỏ của từng ý: cùng kiểu, nét và bóng mảnh theo cỡ chữ
       const small = g.compact === true
       const C = g.tone === 'soft' ? NEWSBOX_SOFT : NEWSBOX
-      const fit = small ? fitPointBox(headline, ar) : fitNewsbox(headline, ar)
+      const fit = small ? fitPointBox(headline, ar, ctx.slot === 'low') : fitNewsbox(headline, ar)
       const pad = small ? 26 : v ? 34 : 30
       const head = style(ar, 'caption', {
         fontFamily: L.head,

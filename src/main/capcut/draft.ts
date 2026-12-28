@@ -10,6 +10,7 @@
 import { fitSize, kenBurnsAt, resolveLayout, textScale } from '@shared/aspect'
 import { expandMotions } from '@shared/motion'
 import type { Asset, AudioClip, Clip, Keyframe, Project, TextClip, Track, TransitionType, VideoClip, VisualClip } from '@shared/schema/project'
+import { STICKER_BASE } from '@shared/capcut-stickers'
 import { DUCK } from '@shared/music-mood'
 import { animatedTransform, counterDisplay, counterLayoutText, volumeAt } from '@shared/timeline/render-model'
 import { projectDuration } from '@shared/timeline/ops'
@@ -29,7 +30,7 @@ interface Mold {
   material: Json
   extras: [string, Json][]
 }
-const MOLD = skeleton as unknown as Record<'photo' | 'video' | 'text' | 'audio', Mold> & Record<'content' | 'meta_item' | 'meta' | 'project' | 'layout' | 'agency', Json>
+const MOLD = skeleton as unknown as Record<'photo' | 'video' | 'text' | 'audio' | 'sticker', Mold> & Record<'content' | 'meta_item' | 'meta' | 'project' | 'layout' | 'agency', Json>
 
 export interface DraftMedia {
   id: string
@@ -65,6 +66,8 @@ export interface DraftOptions {
   rawText?: boolean
   /** chuyển cảnh CapCut cho kiểu của app (`turn` = lần thứ mấy); null = cắt thẳng */
   transition?(type: TransitionType, turn: number): { material: Json; durationUs: number; name: string } | null
+  /** (0.17) nhãn dán theo mã trong kho CapCut; null = máy này không có */
+  sticker?(id: string): { material: Json; width: number; name: string } | null
 }
 
 const clone = <T>(v: T): T => structuredClone(v)
@@ -180,13 +183,13 @@ export function buildDraft(source: Project, o: DraftOptions): Draft {
   const replaced = new Set<string>()
   const missing = new Set<string>()
 
-  const newTrack = (type: 'photo' | 'text' | 'audio'): Json => ({ ...clone(MOLD[type].track), id: o.id(), attribute: 0, segments: [] as Json[] })
+  const newTrack = (type: 'photo' | 'text' | 'audio' | 'sticker'): Json => ({ ...clone(MOLD[type].track), id: o.id(), attribute: 0, segments: [] as Json[] })
   const span = (c: { start: number; duration: number }): { a: number; b: number } => {
     const a = frame(c.start)
     return { a, b: Math.min(total, Math.max(a + 1, frame(c.start + c.duration))) }
   }
 
-  const addSegment = (kind: 'photo' | 'video' | 'text' | 'audio', mat: Json, s: { a: number; b: number }, src: Json | null, extra: { volume?: number; speed?: number; fade?: [number, number] } = {}): Json => {
+  const addSegment = (kind: 'photo' | 'video' | 'text' | 'audio' | 'sticker', mat: Json, s: { a: number; b: number }, src: Json | null, extra: { volume?: number; speed?: number; fade?: [number, number] } = {}): Json => {
     const mold = MOLD[kind]
     const m = { ...clone(mold.material), ...mat, id: o.id() }
     mats[mold.kind].push(m)
@@ -223,7 +226,7 @@ export function buildDraft(source: Project, o: DraftOptions): Draft {
   }
 
   /** xếp clip của một track vào các làn không chồng nhau */
-  const lanes = (type: 'photo' | 'text' | 'audio'): { put(a: number, b: number, seg: Json): void; tracks: Json[] } => {
+  const lanes = (type: 'photo' | 'text' | 'audio' | 'sticker'): { put(a: number, b: number, seg: Json): void; tracks: Json[] } => {
     const list: { track: Json; end: number }[] = []
     return {
       put(a, b, seg) {
@@ -547,10 +550,29 @@ export function buildDraft(source: Project, o: DraftOptions): Draft {
       sounds.push(...l.tracks)
     } else for (const c of live<Clip>(t, ['effect'])) if (c.type === 'effect') tally(c.effect === 'grade' ? 'color' : 'effect')
   }
+  // ── nhãn dán ── nảy vào, mờ dần ra như người dựng hay làm
+  const stuck = lanes('sticker')
+  const pasted = new Set<string>()
+  for (const x of [...(source.stickers ?? [])].sort((a, b) => a.start - b.start)) {
+    const pic = frame(x.start) < total ? o.sticker?.(x.id) : null
+    if (!pic) continue
+    const s = span(x)
+    const len = us(s.b) - us(s.a)
+    const scale = (x.width * STICKER_BASE) / pic.width
+    const seg = addSegment('sticker', pic.material, s, null)
+    Object.assign(seg.clip, { transform: { x: r6(x.x * 2 - 1), y: r6(1 - x.y * 2) }, scale: { x: r6(scale), y: r6(scale) }, rotation: x.rotation, flip: { vertical: false, horizontal: Boolean(x.flip) } })
+    if (len > us(16)) {
+      seg.clip.scale = { x: r6(scale * 0.5), y: r6(scale * 0.5) }
+      keys(seg, 'KFTypeScaleX', [{ t: 0, v: scale * 0.5 }, { t: us(4), v: scale * 1.12 }, { t: us(7), v: scale }])
+      keys(seg, 'KFTypeAlpha', [{ t: 0, v: 1 }, { t: len - us(5), v: 1 }, { t: len, v: 0 }])
+    }
+    stuck.put(s.a, s.b, seg)
+    pasted.add(pic.name)
+  }
   const drawn = pictures.length
   pictures.push(...boxes.tracks.map((x) => ({ ...x, flag: 2 })))
-  // CapCut: track hình chính ở dưới cùng, rồi lớp chồng, chữ, âm thanh
-  content.tracks = [...pictures, ...texts, ...sounds]
+  // CapCut: track hình chính ở dưới cùng, rồi lớp chồng, nhãn dán, chữ, âm thanh
+  content.tracks = [...pictures, ...stuck.tracks, ...texts, ...sounds]
   ;(content.tracks as Json[]).forEach((t, i) => t.segments.forEach((s: Json) => (s.track_render_index = i)))
   pictures.slice(1).forEach((t, i) => t.segments.forEach((s: Json) => (s.render_index = i + 1)))
   // track chính có khoảng trống → tắt nam châm kẻo CapCut dồn clip lại
@@ -565,6 +587,7 @@ export function buildDraft(source: Project, o: DraftOptions): Draft {
   if (replaced.size) notes.push(`Máy chưa cài phông ${[...replaced].map((x) => `«${x}»`).join(', ')} → dùng phông bạn hay dùng trong CapCut (hoặc Segoe UI) thay thế. Cài phông đó vào Windows rồi bấm lại để giống hơn.`)
   if (count.color) notes.push('Chỉnh màu của app không mang sang được → dùng màu gốc, chỉnh lại trong CapCut nếu cần.')
   if (used.size) notes.push(`Chuyển cảnh CapCut đã gắn: ${[...used].join(', ')}.`)
+  if (pasted.size) notes.push(`Nhãn dán CapCut đã dán: ${[...pasted].join(', ')}.`)
   if (moved.size) notes.push(`Hiệu ứng chữ CapCut: ${[...moved].join(', ')}.`)
   if (count.transition) notes.push(`${count.transition} chuyển cảnh thành cắt thẳng.`)
   if (count.effect) notes.push(`${count.effect} lớp hiệu ứng (rung, nhiễu, tối góc…) không mang sang.`)
