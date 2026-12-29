@@ -143,8 +143,9 @@ export async function analyzeSamples(req: SampleRequest, d: SampleDeps): Promise
       check()
       say('claude', 0.45, clips.length ? 'Claude đang xem cách dựng, kiểu chữ, nhạc' : 'Claude đang đọc câu lệnh')
       const key = createHash('sha1')
-        // v2 (0.9): thêm vị trí / viền / bóng / nhãn ô chữ; v3 (0.17): thêm dạng video, tên, khung làm bìa — không dùng lại kết quả cũ
-        .update(JSON.stringify({ v: 3, model: d.model ?? '', prompt, clips: sources.map((s) => s.hash ?? s.ref) }))
+        // v2 (0.9): thêm vị trí / viền / bóng / nhãn ô chữ; v3 (0.17): thêm dạng video, tên, khung làm bìa; v4 (0.18): dạng chỉ nhạc, tên gọi
+        // theo kiểu video — không dùng lại kết quả cũ
+        .update(JSON.stringify({ v: 4, model: d.model ?? '', prompt, clips: sources.map((s) => s.hash ?? s.ref) }))
         .digest('hex')
         .slice(0, 24)
       const run = (): Promise<{ analysis: SampleAnalysis; costUsd: number }> =>

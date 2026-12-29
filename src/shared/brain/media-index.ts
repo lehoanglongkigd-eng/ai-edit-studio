@@ -64,6 +64,8 @@ export const MediaEntrySchema = z.object({
   hasAudio: z.boolean(),
   /** codec hình (từ ffprobe) — để lúc xuất chọn giải mã phần cứng hay phần mềm */
   codec: z.string().optional(),
+  /** (0.18) số khung mỗi giây: từ 50 trở lên thì làm chậm một nửa vẫn mượt */
+  fps: z.number().optional(),
   eyeRole: z.string().optional(),
   eyeText: z.array(z.string()).optional(),
   faceBox: z.array(z.number()).length(4).optional(),

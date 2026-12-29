@@ -23,7 +23,7 @@ export interface PicturesInput extends Pick<NewsPlanInput, 'clips' | 'mood' | 'p
   /** chuyển cảnh ở đầu mỗi ý */
   transitions?: boolean
   /** (0.10) «mẫu của tôi»: nhịp cắt + số chuyển cảnh mỗi phút đo từ dự án của người dùng */
-  rhythm?: { shotSec: number; transPerMin: number; /** (0.13) nhịp riêng của đoạn mở đầu */ hookShotSec?: number }
+  rhythm?: { shotSec: number; transPerMin: number; /** (0.13) nhịp riêng của đoạn mở đầu */ hookShotSec?: number; /** (0.18) các kiểu chuyển cảnh của mẫu có sẵn */ moves?: TransitionType[] }
 }
 
 export interface Pictures {
@@ -133,7 +133,7 @@ export function pointPictures(inp: PicturesInput, spans: PointSpan[], texts: str
   const tidy = noReplay(picked, usable, { pool: ownOf, spare: (a) => (filmedAll.length && a.section === 'body' ? [...ranked(texts[spanAt(a)] ?? '').map((x) => x.c.id), ...all] : all), keep: starts, merge: true })
   if (tidy.repeats && real.length) warnings.push(`${tidy.repeats} đoạn phải dùng lại cảnh đã có — thêm clip để video đa dạng hơn.`)
   // chuyển cảnh ở đầu mỗi ý (và câu chốt) + một chỗ giữa ý dài; các chỗ còn lại cắt thẳng cho gọn
-  const kinds: TransitionType[] = beauty ? ['zoom-in', 'fade', 'blur'] : ['whip-left', 'zoom-in', 'flash', 'slide-up']
+  const kinds: TransitionType[] = inp.rhythm?.moves?.length ? inp.rhythm.moves : beauty ? ['zoom-in', 'fade', 'blur'] : ['whip-left', 'zoom-in', 'flash', 'slide-up']
   const inner: TransitionType = beauty ? 'fade' : 'zoom-in'
   const mids = new Set(
     spans.flatMap((s) => {

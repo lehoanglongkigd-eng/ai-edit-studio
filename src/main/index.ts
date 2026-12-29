@@ -16,7 +16,7 @@ import { allowPath, handleMediaProtocol, registerMediaScheme } from './protocol'
 import { loadSettings, paths } from './store'
 import { checkForUpdatesFromMenu, initUpdater } from './updater'
 import { closeRender, isRasterWindow } from './render/service'
-import { closePhone, registerPhoneIpc, startPhone } from './phone/host'
+import { closePhone, registerPhoneIpc, ringPhones, startPhone } from './phone/host'
 import { closeTemplates, initTemplates, jobQueue, phoneDeps, registerTemplateIpc, stopJobs, syncControlServer } from './templates/service'
 import { initCrashGuard, openLogFolder, recoverWindow } from './crash'
 import { writeLog } from './log'
@@ -69,12 +69,12 @@ function createWindow(): BrowserWindow {
     minWidth: 1100,
     minHeight: 680,
     show: false,
-    backgroundColor: '#6d1327',
+    backgroundColor: '#09090b',
     title: APP_NAME,
     titleBarStyle: isMac ? 'hiddenInset' : 'hidden',
     trafficLightPosition: { x: 14, y: 18 },
-    // (0.17) thanh trên cùng màu nền burgundy của app, nút thu / phóng / đóng màu kem
-    titleBarOverlay: isMac ? undefined : { color: '#6d1327', symbolColor: '#fbf5ea', height: 60 },
+    // (0.18) nút thu / phóng / đóng nằm thẳng trên nền, không có dải màu riêng
+    titleBarOverlay: isMac ? undefined : { color: '#00000000', symbolColor: '#f3f3f6', height: 60 },
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
       contextIsolation: true,
@@ -227,6 +227,7 @@ app.whenReady().then(async () => {
       now.show()
       if (n.brief) setTimeout(() => now.close(), 4000)
     },
+    notifyPhone: (id, n) => void ringPhones({ id, title: n.title, body: n.body }).catch((e: Error) => console.error('[phone]', e)),
     log: (m) => console.log(m),
   }).catch((e: Error) => console.error('[templates] khởi động hàng đợi lỗi:', e))
   // cổng cho Claude bật độc lập: hàng đợi hỏng lúc mở app thì lệnh của Claude tự khởi động lại hàng đợi

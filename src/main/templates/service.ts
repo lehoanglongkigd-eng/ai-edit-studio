@@ -11,7 +11,7 @@ import { basename, dirname, extname, join, resolve } from 'node:path'
 import { app, ipcMain, powerSaveBlocker, shell } from 'electron'
 import { APP_NAME } from '@shared/app'
 import type { ControlHandlers, MusicInfo, SourceScan, VoiceInfo } from '@shared/control'
-import { IPC, type ControlInfo, type ElevenListQuery, type ElevenListResult, type JobPlanProgress, type MusicLibInfo, type ProbeResult, type VbeeListResult } from '@shared/ipc'
+import { IPC, type ClipSteady, type ControlInfo, type ElevenListQuery, type ElevenListResult, type JobPlanProgress, type MusicLibInfo, type ProbeResult, type VbeeListResult } from '@shared/ipc'
 import type { CapcutLearnRequest } from '@shared/capcut-style'
 import { resolveAssetPath } from '@shared/paths'
 import type { Asset, Project } from '@shared/schema/project'
@@ -35,21 +35,22 @@ import { readHookScript, readPlainScript } from './script-file'
 import { transcribeHost, type WhisperCfg } from '../brain/index/asr-v2'
 import { listenClose, listenFast, type ListenOptions } from './listen'
 import type { Listener } from './points/live-cut'
-import { cached, cacheGet, cacheSet } from '../cache'
+import { cached, cacheGet, cacheSet, isCached } from '../cache'
 import { lookUpright, uprightProject, type UprightCheck } from '../media/upright'
 import { visionBin } from '../resources'
 import { buildServerEntry, claudeCodeCommand, claudeDesktopConfigPath, claudeDesktopEntry, installClaudeDesktop, uninstallClaudeDesktop } from '../control/install'
 import type { PhoneDeps } from '../phone/host'
 import { startControlServer, type ControlServer } from '../control/server'
 import { listLibrary } from '../library'
-import { analyzeMotion, motionDecodePlan, type MotionAnalysis } from '../media/analyze'
+import { analyzeMotion, measureCamera, motionDecodePlan, type MotionAnalysis } from '../media/analyze'
+import { mergeCamera, steadyOf, type CameraAnalysis } from '../media/camera'
 import { contactSheet, type SheetGrid } from '../media/sheets'
 import { rasterHost } from '../render/service'
 import { makePlatformThumbnail, thumbImageCfg } from '../render/thumbnail'
 import { thumbTitleProject } from '@shared/thumbnail'
 import { gridFor } from '../ai/montage-plan'
 import { resolveFfmpeg, runFfmpeg, runFfmpegCapture, type FfmpegBins } from '../media/ffmpeg'
-import { mapLimit, probeMedia, scanMediaFolderDetailed } from '../media/probe'
+import { limiter, mapLimit, probeMedia, scanMediaFolderDetailed } from '../media/probe'
 import { thumbFile } from '../media/thumb-file'
 import { musicDir } from '../music'
 import { analyzeMusic, parseLoudnessLog } from '../music-lib/features'
@@ -60,7 +61,7 @@ import { allowPath } from '../protocol'
 import { videoPreview } from '../render/preview'
 import { exportHeadless } from '../render/service'
 import { ensureSfx } from '../sfx'
-import { capcutAuto, capcutDrafts, capcutLibrary as scanLibrary, capcutStyles, learnCapcutStyle, openCapcut, removeCapcutStyle, sendToCapcut } from '../capcut/host'
+import { capcutAuto, capcutDrafts, capcutLibrary as scanLibrary, capcutStyles, learnCapcutStyle, openCapcut, removeCapcutStyle, renameCapcutStyle, sendToCapcut } from '../capcut/host'
 import { EMPTY_LIBRARY, nearSfx, type CapcutLibrary } from '../capcut/library'
 import { capcutTts, VOICE_MARK } from '../capcut/voice'
 import { placeStickers, stickerLook } from '../capcut/stickers'
@@ -68,8 +69,9 @@ import { stillOf } from '../media/still'
 import { makeCover } from '../render/cover'
 import { addRecent, getSecret, listStyles, loadSettings, paths, secretSnapshot, updateSettings } from '../store'
 import { speechExcerpt } from './editor'
-import { noticeOf, type Notice } from './notice'
+import { noticeFar, noticeOf, type Notice } from './notice'
 import { estimateJobSec } from '@shared/templates/progress'
+import { PRESETS } from '@shared/templates/presets'
 import { sourceFiles } from '@shared/templates/shots'
 import { JobQueue } from './runner'
 import { prefsFor } from './learn'
@@ -84,6 +86,8 @@ export interface TemplateHooks {
   touch?(): void
   /** (0.16) thông báo góc màn hình, chỉ hiện khi người dùng đang ở cửa sổ khác */
   notify?(n: Notice): void
+  /** (0.18) báo về điện thoại chuyện của lượt dựng `id` */
+  notifyPhone?(id: string, n: Notice): void
   log?(msg: string): void
 }
 
@@ -375,12 +379,22 @@ async function jobTts(voice?: TtsProvider): Promise<{ client: TtsClient; cfg: Tt
 
 // ───────── Quét source (form + Claude) ─────────
 
+/**
+ * Cache 'motion' v2: bản cũ (v1) đo độ sáng footage 10-bit sai thang (~520 thay vì ~130) và chưa có độ nhoè / vân tay hình.
+ * v3 (0.18): có thêm đường đo máy quay (rung, lia, đẩy), và nhanh hơn vì bỏ khung không cần.
+ */
+const MOTION_VERSION = 'v3'
+
 /** số clip tối đa nghe lời khi quét (lần đầu mỗi clip tốn vài giây; lần sau lấy cache) */
 const SCAN_SPEECH_MAX = 30
 /** quét có hạn ~38 giây (lệnh MCP tự huỷ sau 60 giây) — quá hạn thì trả phần đã nghe, whisper nghe tiếp trong nền rồi cache */
 const SCAN_BUDGET_MS = 38_000
+/** Claude hỏi qua MCP thì danh sách dài quá đọc không nổi */
+const SCAN_FILES = 400
+/** màn chính và điện thoại thì phải thấy được mọi clip sẽ dùng, vì lúc dựng app đọc hết thư mục */
+const SCREEN_FILES = 3000
 
-export async function scanSource(folder: string, sheet: boolean, withSpeech = false): Promise<SourceScan> {
+export async function scanSource(folder: string, sheet: boolean, withSpeech = false, most = SCAN_FILES): Promise<SourceScan> {
   const deadline = Date.now() + SCAN_BUDGET_MS
   const root = resolve(folder.replace(/^~(?=$|\/)/, homedir()))
   if (!existsSync(root)) throw new Error(`Không thấy thư mục ${root}`)
@@ -390,15 +404,17 @@ export async function scanSource(folder: string, sheet: boolean, withSpeech = fa
   // (0.17) source là một file (bản ghi livestream) thì tên file tính theo thư mục chứa nó
   const base = scan.files[0] === root ? dirname(root) : root
   const warnings: string[] = []
-  const probed = await mapLimit(scan.files.slice(0, 400), 6, async (p) => probe(b, p).catch(() => null))
+  const probed = await mapLimit(scan.files.slice(0, most), 6, async (p) => probe(b, p).catch(() => null))
   const ok = probed.filter((x): x is ProbeResult => !!x && (x.kind === 'video' || x.kind === 'image' || x.kind === 'audio'))
-  if (scan.files.length > 400) warnings.push(`Thư mục có ${scan.files.length} file — chỉ đọc 400 file đầu.`)
+  if (scan.files.length > most) warnings.push(`Có ${scan.files.length} file, ở đây chỉ hiện ${most} file đầu. Lúc dựng app vẫn đọc hết.`)
   if (probed.length > ok.length) warnings.push(`${probed.length - ok.length} file không đọc được.`)
-  const files: SourceScan['files'] = ok.map((x) => ({
+  const known = await Promise.all(ok.map((x) => x.kind !== 'video' || isCached('motion', x.path, MOTION_VERSION)))
+  const files: SourceScan['files'] = ok.map((x, i) => ({
     name: x.path.slice(base.length + 1) || basename(x.path),
     kind: x.kind as 'video' | 'image' | 'audio',
     ...(x.meta.duration ? { durationSec: Math.round(x.meta.duration / 1e4) / 100 } : {}),
     ...(x.meta.width ? { width: x.meta.width, height: x.meta.height } : {}),
+    ...(known[i] ? {} : { fresh: true as const }),
   }))
   const totals = {
     video: files.filter((f) => f.kind === 'video').length,
@@ -481,6 +497,9 @@ export function jobQueue(): JobQueue {
 }
 
 let ready: Promise<JobQueue> | null = null
+/** (0.18) clip rung chỗ nào, lia đẹp chỗ nào; có sau khi hàng đợi khởi động */
+let steadyFor: ((path: string) => Promise<ClipSteady | null>) | null = null
+
 /** chờ hàng đợi khởi động xong (giao diện / Claude gọi ngay lúc app vừa mở); lần trước khởi động hỏng → thử lại */
 const q = (): Promise<JobQueue> => ready ?? (hooks ? initTemplates(hooks) : Promise.reject(new Error('App đang khởi động, thử lại sau vài giây.')))
 
@@ -509,8 +528,7 @@ async function binsPatient(): Promise<FfmpegBins> {
 
 async function startQueue(h: TemplateHooks): Promise<JobQueue> {
   hooks = h
-  // (0.9.4) cách giải mã khi đo hình: clip dài chỉ giải mã khung khoá, HEVC từ ~1080p giải mã phần cứng (motionDecodePlan).
-  // Cache 'motion' v2: bản cũ (v1) đo độ sáng footage 10-bit sai thang (~520 thay vì ~130) và chưa có độ nhoè / vân tay hình.
+  // (0.9.4) cách giải mã khi đo hình: clip dài chỉ giải mã khung khoá, HEVC từ ~1080p giải mã phần cứng (motionDecodePlan)
   const planFor = async (p: string, forSheet = false): Promise<ReturnType<typeof motionDecodePlan> & { durationSec: number }> => {
     const pr = await probe(await bins(), p).catch(() => null)
     const durationSec = (pr?.meta.duration ?? 0) / 1e6
@@ -518,9 +536,9 @@ async function startQueue(h: TemplateHooks): Promise<JobQueue> {
   }
   const motionOf = async (p: string): Promise<MotionAnalysis | null> => {
     const b = await bins()
-    return cached<MotionAnalysis>('motion', p, 'v2', async () => {
+    return cached<MotionAnalysis>('motion', p, MOTION_VERSION, async () => {
       const pl = await planFor(p)
-      return analyzeMotion(b, p, pl.step, { hwaccel: pl.hwaccel, keyframes: pl.keyframes, durationSec: pl.durationSec })
+      return analyzeMotion(b, p, pl.step, { hwaccel: pl.hwaccel, keyframes: pl.keyframes, durationSec: pl.durationSec, camera: true })
     }).catch(() => null)
   }
   // chuyển động (cache) + lưới khung hình: chưa có cache chuyển động → gộp một lượt giải mã; có rồi → chỉ dựng lưới
@@ -529,8 +547,8 @@ async function startQueue(h: TemplateHooks): Promise<JobQueue> {
     const g = gridFor(durSec)
     const pl = await planFor(p, true)
     let made = false
-    const motion = await cached<MotionAnalysis>('motion', p, 'v2', async () => {
-      const m = await analyzeMotion(b, p, pl.step, { sheet: { out, ...g }, signal, hwaccel: pl.hwaccel, keyframes: pl.keyframes, durationSec: pl.durationSec || durSec })
+    const motion = await cached<MotionAnalysis>('motion', p, MOTION_VERSION, async () => {
+      const m = await analyzeMotion(b, p, pl.step, { sheet: { out, ...g }, signal, hwaccel: pl.hwaccel, keyframes: pl.keyframes, durationSec: pl.durationSec || durSec, camera: true })
       made = true
       return m
     }).catch(() => null)
@@ -538,6 +556,36 @@ async function startQueue(h: TemplateHooks): Promise<JobQueue> {
     if (signal?.aborted) throw new Error('Đã huỷ')
     const grid = await contactSheet(b, p, durSec, out, signal, { hwaccel: pl.hwaccel, keyframes: pl.keyframes }).catch(() => null)
     return { motion, grid }
+  }
+  // (0.18) clip dài: đo máy quay riêng ở vài đoạn quanh khoảnh khắc hay
+  const cameraOf = async (p: string, durSec: number, ranges: [number, number][], signal?: AbortSignal): Promise<CameraAnalysis | null> => {
+    const b = await bins()
+    const pl = await planFor(p)
+    let got: CameraAnalysis | null = null
+    const all = cached<CameraAnalysis | null>('camera', p, `v1|${ranges.map((r) => r.map((v) => v.toFixed(1)).join('-')).join('|')}`, async () => {
+      const parts: { from: number; cam: CameraAnalysis }[] = []
+      for (const [from, to] of ranges) {
+        const cam = await measureCamera(b, p, from, to - from, { signal, ...(pl.hwaccel ? { hwaccel: pl.hwaccel } : {}) })
+        if (signal?.aborted) throw new Error('Đã huỷ')
+        if (cam) parts.push({ from, cam })
+      }
+      got = mergeCamera(parts, durSec)
+      if (parts.length < ranges.length) throw new Error('chưa đo đủ')
+      return got
+    })
+    // có đoạn đo hỏng (máy đang bận, ổ tạm đầy) thì dùng tạm phần đo được, không ghi nhớ để lần sau đo lại
+    return all.catch((e: unknown) => {
+      if (got && !signal?.aborted) return got
+      throw e
+    })
+  }
+  // (0.18) xem trước ở tấm Source: đo từng clip một cho máy khỏi nặng; clip dài chỉ có khung khoá nên không nói được
+  const one = limiter(1)
+  steadyFor = async (p) => {
+    const pl = await planFor(p)
+    if (pl.keyframes || !pl.durationSec) return null
+    const m = await one(() => motionOf(p))
+    return m?.camera ? steadyOf(m.camera) : null
   }
   const seen = new Map<string, JobState>()
   // (0.17) đang dựng thì giữ màn hình sáng: máy ngủ giữa chừng là hỏng lượt, màn hình khoá thì app không bấm được trong CapCut
@@ -556,6 +604,7 @@ async function startQueue(h: TemplateHooks): Promise<JobQueue> {
     probe: async (p) => probe(await bins(), p),
     motion: motionOf,
     motionSheet,
+    camera: cameraOf,
     eye: (clips, signal) => lookClips(visionBin(), clips, { signal }),
     prefs: prefsFor,
     claude: async () => {
@@ -654,7 +703,11 @@ async function startQueue(h: TemplateHooks): Promise<JobQueue> {
       h.touch?.()
       if (s.outDir) allowPath(s.outDir)
       h.broadcast(IPC.jobsEvent, s)
-      const n = noticeOf(seen.get(s.id), s)
+      const was = seen.get(s.id)
+      const n = noticeOf(was, s)
+      // điện thoại chỉ biết những lượt gửi từ điện thoại
+      const far = s.job.origin === 'phone' ? noticeFar(was, s) : null
+      if (far) h.notifyPhone?.(s.id, far)
       seen.set(s.id, s)
       stayAwake([...seen.values()].some((x) => x.status === 'running'))
       if (n) h.notify?.(n)
@@ -672,13 +725,14 @@ export const phoneDeps = (log?: (m: string) => void): PhoneDeps => ({
   cancel: async (id) => (await q()).cancel(id),
   retryVoice: async (id) => (await q()).retryVoice(id),
   scan: async (folder) => {
-    const r = await scanSource(folder, false)
+    const r = await scanSource(folder, false, false, SCREEN_FILES)
     return { video: r.totals.video, image: r.totals.image, files: sourceFiles(r) }
   },
   picture: async (shot, width) => {
     const f = await thumbFile(bins, shot.path, shot.sec, width)
     return f ? readFile(f) : null
   },
+  touch: () => hooks?.touch?.(),
   log,
 })
 
@@ -709,7 +763,7 @@ const handlers: ControlHandlers = {
       speech: settings.providers.asr.type === 'whisper-cpp' && !!settings.providers.asr.binaryPath && !!settings.providers.asr.modelPath,
       tts: { engine: tts.type, voice: ttsLabel(tts), ok: !problem, ...(problem ? { problem } : {}) },
       music: { tracks: info?.tracks.length ?? 0, byMood: info?.byMood ?? (Object.fromEntries(MOODS.map((m) => [m.id, 0])) as Record<MusicMood, number>), online: settings.musicLibrary?.online ?? true },
-      capcutStyles: (await capcutStyles().catch(() => [])).map((x) => ({ id: x.id, name: x.name, kind: x.kind, ...(x.form ? { form: x.form } : {}) })),
+      capcutStyles: [...(await capcutStyles().catch(() => [])), ...PRESETS.map((x) => x.style)].map((x) => ({ id: x.id, name: x.name, kind: x.kind, ...(x.form ? { form: x.form } : {}) })),
       jobs: (await q()).busy,
       outDir: await outDir(),
     }
@@ -848,7 +902,11 @@ export function registerTemplateIpc(): void {
   ipcMain.handle(IPC.jobsRemove, async (_e, id: string) => (await q()).remove(id))
   ipcMain.handle(IPC.jobsRetryVoice, async (_e, id: string) => (await q()).retryVoice(String(id)))
   ipcMain.handle(IPC.jobsToCapcut, async (_e, id: string) => (await q()).toCapcut(String(id)))
-  ipcMain.handle(IPC.jobsScanSource, (_e, folder: string) => scanSource(folder, false))
+  ipcMain.handle(IPC.jobsScanSource, (_e, folder: string) => scanSource(folder, false, false, SCREEN_FILES))
+  ipcMain.handle(IPC.jobsSteady, async (_e, path: string) => {
+    await q()
+    return (await steadyFor?.(String(path)).catch(() => null)) ?? null
+  })
   ipcMain.handle(IPC.jobsReadScript, (_e, path: string) => readHookScript(String(path)))
   ipcMain.handle(IPC.jobsReadText, (_e, path: string) => readPlainScript(String(path)))
   ipcMain.handle(IPC.jobsFilterSource, async (_e, folders: string[], hook?: string) => {
@@ -912,6 +970,7 @@ export function registerTemplateIpc(): void {
     learnCapcutStyle({ drafts: (Array.isArray(r?.drafts) ? r.drafts : []).map(String), name: String(r?.name ?? ''), kind: r?.kind === 'beauty' ? 'beauty' : 'knowledge' }),
   )
   ipcMain.handle(IPC.capcutStyleRemove, (_e, id: string) => removeCapcutStyle(String(id)))
+  ipcMain.handle(IPC.capcutStyleRename, (_e, id: string, name: string) => renameCapcutStyle(String(id), String(name ?? '')))
   ipcMain.handle(IPC.controlInfo, () => controlInfo())
   ipcMain.handle(IPC.controlSetEnabled, async (_e, on: boolean) => {
     await updateSettings({ settings: { ...(await loadSettings()), control: { enabled: !!on } } })

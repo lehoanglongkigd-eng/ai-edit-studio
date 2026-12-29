@@ -3,6 +3,20 @@
 Mỗi lần phát hành, thêm một mục `## [x.y.z] — ngày` ở trên cùng. Nội dung mục đó hiện trong app
 của người dùng ("Có gì mới"), nên viết ngắn. Trang tải trên GitHub lấy mô tả trong README.
 
+## [0.18.0] — 2026-12-29
+**Giao diện tối mới, đổi được màu nhấn. App tự tìm khúc quay đẹp, bỏ khúc run. Thêm dạng «Beauty, chỉ nhạc», 16 mẫu có sẵn và kho mẫu trên mạng. iPhone gửi được clip và nhận báo khi dựng xong.**
+
+- **Source**: kéo để xem hết clip, để chuột vào clip thì xem trước, bấm × để bỏ clip không muốn dùng. File trong máy vẫn còn nguyên.
+- **Chọn khúc quay kỹ hơn**: app đo độ run và đường lia của từng clip, lấy khúc êm và khúc lia đẹp, tránh khúc run. Clip run từ đầu tới cuối thì không dùng. Source cũ được đo lại một lần nên lượt dựng đầu lâu hơn.
+- **Dạng «Beauty, chỉ nhạc»**: không giọng, không chữ, cảnh đổi đúng phách nhạc.
+- **Mẫu học xong tự lưu và tự có tên**. Bấm chọn mẫu là đổi tên hay xoá được.
+- **16 mẫu có sẵn**: Cảnh báo, Từng bước, So sánh, Mở hộp, Trước và sau, Phim sản phẩm…
+- **Kho mẫu**: các mẫu nhiều người dùng trên CapCut và YouTube Shorts, xem thử rồi bấm học. Link mẫu CapCut dán vào cũng học được.
+- **Giao diện mới**: nền tối, kính trong, trên cả máy tính và điện thoại. Đổi màu nhấn trong Cài đặt, mục Chung: xanh chanh, xanh lơ, cam, đỏ, bạc.
+- **Gửi clip từ điện thoại** thẳng lên máy tính, rớt mạng thì gửi tiếp chỗ dở.
+- **Báo về điện thoại khi dựng xong**: bật trong cửa sổ «Điện thoại» trên máy tính. Cần Tailscale ở cả hai máy.
+- **Sửa lỗi**: bấm «Xem kịch bản» là mở ra đọc luôn, không phải bấm thêm lần nữa.
+
 ## [0.17.1] — 2026-12-28
 **Nói rõ video nào có giọng đọc, video nào không.**
 

@@ -140,10 +140,10 @@ export function redSubStyle(style: EditingStyle): EditingStyle {
 }
 
 /** (0.13) phụ đề đi cùng hộp tít của Kiến thức / Beauty: đỏ viền trắng như «Mẫu nhanh», mỗi lần một dòng 2–4 chữ */
-export function boxSubStyle(style: EditingStyle, color: string = SUB_RED): EditingStyle {
+export function boxSubStyle(style: EditingStyle, color: string = SUB_RED, /** (0.18) màu viền chữ, khi chữ sáng thì viền phải tối */ edge = '#FFFFFF'): EditingStyle {
   const s = redSubStyle(style)
   const subs = s.text.subtitles
-  return { ...s, text: { ...s.text, subtitles: { ...subs, maxLines: 1, style: { ...subs.style, color } } } }
+  return { ...s, text: { ...s.text, subtitles: { ...subs, maxLines: 1, style: { ...subs.style, color, stroke: { color: edge, width: subs.style.stroke?.width ?? 8 } } } } }
 }
 
 /**

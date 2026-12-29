@@ -8,7 +8,7 @@ import type { EditingStyle } from '@shared/schema/style'
 
 type SampleApi = Pick<
   StudioApi['ai'],
-  'analyzeSample' | 'cancelSample' | 'onSampleProgress' | 'fetchSampleAssets' | 'onSampleAssetProgress' | 'sampleLinkStatus' | 'fetchSampleLink' | 'onSampleLinkProgress' | 'discardSampleLinks'
+  'analyzeSample' | 'cancelSample' | 'onSampleProgress' | 'fetchSampleAssets' | 'onSampleAssetProgress' | 'gallery' | 'sampleLinkStatus' | 'fetchSampleLink' | 'onSampleLinkProgress' | 'discardSampleLinks'
 >
 
 export function mockSampleApis(getStyles: () => EditingStyle[]): SampleApi {
@@ -118,9 +118,9 @@ export function mockSampleApis(getStyles: () => EditingStyle[]): SampleApi {
     sampleLinkStatus: async () => ({ installed: ytdlp, supported: true, sizeMB: 36 }),
     fetchSampleLink: async (req) => {
       const say = (stage: SampleLinkProgress['stage'], progress: number, message: string): void => linkSubs.forEach((cb) => cb({ runId: req.runId, stage, progress, message }))
-      const m = /^(?:https?:\/\/)?(?:www\.|m\.|vm\.|vt\.)?(tiktok\.com|youtube\.com|youtu\.be)\/\S+$/i.exec(req.url.trim())
+      const m = /^(?:https?:\/\/)?(?:www\.|m\.|vm\.|vt\.)?(tiktok\.com|youtube\.com|youtu\.be|capcut\.com)\/\S+$/i.exec(req.url.trim())
       if (!m) throw new Error('Chỉ nhận link TikTok hoặc YouTube (vd https://www.tiktok.com/@kenh/video/…).')
-      if (!ytdlp) {
+      if (!ytdlp && !/capcut/i.test(m[1])) {
         if (!req.install) throw new Error('Cần cài công cụ tải video trước.')
         for (let i = 1; i <= 5; i++) {
           if (cancelled.delete(req.runId)) throw new Error('Đã huỷ')
@@ -129,7 +129,7 @@ export function mockSampleApis(getStyles: () => EditingStyle[]): SampleApi {
         }
         ytdlp = true
       }
-      const site = /tiktok/i.test(m[1]) ? 'TikTok' : 'YouTube'
+      const site = /tiktok/i.test(m[1]) ? 'TikTok' : /capcut/i.test(m[1]) ? 'CapCut' : 'YouTube'
       for (let i = 0; i <= 10; i++) {
         if (cancelled.delete(req.runId)) throw new Error('Đã huỷ')
         say('download', i / 10, `Đang tải video… ${i * 10}%`)
@@ -143,6 +143,10 @@ export function mockSampleApis(getStyles: () => EditingStyle[]): SampleApi {
       return () => linkSubs.delete(cb)
     },
     discardSampleLinks: async () => undefined,
+    gallery: async (q) => {
+      await wait(400)
+      return Array.from({ length: 18 }, (_, i) => ({ id: `${q.site}_${q.theme}_${i}`, site: q.site, title: `${q.words || q.theme} ${i + 1}`, uses: 1_300_000 / (i + 1), sec: q.site === 'capcut' ? 9 + i : 0, clips: q.site === 'capcut' ? 4 + (i % 7) : 0, cover: '', link: `https://www.${q.site}.com/template-detail/demo/${i}` }))
+    },
   }
 }
 

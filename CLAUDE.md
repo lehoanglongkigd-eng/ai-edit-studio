@@ -5,7 +5,8 @@ Claude Code tự đọc file này mỗi khi mở dự án, trên Mac hay Windows
 ## Dự án
 
 - App desktop ra lệnh cho CapCut dựng video. App là «đầu não»: đọc source, học clip mẫu, viết lời, chọn cảnh, giọng, nhạc, tiếng động; CapCut là nơi dựng và chỉnh tay. Windows x64 đưa sang CapCut; macOS (arm64, x64) chỉ xuất MP4.
-- Từ 0.17 (28/12/2026) giao diện chỉ còn ba tấm «Source + Mẫu = Video», tông đỏ burgundy và trắng kem. Chủ dự án muốn tinh gọn, ai cũng dùng được: đừng thêm lại timeline, mục «Đã dựng» hay «Công cụ khác».
+- Từ 0.17 (28/12/2026) giao diện chỉ còn ba tấm Source, Mẫu, Video. Chủ dự án muốn tinh gọn, ai cũng dùng được: đừng thêm lại timeline, mục «Đã dựng» hay «Công cụ khác».
+- Từ 0.18 (29/12/2026) giao diện kiểu kính lỏng (Liquid Glass), chủ dự án muốn thân thiện, sang, hơi tương lai: không có dấu «+» và «=» giữa các tấm. Nền thép đen, kính khói, cả app một màu nhấn (`shared/accent.ts`, mặc định xanh chanh, đổi trong Cài đặt). Bản lụa hồng đã làm và bị chê «nữ tính quá» (29/12/2026), đừng quay lại hồng. Trang điện thoại luôn theo cùng kiểu với máy tính. Màu của giao diện không dính tới màu chữ trong video (hộp trắng viền đen, phụ đề đỏ viền trắng là chuẩn đã duyệt).
 - Công nghệ: Electron + TypeScript + React + Zustand + Immer + zod. Build bằng electron-vite, đóng gói bằng electron-builder 26, test bằng vitest.
 - Repo GitHub công khai: `lehoanglongkigd-eng/ai-edit-studio`, nhánh `main`.
 - Tài liệu (đọc khi cần):
@@ -18,11 +19,12 @@ Claude Code tự đọc file này mỗi khi mở dự án, trên Mac hay Windows
 - Bố cục mã:
   - `src/main`: tiến trình Electron chính.
     - `render/`: `exporter.ts` xuất video, `graph.ts` dựng filter FFmpeg, `hw.ts` tăng tốc phần cứng.
-    - `templates/`: hàng đợi dựng (`runner.ts`, `service.ts`), Thời sự (`news/plan.ts`, `grid.ts`, `editor.ts`), nghe lời nói (`listen.ts`), thông báo góc màn hình (`notice.ts`).
-      - `points/` là Kiến thức, Beauty và mẫu của người dùng: `script.ts` + `plan.ts` cho video đọc lời, `text.ts` nhạc và chữ, `live-cut.ts` + `live.ts` cắt livestream, `moments.ts` + `sounds.ts` chọn chỗ và loại tiếng động.
+    - `media/camera.ts`: đo máy quay rung hay lia êm ở từng khoảnh khắc, để chọn khúc cắt.
+    - `templates/`: hàng đợi dựng (`runner.ts`, `service.ts`), Thời sự (`news/plan.ts`, `grid.ts`, `editor.ts`), nghe lời nói (`listen.ts`), thông báo góc màn hình và về điện thoại (`notice.ts`).
+      - `points/` là Kiến thức, Beauty và mẫu của người dùng: `script.ts` + `plan.ts` cho video đọc lời, `text.ts` nhạc và chữ, `reel.ts` + `reel-ask.ts` chỉ nhạc, `live-cut.ts` + `live.ts` cắt livestream, `moments.ts` + `sounds.ts` chọn chỗ và loại tiếng động.
     - `capcut/`: ghi dự án CapCut, kho nhạc, hiệu ứng và nhãn dán CapCut trên máy, học mẫu từ clip (`host.ts`, `from-sample.ts`), bộ tự bấm giọng (`auto-voice.ts`, `robot.ps1`).
-    - `phone/`: trang ra lệnh trên điện thoại (`page.html`, `host.ts`, `server.ts`), mặc định tắt.
-    - `brain/`, `ai/`, `sample/`: đọc hiểu source, gọi Claude và các dịch vụ AI. Còn vài luồng dựng cũ (Director, Montage, Edit theo mẫu) không có cửa vào trên giao diện nữa.
+    - `phone/`: trang ra lệnh trên điện thoại (`page.html`, `host.ts`, `server.ts`), nhận clip (`inbox.ts`), báo về điện thoại (`push.ts`, `sw.js`, `tailnet.ts`), mặc định tắt.
+    - `brain/`, `ai/`, `sample/`: đọc hiểu source, gọi Claude và các dịch vụ AI, kho mẫu trên mạng (`sample/gallery.ts`). Còn vài luồng dựng cũ (Director, Montage, Edit theo mẫu) không có cửa vào trên giao diện nữa.
     - `updater*.ts`: tự cập nhật.
   - `src/renderer`: giao diện React. Màn duy nhất nằm ở `components/home/` (`SourceSheet`, `SampleSheet`, `VideoSheet`, lúc dựng là `JobSheet`; màu ở `home.css`), Cài đặt ở `components/settings/`.
   - `src/shared`: schema zod (`schema/project.ts`, `templates/job.ts`, …) và hàm dùng chung. Máy tính và điện thoại cùng lấy chữ từ `templates/progress.ts`, `templates/say.ts`, lệnh ra từ `command.ts`, tên app từ `app.ts`.
@@ -35,7 +37,7 @@ Claude Code tự đọc file này mỗi khi mở dự án, trên Mac hay Windows
 |---|---|
 | Cài thư viện (máy mới) | `npm install` |
 | Kiểm tra kiểu | `npm run typecheck` |
-| Chạy toàn bộ test | `node node_modules/vitest/vitest.mjs run` (khoảng 1.240 test; chia `--shard=1/4` … `4/4` chạy cùng lúc thì chưa tới 1 phút) |
+| Chạy toàn bộ test | `node node_modules/vitest/vitest.mjs run` (khoảng 1.330 test; chia `--shard=1/4` … `4/4` chạy cùng lúc thì chưa tới 1 phút) |
 | Chạy app khi phát triển | `npm run dev` |
 | Xem giao diện bằng trình duyệt (dữ liệu giả) | `node node_modules/vite/bin/vite.js --config vite.web.config.mts --port 5199 --strictPort` |
 | Sửa schema dự án xong | `npm run schema` (sinh lại `schemas/*.json`) |
@@ -100,12 +102,14 @@ Claude Code tự đọc file này mỗi khi mở dự án, trên Mac hay Windows
   - OCR Apple Vision (`src/main/media/eye.ts`, `npm run build:vision`).
   - whisper-cli cài bằng Homebrew khi thử nghiệm.
   - Trên Windows các phần này tự lùi về cách khác; test nào cần chúng thì tự bỏ qua.
+- **Chạy thử phần điện thoại thì phải thay `tailnet.ts` bằng bản giả.** `keepFar()` tự gọi `tailscale serve` thật khi `phone.json` có mục `https`: đã lỡ gọi trên máy chủ dự án lúc làm 0.18, may là chưa được cho phép nên không đổi gì. Test đã có `vi.mock` cho file này.
+- **iPhone chỉ nhận báo khi trang được ghim ra màn hình chính và mở bằng https.** Trang ghim không dùng chung bộ nhớ với Safari nên `start_url` phải kèm mã ghép.
 - **Dữ liệu của app không nằm trong repo:** cài đặt, khoá API, thư viện nhạc, job, giọng AI đã tạo. Nó nằm trong thư mục dữ liệu app trên từng máy. Sang máy mới, người dùng tự nhập lại khoá trong Cài đặt.
 
-## Trạng thái (28/12/2026)
+## Trạng thái (29/12/2026)
 
-- Bản đã phát hành trên GitHub: **0.17.1** (tên dạng nói rõ có giọng đọc hay không, hết đuôi đen, video chỉ nhạc và chữ sát độ dài đã đặt). 0.17.0 là bản đổi tên CUKCUK: giao diện ba tấm, chỉ nhạc và chữ, cắt livestream, nhãn dán, ảnh bìa. Bản 0.16.0 chỉ dùng thử trên một máy, không phát hành: các máy khác đi thẳng từ 0.15.0 lên 0.17.0.
+- Bản đã phát hành trên GitHub: **0.18.0** (giao diện tối kính khói một màu nhấn, xem trước và bỏ từng clip trong Source, app đo độ run và đường lia để chọn khúc quay, dạng «Beauty, chỉ nhạc», 16 mẫu có sẵn, kho mẫu trên mạng, gửi clip và nhận báo trên iPhone). 0.17.1: tên dạng nói rõ có giọng đọc hay không, hết đuôi đen. 0.17.0 là bản đổi tên CUKCUK: giao diện ba tấm, chỉ nhạc và chữ, cắt livestream, nhãn dán, ảnh bìa. Bản 0.16.0 chỉ dùng thử trên một máy, không phát hành: các máy khác đi thẳng từ 0.15.0 lên 0.17.0.
 - Mã nguồn đầy đủ của 0.16.0 (còn timeline và các công cụ cũ): `release/0.16.0/ma-nguon-0.16.0.zip`, chỉ có trên máy của chủ dự án.
 - Đã chạy thật ở 0.17.0 trên máy chủ dự án (28/12/2026): tự cập nhật qua GitHub, app tự bấm tạo giọng CapCut, nhãn dán và ảnh bìa vào dự án.
-- Chưa thử trên CapCut thật: cắt livestream. Chưa thử với Claude thật: học mẫu, chọn đoạn livestream, viết gọn chữ khi bài quá dài (0.17.1).
+- Chưa thử trên CapCut thật: cắt livestream, «Beauty, chỉ nhạc» (0.18). Chưa thử với Claude thật: học mẫu, chọn đoạn livestream, viết gọn chữ khi bài quá dài (0.17.1), xếp cảnh cho «Beauty, chỉ nhạc» (0.18). Chưa thử trên iPhone thật: gửi clip, «Bật báo» qua Tailscale (0.18).
 - README là trang giới thiệu cho người dùng, ngắn, hai ngôn ngữ Việt và Anh, sửa bên này thì sửa cả bên kia. Phần cho người sửa mã nằm ở `docs/PHAT-TRIEN.md`.

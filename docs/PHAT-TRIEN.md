@@ -60,7 +60,7 @@ Ghi thay đổi vào `CHANGELOG.md`, tăng `version` trong `package.json` và `p
 |---|---|---|
 | Viết lời, chọn cảnh, học mẫu (mục AI) | Claude, hoặc dịch vụ tương thích OpenAI | tự viết lời, chọn cảnh theo tên file |
 | Nghe lời nói trong clip (mục AI) | whisper.cpp ngay trên máy, app tự cài | không cắt được livestream, phụ đề của giọng thu sẵn rải đều |
-| Giọng đọc (mục Giọng đọc) | CapCut, Vbee, FPT.AI, Viettel AI, ElevenLabs, giọng của máy | chọn dạng «Chỉ nhạc và chữ» |
+| Giọng đọc (mục Giọng đọc) | CapCut, Vbee, FPT.AI, Viettel AI, ElevenLabs, giọng của máy | chọn dạng «Chỉ nhạc và chữ» hoặc «Beauty, chỉ nhạc» |
 | Ảnh minh hoạ (mục Ảnh và nhạc) | OpenAI hoặc dịch vụ tương thích, tính phí theo ảnh | chỉ dùng cảnh trong source |
 | Cảnh video AI (mục Ảnh và nhạc) | Seedance, Replicate, tính phí theo cảnh | dùng lại cảnh trong source |
 

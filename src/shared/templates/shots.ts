@@ -6,13 +6,29 @@ import type { SourceScan } from '../control'
 import type { JobPlan, JobState, PlanScript } from './job'
 
 export type Shot = { path: string; sec?: number } | null
-export type SourceFile = { path: string; kind: 'video' | 'image'; sec: number }
+export type SourceFile = { path: string; kind: 'video' | 'image'; sec: number; /** (0.18) clip app chưa đo lần nào */ fresh?: true }
 
+/** (0.18) cùng một file dù đường dẫn ghi khác kiểu gạch chéo, chữ hoa, hay dấu tiếng Việt tách rời */
+export const sameFile = (p: string): string => p.normalize('NFC').replace(/[\\/]+/g, '/').toLowerCase()
+/** (0.18) trừ ra những file người dùng đã bỏ bằng dấu X */
+export function keepFiles<T extends { path: string }>(files: T[], drop: string[] | undefined): T[] {
+  if (!drop?.length) return files
+  const out = new Set(drop.map(sameFile))
+  return files.filter((f) => !out.has(sameFile(f.path)))
+}
+
+/** (0.18) clip của mọi thư mục source; hai thư mục lồng nhau thì mỗi clip chỉ tính một lần, đúng như lúc dựng */
+export function gather(folders: string[], scans: Record<string, { files: SourceFile[] } | null | undefined>): SourceFile[] {
+  const all = folders.flatMap((f) => scans[f]?.files ?? [])
+  return folders.length < 2 ? all : [...new Map(all.map((x) => [sameFile(x.path), x])).values()]
+}
 /** các clip và ảnh app đọc được trong một thư mục source */
 export function sourceFiles(r: Pick<SourceScan, 'folder' | 'files'>): SourceFile[] {
   const sep = r.folder.includes('\\') ? '\\' : '/'
-  return r.files.flatMap((x) => (x.kind === 'audio' ? [] : [{ path: r.folder + sep + x.name, kind: x.kind, sec: x.durationSec ?? 0 }]))
+  return r.files.flatMap((x) => (x.kind === 'audio' ? [] : [{ path: r.folder + sep + x.name, kind: x.kind, sec: x.durationSec ?? 0, ...(x.fresh ? { fresh: x.fresh } : {}) }]))
 }
+/** (0.18) lượt dựng đầu phải đo chừng bao nhiêu giây video; clip dài chỉ đo khung khoá và vài đoạn hay nên tính như 30 giây */
+export const freshSec = (files: SourceFile[]): number => Math.round(files.reduce((n, x) => n + (x.fresh ? Math.min(30, x.sec) : 0), 0))
 
 export const scriptsOf = (plan: JobPlan | undefined): PlanScript[] => plan?.scripts ?? (plan?.script ? [plan.script] : [])
 /** nhiều video đọc chung một bài thì video nào cũng lấy bài đó */

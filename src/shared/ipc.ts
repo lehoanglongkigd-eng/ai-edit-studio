@@ -3,6 +3,7 @@
  * Renderer chỉ gọi qua `window.studio` (contextBridge) — không có quyền Node trực tiếp.
  */
 import type { PhoneInfo } from './phone'
+import type { GalleryAsk, GalleryItem } from './gallery'
 import type { CapcutDraftInfo, CapcutLearnRequest, CapcutLearnVideoRequest, CapcutLearnVideoResult, CapcutStyle, SampleAbout } from './capcut-style'
 import type { AspectRatio, Asset, AudioFxType, AssetEye, AssetKind, AssetMeta, Clip, ColorAdjust, MusicRights, Project, WordTiming } from './schema/project'
 import type { AppSettings, PublicSettings, SecretName, SettingsUpdate, TtsProvider } from './schema/settings'
@@ -613,6 +614,15 @@ export interface HwInfo {
   tried: string[]
 }
 
+/** (0.18) máy quay trong một clip: đoạn nào rung, đoạn nào lia / đẩy êm, kèm một câu cho người dùng */
+export interface ClipSteady {
+  dur: number
+  marks: { from: number; to: number; kind: 'shaky' | 'move' }[]
+  /** rung cả clip: app sẽ không dùng */
+  bad: boolean
+  say: string
+}
+
 /** (0.9.4) gợi ý của bước «Lọc source» cho một file */
 export interface SourceFilterItem {
   path: string
@@ -838,6 +848,8 @@ export interface StudioApi {
     scan(folder: string): Promise<string[]>
     /** width = bề ngang ảnh, bỏ trống = 320 */
     thumbnail(path: string, atSec?: number, width?: number): Promise<string | null>
+    /** (0.18) bản nhỏ, tám giây kể từ giây `sec`, để xem trước khi giao diện không phát thẳng được clip gốc (máy không giải mã được HEVC, file lạ) */
+    peek(path: string, sec?: number): Promise<string | null>
     waveform(path: string): Promise<number[] | null>
     analyzeReference(path: string): Promise<ReferenceAnalysis>
     /** Trích 1 khung hình (PNG) — dùng cho "Đóng băng khung" */
@@ -929,6 +941,8 @@ export interface StudioApi {
     onSampleLinkProgress(cb: (p: SampleLinkProgress) => void): () => void
     /** xoá clip tải từ link (không phải clip của bạn) khi đóng màn «Edit theo mẫu» */
     discardSampleLinks(paths: string[]): Promise<void>
+    /** (0.18) kho mẫu trên mạng: các clip công khai theo chủ đề, xem shared/gallery.ts */
+    gallery(q: GalleryAsk): Promise<GalleryItem[]>
     /** Tìm whisper.cpp + model đã cài trên máy (null nếu không có) */
     detectWhisper(): Promise<{ binaryPath: string; modelPath: string } | null>
     /** 0.7.2 — việc cần làm để có nhận lời nói + lượt cài đang chạy */
@@ -1014,6 +1028,8 @@ export interface StudioApi {
      * Gửi danh sách bỏ vào `excludeFiles` của job.
      */
     filterSource(folders: string[], hook?: string): Promise<SourceFilterItem[]>
+    /** (0.18) clip rung chỗ nào, lia đẹp chỗ nào (nhớ lại, lúc dựng dùng luôn); null = clip dài hoặc không đo được */
+    steady(path: string): Promise<ClipSteady | null>
     /** (0.11) xem trước: app hiểu gì trong source, kịch bản, cảnh cho từng ý — chưa dựng */
     preview(runId: string, job: TemplateJobInput): Promise<JobPlan>
     cancelPreview(runId: string): Promise<void>
@@ -1026,6 +1042,10 @@ export interface StudioApi {
     /** đổi mã ghép → mọi điện thoại phải quét lại */
     renew(): Promise<PhoneInfo>
     setFolders(list: string[]): Promise<PhoneInfo>
+    /** (0.18) báo về điện thoại khi dựng xong: nhờ Tailscale mở / thôi mở địa chỉ https cho trang điện thoại */
+    setBell(on: boolean): Promise<PhoneInfo>
+    /** (0.18) mở Tailscale để đăng nhập; trả về lỗi nếu không mở được */
+    openTailscale(): Promise<string>
   }
   /** (0.10) «mẫu của tôi»: học phong cách từ dự án CapCut trên máy (chỉ đọc) */
   capcut: {
@@ -1037,6 +1057,8 @@ export interface StudioApi {
     /** (0.11) học từ video — tiến độ qua `ai.onSampleProgress`, huỷ bằng `ai.cancelSample` */
     learnVideo(r: CapcutLearnVideoRequest): Promise<CapcutLearnVideoResult>
     removeStyle(id: string): Promise<CapcutStyle[]>
+    /** (0.18) đổi tên mẫu đã học */
+    renameStyle(id: string, name: string): Promise<CapcutStyle[]>
   }
   /** Kho nhạc theo mood */
   musicLib: {
@@ -1170,6 +1192,7 @@ export const IPC = {
   probe: 'media:probe',
   scan: 'media:scan',
   thumbnail: 'media:thumbnail',
+  peek: 'media:peek',
   waveform: 'media:waveform',
   analyzeReference: 'media:analyzeReference',
   projectSave: 'project:save',
@@ -1227,6 +1250,7 @@ export const IPC = {
   sampleLink: 'sample:link',
   sampleLinkProgress: 'sample:linkProgress',
   sampleLinkDiscard: 'sample:linkDiscard',
+  sampleGallery: 'sample:gallery',
   libGoogleFonts: 'library:googleFonts',
   libDownloadGoogleFont: 'library:downloadGoogleFont',
   sampleAssetProgress: 'sample:assetProgress',
@@ -1264,6 +1288,7 @@ export const IPC = {
   jobsScanSource: 'jobs:scan-source',
   jobsReadScript: 'jobs:read-script',
   jobsFilterSource: 'jobs:filter-source',
+  jobsSteady: 'jobs:steady',
   jobsPreview: 'jobs:preview',
   jobsPreviewCancel: 'jobs:preview-cancel',
   jobsPreviewProgress: 'jobs:preview-progress',
@@ -1272,12 +1297,15 @@ export const IPC = {
   phoneSetOn: 'phone:set-on',
   phoneRenew: 'phone:renew',
   phoneSetFolders: 'phone:set-folders',
+  phoneBell: 'phone:bell',
+  phoneTailscale: 'phone:tailscale',
   capcutOpen: 'capcut:open',
   capcutDrafts: 'capcut:drafts',
   capcutStyles: 'capcut:styles',
   capcutLearn: 'capcut:learn',
   capcutLearnVideo: 'capcut:learn-video',
   capcutStyleRemove: 'capcut:style-remove',
+  capcutStyleRename: 'capcut:style-rename',
   musicLibList: 'musiclib:list',
   musicLibSetMood: 'musiclib:set-mood',
   musicLibSave: 'musiclib:save',

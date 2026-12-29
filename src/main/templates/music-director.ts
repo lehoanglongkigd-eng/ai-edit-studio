@@ -20,6 +20,8 @@ export interface MusicBrief {
   bodyForm: 'speech' | 'music' | 'voice'
   /** đoạn lời mẫu / lời đọc tiếp — để hiểu nội dung (cắt ngắn) */
   bodyText?: string
+  /** (0.18) không giọng, không chữ: `hook` là tên bộ cảnh, `bodyText` là các cảnh lần lượt */
+  silent?: boolean
   totalSec: number
   count: number
   /** người dùng chọn sẵn mood (Claude chỉ xếp hạng trong không khí đó) */
@@ -133,7 +135,7 @@ export function musicPrompt(b: MusicBrief, cands: LibTrack[]): string {
     : ''
   return `Bạn chọn nhạc nền cho video TikTok ${b.kind ? `kiểu ${b.kind}` : 'kiểu thời sự / hóng biến / săn sao (giật tít, drama)'}. Bạn không nghe được nhạc, hãy suy ra từ thông tin đo được.
 
-Hook (giọng AI đọc): "${b.hook}"${b.headline ? `\nTít: "${b.headline}"` : ''}${b.topic ? `\nNội dung hình: ${b.topic}` : ''}${b.bodyText ? `\nLời thân (trích): "${b.bodyText.slice(0, 600)}"` : ''}${b.notes?.trim() ? `\nGhi chú của người dựng (làm theo nếu nói về nhạc / nhịp / không khí): "${b.notes.trim().slice(0, 500)}"` : ''}
+${b.silent ? 'Video chỉ có hình và nhạc, không giọng đọc, không chữ. Bộ cảnh' : 'Hook (giọng AI đọc)'}: "${b.hook}"${b.headline ? `\nTít: "${b.headline}"` : ''}${b.topic ? `\nNội dung hình: ${b.topic}` : ''}${b.bodyText ? `\n${b.silent ? 'Các cảnh lần lượt' : 'Lời thân (trích)'}: "${b.bodyText.slice(0, 600)}"` : ''}${b.notes?.trim() ? `\nGhi chú của người dựng (làm theo nếu nói về nhạc / nhịp / không khí): "${b.notes.trim().slice(0, 500)}"` : ''}
 Video ~${Math.round(b.totalSec)}s, ${b.count} bản (mỗi bản một bài khác nhau nếu được); ${form}.${b.mood ? `\nNgười dùng chọn không khí: ${b.mood} (${MOODS.find((m) => m.id === b.mood)?.label ?? ''}).` : ''}${lean}${b.vibe?.trim() ? `\nVideo mẫu người dùng muốn giống: "${b.vibe.trim().slice(0, 300)}"` : ''}
 
 Kinh nghiệm:
@@ -143,7 +145,7 @@ Kinh nghiệm:
 - Xả hàng / giá sốc / săn sale / chơi lớn → hype, trap, phonk nhẹ, upbeat; năng lượng cao, sáng.
 - Cảm động / biết ơn / quà tặng ý nghĩa → piano, emotional, cinematic nhẹ.
 - Hài / troll → quirky, comedic, pizzicato vui.
-- Thân lời nói thật → tránh bài nhiều lời hát, ưu tiên nền đều (biến thiên thấp–vừa), không quá sáng chói.
+${b.silent ? '- Chỉ có nhạc → nhịp rõ để cắt cảnh theo, nghe hiện đại và sang, có đoạn lên cao trào. Cảnh làm đẹp hợp R&B nhẹ, house nhẹ, lofi có nhịp, pop điện tử êm; tránh nhạc trẻ con, nhạc không lời kiểu thang máy.\n' : ''}- Thân lời nói thật → tránh bài nhiều lời hát, ưu tiên nền đều (biến thiên thấp–vừa), không quá sáng chói.
 - Ưu tiên bài đủ dài và có đoạn kết tự nhiên.
 
 Mood của app: ${MOODS.map((m) => `${m.id} (${m.label})`).join(', ')}.

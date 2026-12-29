@@ -2,7 +2,7 @@
 <h1 align="center">CUKCUK</h1>
 <p align="center"><a href="https://github.com/lehoanglongkigd-eng/ai-edit-studio/releases/latest"><b>Tải cho Windows / Download for Windows</b></a></p>
 
-![Màn hình chính của CUKCUK](docs/anh/man-hinh-chinh.png)
+![Màn hình chính của CUKCUK](docs/anh/man-hinh-chinh.webp)
 
 <!-- mô tả: trang tải bản mới trên GitHub cũng lấy đúng đoạn này, xem scripts/prepare-release.mjs -->
 **CUKCUK** là app ra lệnh cho CapCut dựng video ngắn, phát triển bởi **MAICOLONK**.
@@ -10,13 +10,13 @@
 ### Tính năng
 
 - Đưa clip, chọn mẫu, ghi chủ đề: app dựng sẵn video trong CapCut
-- Học kiểu dựng từ link TikTok, YouTube
-- AI viết kịch bản, một lượt tới 5 video khác nhau
-- Giọng đọc CapCut hoặc Vbee
-- Video chỉ có nhạc và chữ cho clip beauty
+- Tự chọn khúc quay đẹp, bỏ khúc run
+- Học kiểu dựng từ link TikTok, YouTube, CapCut
+- AI viết kịch bản, giọng đọc CapCut hoặc Vbee, một lượt tới 5 video khác nhau
+- Video beauty chỉ có nhạc, hoặc nhạc và chữ
 - Cắt livestream thành video ngắn
 - Tự thêm nhạc, tiếng động, nhãn dán, ảnh bìa
-- Ra lệnh được từ điện thoại
+- Ra lệnh, gửi clip và nhận báo trên điện thoại
 
 ---
 
@@ -25,13 +25,13 @@
 ### Features
 
 - Add clips, pick a style, name the topic: the video is ready to edit in CapCut
-- Learns editing styles from TikTok and YouTube links
-- AI writes the scripts, up to 5 different videos at once
-- CapCut or Vbee voice-over
-- Music-and-text videos for beauty clips
+- Picks the best moments and skips shaky footage
+- Learns editing styles from TikTok, YouTube and CapCut links
+- AI scripts with CapCut or Vbee voice-over, up to 5 different videos at once
+- Beauty videos with music only, or music and text
 - Turns livestreams into short videos
 - Adds music, sound effects, stickers and a cover
-- Control it from your phone
+- Control it, send clips and get notified on your phone
 <!-- hết mô tả -->
 
 ### Cài đặt / Install

@@ -4,6 +4,7 @@
  * chạy được ở main (bộ não) và renderer. Hoạt ảnh (gạch giá chạy, hiện dần, bộ đếm) do trình vẽ chữ
  * dùng chung Preview/Export thực hiện — xem `textFrameParams` trong render-model.
  */
+import { BOX_TONES } from '../box-tones'
 import { fontCssById } from '../fonts'
 import { hashString } from '../ids'
 import { brandFontCss, type BrandKit } from '../library'
@@ -134,9 +135,9 @@ function style(ar: AspectRatio, kind: TextKind, patch: Partial<TextStyle>): Text
 export const POINT_INK = { knowledge: '#2A2438', beauty: '#4A2630' } as const
 
 /** màu cố định của box tin tức (theo mẫu kênh tin nóng — không đổi theo Brand kit để giữ đúng kiểu) */
-export const NEWSBOX = { red: '#E3121B', ink: '#111111', paper: '#FFFFFF' } as const
+export const NEWSBOX = BOX_TONES.hot
 /** (0.13) cùng kiểu hộp, tông dịu cho Beauty */
-export const NEWSBOX_SOFT = { red: '#B4475C', ink: '#4A2630', paper: '#FFFFFF' } as const
+export const NEWSBOX_SOFT = BOX_TONES.soft
 
 /**
  * Vị trí «Dưới» của box tin tức khung dọc — đúng chỗ người dùng đã kéo tay và chốt (0.9.1): tâm hộp tít 0,751 chiều cao,
@@ -627,7 +628,7 @@ export function buildGraphic(g: Graphic, ctx: GraphicContext): TextClip[] {
       const v = ar === '9:16'
       // (0.13) `compact` = hộp nhỏ của từng ý: cùng kiểu, nét và bóng mảnh theo cỡ chữ
       const small = g.compact === true
-      const C = g.tone === 'soft' ? NEWSBOX_SOFT : NEWSBOX
+      const C = BOX_TONES[g.tone ?? 'hot']
       const fit = small ? fitPointBox(headline, ar, ctx.slot === 'low') : fitNewsbox(headline, ar)
       const pad = small ? 26 : v ? 34 : 30
       const head = style(ar, 'caption', {

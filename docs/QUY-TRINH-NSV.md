@@ -8,20 +8,21 @@ Dùng trên Windows có cài CapCut. Quy trình cũ (kịch bản Excel, thư m�
 
 ## Ba bước
 
-Mở app là thấy ba tấm đứng cạnh nhau: **Source + Mẫu = Video**.
+Mở app là thấy ba tấm đứng cạnh nhau: **Source**, **Mẫu**, **Video**. Muốn đổi màu nhấn của app thì vào Cài đặt, mục Chung; trang trên điện thoại đổi theo.
 
-1. **Source**: thả thư mục clip vào, hoặc bấm để chọn. Thêm được nhiều thư mục.
+1. **Source**: thả thư mục clip vào, hoặc bấm để chọn. Thêm được nhiều thư mục. Kéo thanh bên phải để xem hết clip, để chuột vào một clip thì xem trước, bấm **×** ở góc clip để bỏ clip đó khỏi lượt dựng (file trong máy vẫn còn nguyên, bấm **Lấy lại hết** là dùng lại).
 2. **Mẫu**: chọn một mẫu bằng hình. Muốn video giống một clip nào đó thì gửi clip ấy cho app học (phần dưới).
 3. **Video**: chọn dạng video, ghi video nói về gì, chọn số video, rồi bấm **Dựng**.
 
 Muốn đọc lời trước thì bấm **Xem kịch bản**. Sửa được từng chữ, hoặc cho AI viết lại riêng một bài.
 
-### Ba dạng video
+### Bốn dạng video
 
 | Dạng | Hợp với | Bạn cần đưa |
 |---|---|---|
 | **Có giọng đọc** | chia sẻ kiến thức, tin nóng, giới thiệu sản phẩm | thư mục clip, chủ đề (hoặc bài tự viết), giọng đọc |
 | **Chỉ nhạc và chữ** | clip beauty quay đẹp, không cần nói (video ra KHÔNG có giọng đọc) | thư mục clip, video giới thiệu gì (hoặc tự ghi từng dòng chữ) |
+| **Beauty, chỉ nhạc** | khoe hình: tóc bay, da mịn, cận sản phẩm (không giọng, không chữ) | thư mục clip; muốn thấy cảnh gì thì ghi, để trống cũng được |
 | **Cắt livestream** | lấy nội dung từ phiên live, buổi quay dài có người nói | file video live, muốn lấy đoạn nói về gì (để trống thì app tự chọn) |
 
 ### Nhiều video một lượt
@@ -38,11 +39,13 @@ Bấm **Thêm thông tin sản phẩm** rồi dán thông số, giá, công dụ
 
 ## Gửi clip mẫu cho app học
 
-Dán link TikTok hoặc YouTube vào tấm Mẫu rồi bấm **Học**, hoặc thả file video vào đó. Mất khoảng 1 đến 2 phút, phí Claude khoảng 0,35 USD một clip, clip dài tối đa 3 phút.
+Dán link TikTok, YouTube hoặc link mẫu CapCut vào tấm Mẫu rồi bấm **Học**, hoặc thả file video vào đó. Mất khoảng 1 đến 2 phút, phí Claude khoảng 0,35 USD một clip, clip dài tối đa 3 phút.
 
-App học nhịp cắt, kiểu chữ, vị trí chữ, không khí nhạc, cách dùng tiếng động và dạng video. Học xong app **tự lưu thành mẫu** có hình của clip đó và dùng luôn cho lệnh đang soạn. Lần sau chỉ cần bấm chọn lại.
+App học nhịp cắt, kiểu chữ, vị trí chữ, không khí nhạc, cách dùng tiếng động và dạng video. Học xong app **tự lưu thành mẫu**, tự đặt tên, có hình của clip đó và dùng luôn cho lệnh đang soạn. Lần sau chỉ cần bấm chọn lại. Muốn đổi tên hay xoá thì bấm chọn mẫu đó, hai nút nằm ngay bên dưới.
 
-Mẫu có sẵn: Kiến thức, Beauty, Thời sự.
+Chưa có clip nào để gửi thì bấm **Kho mẫu**: chọn chủ đề (Làm đẹp, Tóc, Bếp ga, Nồi chiên…), để chuột vào để xem thử, ưng thì bấm học. Kho lấy từ trang mẫu công khai của CapCut và YouTube Shorts nên cần có mạng. TikTok không cho app đọc danh sách: bấm **Tìm trên TikTok** để mở trình duyệt, thấy clip hợp thì chép link dán vào tấm Mẫu.
+
+Mẫu có sẵn, không cần học: Kiến thức, Beauty, Thời sự dùng cho mọi dạng; thêm 16 mẫu theo dạng như Cảnh báo, Từng bước, So sánh, Mở hộp, Trước và sau, Phim sản phẩm.
 
 ---
 
@@ -79,6 +82,8 @@ Bấm **Mở ảnh bìa** lúc vừa dựng xong. File tên «Ảnh bìa 1 - <t�
 
 ## Quay sao cho app dựng hay
 
+App đo độ run và đường lia của từng clip rồi mới chọn giây để cắt: lấy khúc êm và khúc lia đẹp, tránh khúc run. Clip nào run từ đầu tới cuối thì app không dùng và ghi lại lý do.
+
 1. Mỗi clip một hành động, giữ máy 3–5 giây. Quay dư vài góc cho cùng một ý.
 2. Quay dọc 9:16. Clip ngang vẫn dùng được nhưng bị cắt hai bên.
 3. Để riêng clip của một video hay một sản phẩm vào một thư mục. Đừng để lẫn ảnh chụp màn hình, dự án Premiere, bản nháp.
@@ -100,11 +105,22 @@ Thiếu bài hợp không khí thì app tìm online, chỉ lấy bài được p
 
 ## Ra lệnh từ điện thoại
 
-Bấm **Điện thoại** ở thanh trên, bật lên rồi quét mã bằng camera. Trang trên điện thoại cũng ba tấm như máy tính: chọn source trong máy, chọn mẫu hoặc dán link để học, ghi yêu cầu rồi bấm Dựng. Mã cố định, thêm trang vào màn hình chính là lần sau mở được ngay.
+Bấm **Điện thoại** ở thanh trên, bật lên rồi quét mã bằng camera. Trang trên điện thoại cũng ba tấm như máy tính: gửi clip từ điện thoại hoặc chọn source trong máy, chọn mẫu hoặc dán link để học, ghi yêu cầu rồi bấm Dựng. Mã cố định, thêm trang vào màn hình chính là lần sau mở được ngay.
 
 - Cùng Wi-Fi thì dùng được luôn. Dùng 4G thì cài Tailscale trên cả hai máy.
 - Máy tính phải đang bật và app đang chạy. Dùng giọng CapCut thì đừng khoá màn hình.
+- **Gửi clip**: bấm «Gửi clip», chọn trong thư viện ảnh. Clip nằm trong `Documents\AI Edit Studio\Từ điện thoại` trên máy tính. Rớt mạng thì app gửi tiếp chỗ dở, đừng tắt màn hình lúc đang gửi.
 - Dựng xong, chạm vào hình một video để xem và lưu ảnh bìa về điện thoại.
+
+### Nhận báo khi dựng xong
+
+Cần Tailscale trên cả hai máy, cùng một tài khoản.
+
+1. Trên máy tính: bấm **Điện thoại**, bấm **Bật báo**. Lần đầu Tailscale có thể đưa ra một trang để bạn bấm cho phép.
+2. Trên iPhone (iOS 16.4 trở lên): quét mã mới bằng camera, bấm nút Chia sẻ, chọn **Thêm vào MH chính**.
+3. Mở CUKCUK từ màn hình chính, bấm **Bật** ở dòng «Báo khi dựng xong». Điện thoại nhận ngay một tin thử.
+
+Từ đó, lượt nào gửi từ điện thoại mà dựng xong, bị lỗi hay cần bạn thì điện thoại có thông báo, kể cả khi đang tắt màn hình. Android làm tương tự, không cần thêm vào màn hình chính.
 
 ---
 

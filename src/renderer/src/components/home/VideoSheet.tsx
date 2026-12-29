@@ -1,12 +1,13 @@
 /** (0.17) TẤM 3, VIDEO (đang soạn): dạng video, mấy video, nói về gì, rồi Dựng. Mỗi video là một khung vẽ đúng hình và tít sẽ ra */
-import { FileText, Loader2, Mic, Music, RefreshCw, Scissors } from 'lucide-react'
+import { FileText, Loader2, Mic, Music, RefreshCw, Scissors, Type } from 'lucide-react'
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { COUNTS, draftTitle, varietyText } from '@shared/command'
-import { FORM_LABEL, type VideoForm } from '@shared/templates/form'
+import { FORM_LABEL, VideoFormSchema, type VideoForm } from '@shared/templates/form'
 import { OWN_MAX } from '@shared/templates/own-script'
 import { FACTS_SAY, FORM_SAY, NEWS_SAY, VOICE_SAY } from '@shared/templates/say'
-import { setTake, TAKE_TEXT_MAX, TOPIC_CHOICES } from '@shared/templates/takes'
+import { pickFor, setTake, TAKE_TEXT_MAX, topicChoices } from '@shared/templates/takes'
 import { editor } from '../../store/editor'
+import { SHEET, useGlass } from '../Glass'
 import { WhisperSetup } from '../WhisperSetup'
 import { Seg, withNow } from './bits'
 import { Frame } from './Frame'
@@ -16,15 +17,20 @@ import { hookShot, scriptAt, spread } from './shots'
 import type { Command } from './useCommand'
 
 /** cùng hình với trang điện thoại */
-const FORM_ICON = { voice: Mic, text: Music, live: Scissors }
+const FORM_ICON = { voice: Mic, text: Type, music: Music, live: Scissors }
 const formLabel = (v: VideoForm): ReactNode => {
   const Icon = FORM_ICON[v]
   return (
     <>
-      <Icon size={16} aria-hidden /> {FORM_LABEL[v]}
+      <Icon size={18} aria-hidden /> <span>{FORM_LABEL[v]}</span>
     </>
   )
 }
+
+/** máy đặt giảm chuyển động */
+const calm = (): boolean => matchMedia('(prefers-reduced-motion: reduce)').matches
+/** ô chữ thấp nhất mấy dòng; dài hơn thì tự giãn (home.css) */
+const rows = (n: number): CSSProperties => ({ '--rows': n }) as CSSProperties
 
 /** ô chữ có nhãn; nút phụ đứng cạnh nhãn chứ không nằm trong nhãn, không thì bấm vào nhãn lại trúng nút */
 function Field({ id, label, bad, aside, children }: { id: string; label: string; bad?: boolean; aside?: ReactNode; children: ReactNode }) {
@@ -44,12 +50,15 @@ export function VideoSheet({ c }: { c: Command }) {
   const [open, setOpen] = useState<number | null>(null)
   const [facts, setFacts] = useState(false)
   const ref = useRef<HTMLElement>(null)
+  useGlass(ref, SHEET)
   const news = to.kind === 'news'
   const mode = news ? 'voice' : d.mode
-  const mine = mode !== 'live' && d.script === 'own'
+  /** AI viết hay tự viết: chỉ hai dạng có lời, có chữ mới phải viết */
+  const written = mode === 'voice' || mode === 'text'
+  const mine = written && d.script === 'own'
   const say = FORM_SAY[mode]
   const n = size.count
-  const files = d.folders.flatMap((f) => c.scans[f]?.files ?? [])
+  const files = c.files
   const plan = c.script?.plan
   const gap = c.ask ? c.gaps.find((g) => g.at === c.ask!.at) : undefined
   const bad = (at: string): boolean => gap?.at === at
@@ -58,10 +67,17 @@ export function VideoSheet({ c }: { c: Command }) {
   useEffect(() => {
     if (c.ask) ref.current?.querySelector<HTMLElement>(`[data-ask="${c.ask.at}"]`)?.focus()
   }, [c.ask])
-  useEffect(() => setOpen(null), [c.script?.key, n])
+  // lệnh đổi thì bài đã viết hết hiệu lực: gập lại. (0.18) Bài MỚI về thì không gập, vì nút «Xem kịch bản» vừa mở nó ra
+  useEffect(() => {
+    if (!c.script) setOpen(null)
+  }, [c.script])
+  // nhiều video thì chỗ đọc nằm dưới khay khung hình, không cuộn tới là tưởng bấm không ăn
+  useEffect(() => {
+    if (open !== null) ref.current?.querySelector('.read')?.scrollIntoView({ block: 'nearest', behavior: calm() ? 'auto' : 'smooth' })
+  }, [open])
 
-  // Thời sự đọc nguyên văn câu mở đầu, livestream là lời thật: cả hai không cần dặn AI được nói gì về sản phẩm
-  const canFacts = !mine && mode !== 'live' && !news
+  // Thời sự đọc nguyên văn câu mở đầu, livestream là lời thật, chỉ nhạc thì không nói gì: không cần dặn AI được nói gì về sản phẩm
+  const canFacts = !mine && written && !news
   const showFacts = facts || Boolean(d.facts)
   const title = (i: number): string => {
     const s = scriptAt(plan, i)
@@ -83,7 +99,7 @@ export function VideoSheet({ c }: { c: Command }) {
   const readable = (i: number) =>
     scriptAt(plan, i) && (
       <button type="button" className="link" aria-expanded={open === i} onClick={() => toggle(i)}>
-        {open === i ? 'Gấp lại' : mode === 'text' ? 'Đọc chữ' : 'Đọc kịch bản'}
+        {open === i ? 'Gấp lại' : mode === 'text' ? 'Đọc chữ' : mode === 'music' ? 'Xem cảnh' : 'Đọc kịch bản'}
       </button>
     )
 
@@ -101,7 +117,7 @@ export function VideoSheet({ c }: { c: Command }) {
       <textarea
         id="v-own"
         data-ask="own"
-        rows={n > 1 ? 5 : 12}
+        style={rows(n > 1 ? 5 : 10)}
         value={d.own}
         maxLength={OWN_MAX * 10}
         placeholder={say.sample}
@@ -123,14 +139,14 @@ export function VideoSheet({ c }: { c: Command }) {
           )
         }
       >
-        <textarea id="v-topic" data-ask="topic" rows={n > 1 ? 2 : 3} maxLength={400} value={d.topic} placeholder={news ? NEWS_SAY.hint : say.hint} onChange={(e) => c.set('topic', e.target.value)} />
+        <textarea id="v-topic" data-ask="topic" style={rows(n > 1 ? 2 : 3)} maxLength={400} value={d.topic} placeholder={news ? NEWS_SAY.hint : say.hint} onChange={(e) => c.set('topic', e.target.value)} />
       </Field>
       <Field id="v-text" label={say.how} bad={bad('text')}>
-        <textarea id="v-text" data-ask="text" rows={n > 1 ? 2 : 3} value={d.text} placeholder={say.tip} onChange={(e) => c.set('text', e.target.value)} />
+        <textarea id="v-text" data-ask="text" style={rows(n > 1 ? 2 : 3)} value={d.text} placeholder={say.tip} onChange={(e) => c.set('text', e.target.value)} />
       </Field>
       {canFacts && showFacts && (
         <Field id="v-facts" label={FACTS_SAY.ask}>
-          <textarea id="v-facts" autoFocus={facts} rows={2} maxLength={4000} value={d.facts} placeholder={FACTS_SAY.hint} onChange={(e) => c.set('facts', e.target.value)} />
+          <textarea id="v-facts" autoFocus={facts} maxLength={4000} value={d.facts} placeholder={FACTS_SAY.hint} onChange={(e) => c.set('facts', e.target.value)} />
         </Field>
       )}
     </>
@@ -138,7 +154,9 @@ export function VideoSheet({ c }: { c: Command }) {
 
   // giọng CapCut thì chỗ chọn giọng đã nói rõ, ở đây chỉ nhắc dịch vụ tính tiền
   const cost = d.voice?.type === 'capcut' ? '' : c.cost
-  const status = gap ? gap.say : c.noEar ? 'Cài phần nghe lời nói ở trên rồi mới dựng được.' : c.noClaude ? 'Chưa kết nối Claude nên AI chưa làm được phần này.' : [c.minutes && `Mất ${c.minutes}.`, say.quiet, varietyText(d, to.kind, c.hasClaude), cost].filter(Boolean).join(' ')
+  // (0.18) chỉ nhạc thì không có Claude vẫn dựng được, nhưng phải nói trước là app không theo được lời dặn
+  const blind = mode === 'music' && !c.hasClaude ? 'Chưa kết nối Claude nên app chọn cảnh theo độ êm, chưa theo được lời dặn.' : ''
+  const status = gap ? gap.say : c.noEar ? 'Cài phần nghe lời nói ở trên rồi mới dựng được.' : c.noClaude ? 'Chưa kết nối Claude nên AI chưa làm được phần này.' : [c.minutes && `Mất ${c.minutes}.`, say.quiet, varietyText(d, to.kind, c.hasClaude), cost, blind].filter(Boolean).join(' ')
 
   return (
     <section className="sheet video" aria-labelledby="t-video" ref={ref}>
@@ -158,9 +176,19 @@ export function VideoSheet({ c }: { c: Command }) {
             </button>
           </p>
         )}
+        <Seg label="Dạng video" big value={d.mode} onPick={c.setMode} options={VideoFormSchema.options.map((v) => ({ value: v, label: formLabel(v), title: FORM_SAY[v].about }))} />
         <div className="line">
-          <Seg label="Dạng video" value={d.mode} onPick={c.setMode} options={(['voice', 'text', 'live'] as const).map((v) => ({ value: v, label: formLabel(v), title: FORM_SAY[v].about }))} />
-          {mode !== 'live' && (
+          {c.wantsVoice ? (
+            <p className="say-need" role="alert">
+              {mode === 'live' ? VOICE_SAY.live : VOICE_SAY.ask}{' '}
+              <button type="button" className="link" onClick={() => c.setMode('voice')}>
+                {VOICE_SAY.go}
+              </button>
+            </p>
+          ) : (
+            <p className="mode-say">{say.about}</p>
+          )}
+          {written && (
             <Seg
               label="Ai viết"
               value={d.script}
@@ -172,16 +200,6 @@ export function VideoSheet({ c }: { c: Command }) {
             />
           )}
         </div>
-        {c.wantsVoice ? (
-          <p className="say-need" role="alert">
-            {VOICE_SAY.ask}
-            <button type="button" className="link" onClick={() => c.setMode('voice')}>
-              {VOICE_SAY.go}
-            </button>
-          </p>
-        ) : (
-          mode !== 'voice' && <p className="mode-say">{say.about}</p>
-        )}
         {c.noEar && (
           <div className="ear">
             <b>Máy này chưa nghe được lời trong clip</b>
@@ -204,6 +222,8 @@ export function VideoSheet({ c }: { c: Command }) {
               {Array.from({ length: n }, (_, i) => {
                 const ai = from !== null && i >= from
                 const t = d.takes[i]
+                const pick = pickFor(t?.pick ?? '', to.kind, mode)
+                const topics = topicChoices(to.kind, mode)
                 return (
                   <li key={i}>
                     <b>Video {i + 1}</b>
@@ -211,13 +231,13 @@ export function VideoSheet({ c }: { c: Command }) {
                     <div>
                       {ai ? (
                         <>
-                          <select aria-label={`Chủ đề video ${i + 1}`} value={t?.pick ?? ''} onChange={(e) => c.set('takes', setTake(d.takes, i, { pick: e.target.value }))}>
+                          <select aria-label={`Chủ đề video ${i + 1}`} value={pick} onChange={(e) => c.set('takes', setTake(d.takes, i, { pick: e.target.value }))}>
                             <option value="">AI tự chọn</option>
-                            {TOPIC_CHOICES[to.kind].map((x) => (
+                            {(pick && !topics.includes(pick) ? [pick, ...topics] : topics).map((x) => (
                               <option key={x}>{x}</option>
                             ))}
                           </select>
-                          <input aria-label={`Ghi rõ chủ đề video ${i + 1}`} maxLength={TAKE_TEXT_MAX} value={t?.text ?? ''} placeholder={n > 3 ? 'Tự ghi' : mode === 'live' ? 'Ghi đoạn muốn lấy' : 'Tự ghi chủ đề'} onChange={(e) => c.set('takes', setTake(d.takes, i, { text: e.target.value }))} />
+                          <input aria-label={`Ghi rõ chủ đề video ${i + 1}`} maxLength={TAKE_TEXT_MAX} value={t?.text ?? ''} placeholder={n > 3 ? 'Tự ghi' : mode === 'live' ? 'Ghi đoạn muốn lấy' : mode === 'music' ? 'Ghi cảnh muốn thấy' : 'Tự ghi chủ đề'} onChange={(e) => c.set('takes', setTake(d.takes, i, { text: e.target.value }))} />
                         </>
                       ) : (
                         <p>{own[own.length > 1 ? i : 0]?.hook ?? 'Đọc bài của bạn'}</p>
@@ -238,11 +258,13 @@ export function VideoSheet({ c }: { c: Command }) {
             {!mine && (
               <div className="acts">
                 <button type="button" className="soft" disabled={Boolean(c.writing)} onClick={() => void c.read([...(c.script?.redo ?? []), open])}>
-                  <RefreshCw size={15} /> Viết lại bài này
+                  <RefreshCw size={15} /> {mode === 'music' ? 'Chọn lại cảnh' : 'Viết lại bài này'}
                 </button>
-                <button type="button" className="soft" onClick={c.editScript}>
-                  Sửa từng chữ
-                </button>
+                {written && (
+                  <button type="button" className="soft" onClick={c.editScript}>
+                    Sửa từng chữ
+                  </button>
+                )}
               </div>
             )}
           </div>
@@ -276,7 +298,7 @@ export function VideoSheet({ c }: { c: Command }) {
           mode !== 'live' &&
           !c.noClaude && (
             <button type="button" className="soft big" onClick={() => void c.read(c.script?.redo ?? []).then((ok) => ok && setOpen(0))}>
-              {mode === 'text' ? 'Xem chữ' : 'Xem kịch bản'}
+              {mode === 'text' ? 'Xem chữ' : mode === 'music' ? 'Xem cảnh' : 'Xem kịch bản'}
             </button>
           )
         )}

@@ -154,6 +154,16 @@ Tuỳ chọn `pacing.beatSync`: khi có nhạc nền, `VisualPlanner` ưu tiên 
 - **A-roll** (`voice-prep.ts → prepareARoll`, `director.ts`): làm sạch tiếng → ghép lại với HÌNH GỐC (copy luồng hình, không nén lại) → `speechSegments()` (cửa sổ 20 ms, ngưỡng thích ứng, bỏ tiếng động < 0,12s, lề 0,12s/0,2s, giữ quãng nghỉ < maxPauseSec). Các đoạn nói nối liền thành "thời gian dựng"; lời (ASR) và khoảng lặng được đổi sang thời gian dựng để căn kịch bản, ranh giới phân cảnh kéo về chỗ cắt (`snapToJoints`). Mỗi đoạn = 1 VideoClip (hình + tiếng) trên track chính → sửa tay không lệch tiếng; `applyPunchIns` zoom xen kẽ ở chỗ cắt nhảy; `arollBrollWindows` chọn cửa sổ B-roll, B-roll khung tạm bị bỏ (trừ chỗ có chỉ dẫn). Export: tiếng của asset gắn thẻ `voice` vào bus giọng → ducking nhạc.
 - Footage: planner LLM trả `footageKind` (video/ảnh); không có LLM thì `decideFootageKind()` đoán theo động từ chuyển động; `replicateVideoFootage()` (POST /v1/models/{owner}/{name}/predictions, Prefer: wait, thăm dò, tải ngay vì file hết hạn sau 1 giờ, giới hạn clip/lần dựng).
 
+## 9c. Màn ra lệnh, chọn khúc quay, điện thoại (v0.17, v0.18)
+
+Từ 0.17 giao diện chỉ còn màn ra lệnh ba tấm (`renderer/src/components/home/`); các phần timeline, Inspector ở trên vẫn còn trong lõi vì bản dựng vẫn là một `Project`, nhưng không còn cửa vào.
+
+- **Máy quay đang làm gì** (`main/media/camera.ts`, hàm thuần): đo khung hình dịch đi bao nhiêu giữa hai khung liền nhau trên bản xám cạnh dài 96 điểm, cả khung và từng ô. Phần đi êm là lia hoặc đẩy máy, phần lắc quanh đường êm là rung. Kết quả nằm trong cache phân tích clip, dùng ở `montage-plan.ts`, `grid.ts`, `source-filter.ts`, `points/reel.ts`.
+- **Dạng 'music'** (`points/reel.ts`, `points/reel-ask.ts`): chọn khúc đẹp trong đoạn máy êm, Claude xếp thứ tự, cắt theo phách. Không có Claude thì xếp theo quy tắc.
+- **Mẫu**: `shared/templates/presets.ts` là mẫu có sẵn (cùng dạng `CapcutStyle` với mẫu đã học), `main/sample/gallery.ts` đọc trang mẫu công khai của CapCut và YouTube. Bản đóng gói chỉ được nạp hình và clip từ các nơi ghi trong `GALLERY_HOSTS`.
+- **Lớp kính** (`renderer/src/lib/glass.ts`, `components/Glass.tsx`): một canvas WebGL2 nằm dưới giao diện, vẽ nền thép (`assets/nen.webp`), vệt đèn màu nhấn và các tấm kính bẻ cong nền ở mép. Chỉ vẽ lại khi có gì đổi. Máy không có WebGL2 thì dùng kính CSS (lớp `flat`); máy giảm chuyển động thì đèn đứng yên. Màu nhấn nằm ở `shared/accent.ts`, áp bằng biến CSS (`renderer/src/lib/accent.ts`), trang điện thoại nhận qua `/api/options`.
+- **Điện thoại** (`main/phone/`): `server.ts` là máy chủ HTTP trong mạng nội bộ, kiểm tra Host, Origin và mã ghép; `inbox.ts` nhận clip từng khúc; `push.ts` là Web Push (RFC 8291, 8292) viết bằng `node:crypto`; `tailnet.ts` nhờ lệnh `tailscale serve` mở địa chỉ https, chỉ khi người dùng bấm «Bật báo»; `sw.js` là phần chạy ngầm trên điện thoại. Trang mở bằng http thì không có `sw.js` và không nhận báo được, đó là luật của trình duyệt.
+
 ## 10. Tự cập nhật & phát hành
 
 - `main/updater.ts` (electron-updater) đọc nguồn cập nhật mà electron-builder ghi vào `resources/app-update.yml` lúc build. Nguồn là GitHub Releases (`UPDATE_REPO`) hoặc máy chủ web (`UPDATE_URL`), xem `electron-builder.cjs`. App kiểm tra khi mở và 6 giờ/lần (tắt được trong Cài đặt), và qua menu "Kiểm tra cập nhật…".

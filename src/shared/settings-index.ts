@@ -2,6 +2,7 @@
  * Mục lục hộp Cài đặt: 4 mục ở cột trái, mỗi mục gồm các khối; ô «Tìm cài đặt…» lọc khối theo tên + từ khoá
  * (không dấu, gõ «giong doc» vẫn ra «Giọng đọc»). Thuần — dùng chung cho giao diện và test.
  */
+import { accentOf } from './accent'
 import type { AppSettings, SecretName } from './schema/settings'
 import { normalizeVi } from './text-vi'
 
@@ -11,7 +12,7 @@ export const SETTINGS_TABS: { id: SettingsTab; label: string; hint: string }[] =
   { id: 'ai', label: 'AI', hint: 'Claude, xem hình, nghe lời nói' },
   { id: 'voice', label: 'Giọng đọc', hint: 'Giọng AI để đọc lời' },
   { id: 'media', label: 'Ảnh và nhạc', hint: 'Ảnh AI, kho hình miễn phí, kho nhạc' },
-  { id: 'general', label: 'Chung', hint: 'Nơi lưu, cập nhật, ra lệnh từ Claude, dọn dung lượng' },
+  { id: 'general', label: 'Chung', hint: 'Màu nhấn, nơi lưu, cập nhật, ra lệnh từ Claude, dọn dung lượng' },
 ]
 
 export type SettingsBlockId =
@@ -24,6 +25,7 @@ export type SettingsBlockId =
   | 'footage'
   | 'music'
   | 'cache'
+  | 'look'
   | 'folders'
   | 'mcp'
   | 'updates'
@@ -45,6 +47,7 @@ export const SETTINGS_BLOCKS: SettingsBlock[] = [
   { id: 'tts', tab: 'voice', title: 'Giọng đọc ngoài CapCut', keywords: 'tts giọng vbee fpt viettel elevenlabs giọng máy openai đọc thử nghe thử token app id' },
   { id: 'footage', tab: 'media', title: 'Ảnh AI, video AI, kho hình miễn phí', keywords: 'nguồn footage pexels pixabay stock comfyui replicate seedance byteplus modelark bytedance video ai tạo ảnh openai gpt-image wan kling veo lệnh script' },
   { id: 'music', tab: 'media', title: 'Kho nhạc', keywords: 'nhạc music mood thư mục nhạc openverse quét bài hát' },
+  { id: 'look', tab: 'general', title: 'Màu nhấn', keywords: 'màu sắc giao diện tông theme xanh chanh lơ cam đỏ bạc trắng' },
   { id: 'folders', tab: 'general', title: 'Nơi lưu', keywords: 'thư mục lưu xuất kịch bản ảnh bìa đường dẫn' },
   { id: 'mcp', tab: 'general', title: 'Ra lệnh từ Claude', keywords: 'mcp kết nối claude desktop claude code điều khiển cổng' },
   { id: 'updates', tab: 'general', title: 'Cập nhật', keywords: 'cập nhật ứng dụng update phiên bản nhật ký log' },
@@ -83,7 +86,7 @@ export function tabSlice(tab: SettingsTab, s: AppSettings): unknown {
     case 'media':
       return [s.providers.footage, s.musicLibrary]
     case 'general':
-      return [s.projectsDir, s.templates, s.updates]
+      return [s.projectsDir, s.templates, s.updates, accentOf(s.look?.accent).id]
   }
 }
 /** Mục nào có thay đổi chưa lưu (so bản nháp với bản đã lưu + key vừa dán / xoá) */

@@ -23,7 +23,7 @@ import { wordsIn } from '../../brain/compile/compile'
 import { ttsCandidate } from '../../brain/voice/tts-stage'
 import { PACE_SCALE, type FxLevel, type Pace } from '../directives'
 import type { SpeechSeg } from '../editor'
-import { assignClips, cutGrid, noReplay, type Assigned, type ClipInfo } from '../grid'
+import { assignClips, cutGrid, noReplay, type Assigned, type ClipInfo, type ForcedHook } from '../grid'
 
 export const HOOK_LINE = 'hook.l1'
 export const BODY_LINE = 'body.l1'
@@ -91,7 +91,7 @@ export interface NewsPlanInput {
   used: Map<string, number>
   hookUsed: Set<string>
   /** (0.9) cảnh mở đầu chỉ định — người dùng chọn file hoặc Claude chọn khớp lời hook */
-  forceHook?: { clipId: string; from?: number; what?: string }
+  forceHook?: ForcedHook
   /** (0.9) lệnh từ ghi chú khi dựng */
   pace?: Pace
   fx?: FxLevel

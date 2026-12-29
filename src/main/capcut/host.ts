@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path'
 import { promisify } from 'node:util'
 import { shell } from 'electron'
 import { randomUUID } from 'node:crypto'
-import { CapcutStyleSchema, type CapcutDraftInfo, type CapcutLearnRequest, type CapcutLearnVideoRequest, type CapcutStyle } from '@shared/capcut-style'
+import { CapcutStyleSchema, freeName, type CapcutDraftInfo, type CapcutLearnRequest, type CapcutLearnVideoRequest, type CapcutStyle } from '@shared/capcut-style'
 import type { CapcutResult, SampleResult } from '@shared/ipc'
 import type { BrandKit } from '@shared/library'
 import type { Project } from '@shared/schema/project'
@@ -43,11 +43,20 @@ const draftsRoot = async (): Promise<string> => {
 const coversDir = (): string => join(paths.userData, 'mau')
 export async function capcutStyles(): Promise<CapcutStyle[]> {
   return (await readStyles(stylesFile())).map((s) => {
-    if (!s.cover) return s
-    if (!existsSync(s.cover)) return { ...s, cover: undefined }
-    allowPath(s.cover)
-    return s
+    const here = (p: string | undefined): string | undefined => (p && existsSync(p) ? (allowPath(p), p) : undefined)
+    return s.cover || s.clip ? { ...s, cover: here(s.cover), clip: here(s.clip) } : s
   })
+}
+let turn: Promise<unknown> = Promise.resolve()
+/** (0.18) mọi lần sửa danh sách mẫu đi lần lượt, đọc rồi ghi liền một mạch: học một clip mất cả phút, trong lúc đó người dùng có thể vừa đổi tên hay xoá mẫu khác */
+function editStyles(fn: (all: CapcutStyle[]) => CapcutStyle[]): Promise<CapcutStyle[]> {
+  const run = turn.then(async () => {
+    const next = fn(await capcutStyles())
+    await writeStyles(stylesFile(), next)
+    return next
+  })
+  turn = run.catch(() => undefined)
+  return run
 }
 export async function capcutDrafts(): Promise<CapcutDraftInfo[]> {
   const list = await listDrafts(await draftsRoot(), await madeByApp())
@@ -57,48 +66,88 @@ export async function capcutDrafts(): Promise<CapcutDraftInfo[]> {
 }
 export async function learnCapcutStyle(req: CapcutLearnRequest): Promise<CapcutStyle> {
   const s = await learnStyle(await draftsRoot(), req)
-  await writeStyles(stylesFile(), [s, ...(await capcutStyles())])
+  await editStyles((all) => [s, ...all])
   return s
 }
-/** (0.11) kết quả xem video mẫu → «mẫu của tôi», lưu luôn. (0.17) Tên, chủ đề, dạng video app tự nhận ra; giữ lại một khung hình làm bìa */
+/** phần đuôi link chỉ để theo dõi người xem hay nhớ giây đang xem. Đuôi lạ thì coi là mã của video: thà có hai mẫu giống nhau còn hơn đè mất mẫu cũ */
+const TRACKING = /^(?:utm_\w+|_[rtd]|s|t|si|pp|fs|app|ref|refsrc|feature|start|from|from_page|enter_from|source|lang|locale|hl|gl|ab_channel|is_\w+|sender_\w+|web_id|share_\w+|igsh|igshid|fbclid|gclid|mibextid|rdid|sfnsn)$/i
+/** cùng một video, dù link chép ở chỗ khác nhau */
+const sameLink = (a = '', b = ''): boolean => {
+  const key = (x: string): string => {
+    const u = URL.parse(/^https?:\/\//i.test(x) ? x : `https://${x}`)
+    if (!u) return x
+    const own = [...u.searchParams].filter(([k]) => !TRACKING.test(k)).map((p) => p.join('=')).sort()
+    return [u.hostname.replace(/^(?:www|m)\./, ''), u.pathname.replace(/\/+$/, ''), ...own].join(' ')
+  }
+  return Boolean(a && b) && key(a) === key(b)
+}
+/**
+ * (0.11) kết quả xem video mẫu → «mẫu của tôi», lưu luôn. (0.17) Tên, chủ đề, dạng video app tự nhận ra; giữ lại một khung hình làm bìa.
+ * (0.18) Học lại link cũ thì làm mới mẫu cũ chứ không thêm một mẫu y hệt; tên người dùng tự đặt được giữ
+ */
 export async function learnFromVideo(r: SampleResult, req: CapcutLearnVideoRequest, b: FfmpegBins): Promise<CapcutStyle> {
   const library = await capcutLibrary()
   const brands = (await listLibrary('brands').catch(() => [])) as BrandKit[]
   const fonts = fontBook(windowsFontDirs(), brands.flatMap((k) => [k.heading, k.body]).flatMap((f) => (f.file ? [{ name: f.name, path: f.file }] : [])), library.fonts)
   const title = (req.title?.trim() || r.style.sample?.sources[0]?.name || 'Video mẫu').slice(0, 80)
-  const id = `cc_${randomUUID().slice(0, 8)}`
-  const cover = join(coversDir(), `${id}.jpg`)
+  const id = (await capcutStyles()).find((x) => sameLink(x.link, req.link))?.id ?? `cc_${randomUUID().slice(0, 8)}`
+  // tên file bìa mới mỗi lần: màn hình nhớ hình theo tên file
+  const file = join(coversDir(), `${id}-${randomUUID().slice(0, 4)}`)
+  const cover = `${file}.jpg`
+  const clip = `${file}.mp4`
   await mkdir(coversDir(), { recursive: true })
   await runFfmpegCapture(b, ['-loglevel', 'error', '-y', '-ss', String(r.about?.coverSec ?? 1), '-i', req.path, '-frames:v', '1', '-vf', 'scale=540:-2', '-q:v', '3', cover]).catch(() => undefined)
-  const s = CapcutStyleSchema.parse({
-    id,
-    name: (req.name.trim() || r.about?.name || title).slice(0, 60),
-    kind: req.kind ?? r.about?.subject ?? 'knowledge',
-    from: [title],
-    ...(existsSync(cover) ? { cover } : {}),
-    ...(req.link ? { link: req.link.slice(0, 500) } : {}),
-    createdAt: new Date().toISOString(),
-    ...styleFromSample(r, {
-      library,
-      font: (css, weight) => {
-        try {
-          return fonts.pick(css, weight, 'Mẹo nhỏ được Ưng ý').path
-        } catch {
-          return null
-        }
-      },
-    }),
+  // (0.18) mười giây đầu, bản nhỏ không tiếng: rê chuột vào mẫu là nhớ ra ngay clip nào
+  await runFfmpegCapture(b, ['-loglevel', 'error', '-y', '-t', '10', '-i', req.path, '-an', '-vf', 'fps=24,scale=360:-2', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '30', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', clip]).catch(() => undefined)
+  const seen = styleFromSample(r, {
+    library,
+    font: (css, weight) => {
+      try {
+        return fonts.pick(css, weight, 'Mẹo nhỏ được Ưng ý').path
+      } catch {
+        return null
+      }
+    },
   })
-  await writeStyles(stylesFile(), [s, ...(await capcutStyles())])
-  if (s.cover) allowPath(s.cover)
+  const past: CapcutStyle[] = []
+  const [s] = await editStyles((all) => {
+    const old = all.find((x) => x.id === id)
+    const rest = all.filter((x) => x.id !== id)
+    if (old) past.push(old)
+    const next = CapcutStyleSchema.parse({
+      id,
+      ...(old?.named ? { name: old.name, named: true } : { name: freeName((req.name.trim() || r.about?.name || title).slice(0, 56), rest.map((x) => x.name)) }),
+      kind: req.kind ?? r.about?.subject ?? 'knowledge',
+      from: [title],
+      ...(existsSync(cover) ? { cover } : {}),
+      ...(existsSync(clip) ? { clip } : {}),
+      ...(req.link ? { link: req.link.slice(0, 500) } : {}),
+      createdAt: new Date().toISOString(),
+      ...seen,
+    })
+    return [next, ...rest]
+  })
+  for (const x of past) await dropFiles(x)
+  for (const f of [s.cover, s.clip]) if (f) allowPath(f)
   return s
 }
+/** hình bìa và clip xem lại của một mẫu đã xoá hoặc vừa học lại */
+async function dropFiles(s: CapcutStyle): Promise<void> {
+  for (const f of [s.cover, s.clip]) if (f && dirname(f) === coversDir()) await rm(f, { force: true }).catch(() => undefined)
+}
+/** (0.18) đổi tên mẫu; tên trống hoặc quá dài thì giữ phần dùng được */
+export async function renameCapcutStyle(id: string, name: string): Promise<CapcutStyle[]> {
+  const want = name.replace(/\s+/g, ' ').trim().slice(0, 56)
+  if (!want) return capcutStyles()
+  return editStyles((all) => all.map((x) => (x.id === id ? { ...x, name: freeName(want, all.flatMap((y) => (y.id === id ? [] : [y.name]))), named: true } : x)))
+}
 export async function removeCapcutStyle(id: string): Promise<CapcutStyle[]> {
-  const all = await capcutStyles()
-  const left = all.filter((x) => x.id !== id)
-  await writeStyles(stylesFile(), left)
-  const cover = all.find((x) => x.id === id)?.cover
-  if (cover && dirname(cover) === coversDir()) await rm(cover, { force: true }).catch(() => undefined)
+  const gone: CapcutStyle[] = []
+  const left = await editStyles((all) => {
+    gone.push(...all.filter((x) => x.id === id))
+    return all.filter((x) => x.id !== id)
+  })
+  for (const x of gone) await dropFiles(x)
   return left
 }
 

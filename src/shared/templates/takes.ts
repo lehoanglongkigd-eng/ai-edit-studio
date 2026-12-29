@@ -3,6 +3,7 @@
  * tự ghi, Claude viết kịch bản video đó đúng chủ đề ấy. Dùng chung cho màn hình ra lệnh, hộp Kiến thức / Beauty, điện thoại (hàm thuần)
  */
 import { foldText } from '../music-mood'
+import type { VideoForm } from './form'
 import type { TemplateId } from './job'
 
 export interface TakeTopic {
@@ -22,6 +23,18 @@ export const TOPIC_CHOICES: Record<TemplateId, string[]> = {
   news: ['Diễn biến', 'Nguyên nhân', 'Hậu quả', 'Cách xử lý', 'Cách phòng tránh', 'Dấu hiệu nhận biết', 'Hiểu lầm hay gặp', 'Tính năng', 'Lý do', 'Hỏi đáp'],
 }
 
+/** (0.18) video chỉ có nhạc thì mỗi video một kiểu cảnh, không phải một phần của câu chuyện */
+const REEL_CHOICES = ['Trước và sau', 'Cận cảnh sản phẩm', 'Từng bước làm', 'Thành phẩm', 'Khuôn mặt, biểu cảm', 'Đôi tay, chi tiết', 'Toàn cảnh', 'Hậu trường']
+export const topicChoices = (kind: TemplateId, form?: VideoForm): string[] => (form === 'music' && kind !== 'news' ? REEL_CHOICES : TOPIC_CHOICES[kind])
+/** những chủ đề của dạng kia: kiểu cảnh chỉ để cho video chỉ nhạc, phần của câu chuyện thì chỉ để cho video có lời */
+export function topicStrays(kind: TemplateId, form?: VideoForm): string[] {
+  const story = [...new Set(Object.values(TOPIC_CHOICES).flat())]
+  const [here, there] = topicChoices(kind, form) === REEL_CHOICES ? [REEL_CHOICES, story] : [story, REEL_CHOICES]
+  return there.filter((x) => !here.includes(x))
+}
+/** đổi dạng video mà chủ đề đã chọn là của dạng kia thì coi như chưa chọn, quay lại dạng cũ là có lại */
+export const pickFor = (pick: string, kind: TemplateId, form?: VideoForm): string => (topicStrays(kind, form).includes(pick) ? '' : pick)
+
 /** chủ đề gửi cho Claude: «Nguyên nhân: bình gas mini nổ khi nấu lẩu» */
 export function topicOf(t: TakeTopic | undefined): string {
   const [pick, text] = [t?.pick ?? '', t?.text ?? ''].map((x) => x.replace(/\s+/g, ' ').trim())
@@ -29,9 +42,9 @@ export function topicOf(t: TakeTopic | undefined): string {
 }
 
 /** (0.16) ngược với `topicOf`: chủ đề đã gửi → ô chọn + ô tự ghi, để sửa lại lệnh cũ */
-export function takeOf(topic: string, kind: TemplateId): TakeTopic {
+export function takeOf(topic: string, kind: TemplateId, form?: VideoForm): TakeTopic {
   const t = topic.trim()
-  const pick = TOPIC_CHOICES[kind].find((c) => t === c || t.startsWith(`${c}: `))
+  const pick = topicChoices(kind, form).find((c) => t === c || t.startsWith(`${c}: `))
   return pick ? { pick, text: t.slice(pick.length + 2) } : { pick: '', text: t.slice(0, TAKE_TEXT_MAX) }
 }
 

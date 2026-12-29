@@ -3,42 +3,59 @@ import { createHash, randomBytes } from 'node:crypto'
 import { readdir, readFile, realpath, stat, writeFile } from 'node:fs/promises'
 import { hostname, networkInterfaces } from 'node:os'
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
-import { app, ipcMain } from 'electron'
+import { app, ipcMain, powerSaveBlocker, shell } from 'electron'
+import { z } from 'zod'
+import { accentOf } from '@shared/accent'
 import { aiFootageSources, aiImageSource, canHear } from '@shared/ai-sources'
-import { LEARN_LINK, styleLine, type CapcutStyle } from '@shared/capcut-style'
+import { isLearnLink, linkIn, styleLine, type CapcutStyle } from '@shared/capcut-style'
+import { CAPCUT_LINK } from '@shared/gallery'
 import { buildCommand, commandGaps, commandMinutes, COUNTS, coverOf, draftOfJob, draftTitle, emptyCommand, FROM_CAPCUT, needsClaude, roughDraft, secsOf, sizeOf, takesFrom, targetOf, varietyOf, varietyText, vibeHints, voiceCost, wantsVoice, withVoice, type CommandDraft, type CommandTarget, type CoverLook } from '@shared/command'
 import { MOODS } from '@shared/music-mood'
 import { IPC } from '@shared/ipc'
 import { PhoneCommandSchema, type PhoneCheck, type PhoneCommand, type PhoneFolder, type PhoneInfo, type PhoneJob, type PhoneLesson, type PhoneOptions, type PhoneSource } from '@shared/phone'
 import type { PublicSettings, TtsProvider } from '@shared/schema/settings'
-import { FORM_LABEL, type VideoForm } from '@shared/templates/form'
+import { FORM_LABEL, VideoFormSchema, type VideoForm } from '@shared/templates/form'
 import { AI_IMAGE_MAX, formOfJob, type JobState, type TemplateJobInput } from '@shared/templates/job'
 import { notesAskForScenes } from '@shared/templates/notes'
 import { jobHead, jobTitle, lengthText, needFar, reviewNotes, stepAt, stepNames, videoAt, videoPart, videoShort, videoTitle } from '@shared/templates/progress'
-import { jobShot, planFiles, scriptAt, spread, type Shot, type SourceFile } from '@shared/templates/shots'
-import { FACTS_SAY, FORM_SAY, IMAGE_NAME, LOOK_NAME, NEWS_SAY, READY, SFX_NAME, VOICE_SAY } from '@shared/templates/say'
-import { TOPIC_CHOICES } from '@shared/templates/takes'
+import { freshSec, jobShot, keepFiles, planFiles, scriptAt, spread, type Shot, type SourceFile } from '@shared/templates/shots'
+import { PRESETS } from '@shared/templates/presets'
+import { FACTS_SAY, FORM_SAY, IMAGE_NAME, LOOK_NAME, NEWS_SAY, READY, readyNote, SFX_NAME, SHELF, VOICE_SAY } from '@shared/templates/say'
+import { topicChoices, topicStrays } from '@shared/templates/takes'
 import { defaultTts, ttsLabel, VBEE_VOICES } from '@shared/tts-voices'
 import { capcutLibrary, capcutStyles } from '../capcut/host'
 import { renameRetry } from '../fs-retry'
 import { kindFromExt } from '../media/probe'
 import { paths, publicSettings } from '../store'
 import { phoneAssets } from './assets'
+import { dropDelivery, finishDelivery, INBOX, receivePiece, receiving, startDelivery } from './inbox'
 import page from './page.html?raw'
+import { newPushKeys, PhoneBellSchema, PushKeysSchema, sendPush, type PhoneBell, type PhoneNote, type PushKeys } from './push'
 import { lanAddresses, lanName, PhoneError, startPhoneServer, tailnetAddress, type PhoneHandlers, type PhoneServer } from './server'
+import worker from './sw.js?raw'
+import { closeHttps, httpsHost, openHttps, TAILSCALE_APP, tailnet, warmHttps, type Tailnet } from './tailnet'
 
 const FIRST_PORT = 8790
 const MAX_ACTIVE = 10
 const MAX_FOLDERS = 300
 /** số hình trong tấm Source trên điện thoại */
 const TILES = 4
+const MAX_BELLS = 6
+/** mã QR chứa được chừng này chữ (qr.ts) */
+const QR_MAX = 106
 
 interface PhoneFile {
   on: boolean
   key: string
   port: number
   folders: string[]
+  /** (0.18) khoá ký thông báo của riêng PC này, các điện thoại đang nhận báo */
+  push?: PushKeys
+  bells: PhoneBell[]
+  /** (0.18) địa chỉ https Tailscale đang mở cho trang điện thoại; `to` = cổng trong app mà nó chuyển tới */
+  https?: { host: string; port: number; to: number }
 }
+const HttpsSchema = z.object({ host: z.string().min(3).max(253), port: z.number().int(), to: z.number().int() })
 interface SourceLook {
   video: number
   image: number
@@ -56,6 +73,8 @@ export interface PhoneDeps {
   picture(shot: { path: string; sec?: number }, width: number): Promise<Buffer | null>
   /** (0.16) học mẫu từ link; bỏ trống = bản này không học được */
   learn?: { ready(): Promise<boolean>; run(link: string, say: (progress: number, message: string) => void): Promise<{ id: string; name: string }> }
+  /** (0.18) điện thoại đang dùng app: app chạy nền thì chưa tự thoát */
+  touch?(): void
   log?(m: string): void
 }
 
@@ -68,13 +87,40 @@ let turn: Promise<unknown> = Promise.resolve()
 
 const file = (): string => join(paths.userData, 'phone.json')
 const newKey = (): string => randomBytes(16).toString('base64url')
+/**
+ * (0.18) chỉ khi chưa có file mới coi là trống. Đọc trượt một nhịp (phần mềm diệt virus đang giữ file) mà coi là trống thì lần ghi sau xoá mất mã QR
+ * cố định, thư mục và những điện thoại đã ghép. File hỏng thật thì để riêng ra rồi mới làm lại từ đầu
+ */
+async function stored(): Promise<Partial<PhoneFile>> {
+  for (let i = 0; ; i++) {
+    try {
+      const x: unknown = JSON.parse(await readFile(file(), 'utf8'))
+      if (x && typeof x === 'object') return x
+      throw new SyntaxError('không phải cài đặt của app')
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === 'ENOENT') return {}
+      if (i < 4) await new Promise((ok) => setTimeout(ok, 60 * 2 ** i))
+      else if (!(e instanceof SyntaxError)) throw e
+      else {
+        // hai nơi cùng đọc thì chỉ một nơi dời được file, nơi kia thấy file không còn là đúng rồi
+        await renameRetry(file(), `${file()}.hong`).catch((x: NodeJS.ErrnoException) => {
+          if (x.code !== 'ENOENT') throw x
+        })
+        return {}
+      }
+    }
+  }
+}
 async function load(): Promise<PhoneFile> {
-  const x = await readFile(file(), 'utf8').then((s) => JSON.parse(s) as Partial<PhoneFile>).catch(() => ({}) as Partial<PhoneFile>)
+  const x = await stored()
   return {
     on: x.on === true,
     key: typeof x.key === 'string' && x.key.length >= 16 ? x.key : newKey(),
     port: Number.isInteger(x.port) ? x.port! : FIRST_PORT,
     folders: Array.isArray(x.folders) ? x.folders.filter((f): f is string => typeof f === 'string') : [],
+    push: PushKeysSchema.safeParse(x.push).data,
+    bells: (Array.isArray(x.bells) ? x.bells : []).flatMap((b) => PhoneBellSchema.safeParse(b).data ?? []),
+    https: HttpsSchema.safeParse(x.https).data,
   }
 }
 async function save(x: PhoneFile): Promise<void> {
@@ -121,10 +167,12 @@ export async function folderPath(roots: { id: string; path: string }[], id: stri
   return a && b && inside(a, b) ? { root, path } : null
 }
 
+/** (0.18) nơi để clip gửi từ điện thoại, cạnh các bản dựng của app */
+const inboxDir = async (): Promise<string> => join(paths.projectsDir(await publicSettings()), INBOX)
 const roots = async (): Promise<Awaited<ReturnType<typeof phoneRoots>>> => {
-  const [x, jobs] = await Promise.all([load(), deps ? deps.list(60).catch(() => []) : []])
+  const [x, jobs, inbox] = await Promise.all([load(), deps ? deps.list(60).catch(() => []) : [], inboxDir()])
   return phoneRoots(
-    x.folders,
+    [inbox, ...x.folders],
     jobs.filter((j) => j.job.origin !== 'phone').flatMap((j) => j.job.sourceFolders),
   )
 }
@@ -189,6 +237,23 @@ const pictures = (shots: Shot[], width: number): Promise<(string | null)[]> =>
 
 /** tổng số giây video trong source */
 const lengthOf = (x: SourceLook): number => x.files.reduce((a, f) => a + (f.kind === 'video' ? f.sec : 0), 0)
+
+// ───────── clip gửi từ điện thoại ─────────
+
+/** đang nhận clip thì máy tính đừng ngủ */
+let awake: { id: number; timer: NodeJS.Timeout } | null = null
+function stayAwake(): void {
+  if (awake) return
+  const id = powerSaveBlocker.start('prevent-app-suspension')
+  const timer = setInterval(() => {
+    if (receiving()) return
+    clearInterval(timer)
+    powerSaveBlocker.stop(id)
+    awake = null
+  }, 20_000)
+  timer.unref()
+  awake = { id, timer }
+}
 
 // ───────── lệnh từ điện thoại ─────────
 
@@ -256,6 +321,7 @@ export function jobForPhone(j: JobState, styles: CapcutStyle[] = [], now = Date.
     pics: createHash('sha1').update(JSON.stringify(shots)).digest('hex').slice(0, 12),
     reuse: !act && Boolean(draftOfJob(j.job, styles)),
     quiet: FORM_SAY[formOfJob(j.job)].quiet,
+    addVoice: formOfJob(j.job) === 'text' && !act && Boolean(draftOfJob(j.job, styles)),
     fresh: now - (j.finishedAt ?? 0) < 3 * 3600_000,
     capcut: j.variants.flatMap((v) => (v.capcut ? [v.capcut.name] : [])),
     notes: act ? [] : reviewNotes(j).slice(0, 8).map(noPath),
@@ -271,7 +337,8 @@ let lesson: PhoneLesson | null = null
 
 const handlers: PhoneHandlers = {
   async options(): Promise<PhoneOptions> {
-    const [s, styles, dirs, capcutVoices, canLearn] = await Promise.all([publicSettings(), styleList(), roots(), capcutOk ? capcutLibrary().then((l) => l.voices, () => []) : [], deps?.learn?.ready().catch(() => false) ?? false])
+    const [s, styles, dirs, inbox, capcutVoices, canLearn, x] = await Promise.all([publicSettings(), styleList(), roots(), inboxDir(), capcutOk ? capcutLibrary().then((l) => l.voices, () => []) : [], deps?.learn?.ready().catch(() => false) ?? false, load()])
+    const bell = bellOn(x, await netNow())
     const other = otherVoice(s)
     const mine = defaultTts('vbee', s.providers.tts)
     const voices = VBEE_VOICES.map((v) => ({ id: v.value, name: v.label.replace(/ [—·] /g, ', ') }))
@@ -279,8 +346,10 @@ const handlers: PhoneHandlers = {
       const at = voices.findIndex((v) => v.id === mine.voice)
       voices.unshift(at >= 0 ? voices.splice(at, 1)[0] : { id: mine.voice, name: mine.name?.trim() || 'Giọng đang chọn trên máy tính' })
     }
+    const { key, say, top, low, on } = accentOf(s.look?.accent)
     return {
       pc: hostname(),
+      accent: { key, say, top, low, on },
       capcut: capcutOk,
       claude: s.secrets.anthropic,
       vbee: hasVbee(s),
@@ -291,18 +360,24 @@ const handlers: PhoneHandlers = {
       imageMax: AI_IMAGE_MAX,
       canLearn,
       folders: dirs.map(({ id, name, recent }) => ({ id, name, recent })),
+      inbox: folderId(inbox),
+      bell: bell && x.push ? { key: x.push.pub, url: `https://${far}/` } : null,
       templates: [
-        ...styles.map((x) => ({ id: x.id, name: x.name, note: styleLine(x), mine: true, say: x.name, form: x.form, stickers: x.stickers })),
-        ...READY.map((x) => ({ ...x, mine: false })),
+        ...styles.map((x) => ({ id: x.id, name: x.name, note: styleLine(x), shelf: 'mine' as const, say: x.name, form: x.form, stickers: x.stickers, only: undefined })),
+        ...READY.map((x) => ({ ...x, musicNote: readyNote(x, 'music'), shelf: 'base' as const, form: undefined, stickers: undefined, only: x.id === 'beauty' ? undefined : ('words' as const) })),
+        ...PRESETS.flatMap((x) => (x.form === 'live' ? [] : [{ id: x.id, name: x.name, say: x.say, art: x.art, tint: x.tint, note: `${x.note} ${styleLine(x.style, false)}`, shelf: x.form, form: x.form, stickers: x.style.stickers, only: x.form === 'music' ? ('music' as const) : ('words' as const) }])),
       ].map((x) => {
-        const to = targetOf(x.id, styles)
-        return { ...x, kind: to.kind, cover: coverOut(coverOf({ ...emptyCommand(), pick: x.id, topic: x.say }, to)) }
+        const mode = x.form ?? 'voice'
+        const to = targetOf(x.id, styles, mode)
+        return { ...x, kind: to.kind, cover: coverOut(coverOf({ ...emptyCommand(), pick: x.id, mode, topic: x.say }, to)) }
       }),
-      forms: (['voice', 'text', 'live'] as const).map((id) => ({ id, label: FORM_LABEL[id], secs: secsOf(id), ...FORM_SAY[id] })),
+      shelves: SHELF,
+      forms: VideoFormSchema.options.map((id) => ({ id, label: FORM_LABEL[id], secs: secsOf(id), ...FORM_SAY[id] })),
       voiceSay: VOICE_SAY,
       news: NEWS_SAY,
       facts: FACTS_SAY,
-      names: { look: LOOK_NAME, sfx: SFX_NAME, images: IMAGE_NAME },
+      // trang bản 0.17 còn mở trên điện thoại hỏi tên mọi kiểu chữ, cả kiểu không có chữ: thiếu là trang đứng
+      names: { look: { ...LOOK_NAME, none: 'Không có chữ' }, sfx: SFX_NAME, images: IMAGE_NAME },
       moods: MOODS.map((m) => ({ id: m.id, name: m.label })),
       counts: COUNTS,
     }
@@ -331,9 +406,10 @@ const handlers: PhoneHandlers = {
     const vibe = vibeHints(d, to)
     const mode = formOf(d, to)
     const live = mode === 'live'
-    const seen = d.folders.length > 0 && ((await deps?.list(60)) ?? []).some((j) => j.status === 'done' && (!live || formOfJob(j.job) === 'live') && d.folders.every((f) => j.job.sourceFolders.includes(f)))
-    // livestream dài bao nhiêu thì nghe lâu bấy nhiêu; source đang đọc dở thì thôi, trang hỏi lại sau
-    const look = live && d.folders[0] ? await within(lookInto(d.folders[0]), 1500).catch(() => null) : null
+    // livestream dài bao nhiêu thì nghe lâu bấy nhiêu, dạng khác thì đo những clip chưa đo; source đang đọc dở thì thôi, trang hỏi lại sau
+    const look = d.folders.length ? await within(Promise.all(d.folders.map(lookInto)), 1500).catch(() => null) : null
+    const sourceSec = (look ?? []).reduce((n, x) => n + (live ? lengthOf(x) : freshSec(keepFiles(x.files, d.drop))), 0)
+    const seen = live ? d.folders.length > 0 && ((await deps?.list(60)) ?? []).some((j) => j.status === 'done' && formOfJob(j.job) === 'live' && d.folders.every((f) => j.job.sourceFolders.includes(f))) : Boolean(look) && !sourceSec
     return {
       ...size,
       news: to.kind === 'news',
@@ -343,17 +419,17 @@ const handlers: PhoneHandlers = {
       look: vibe.look,
       music: vibe.music + (capcutOk ? FROM_CAPCUT : ''),
       moodNow: vibe.moodNow,
-      minutes: commandMinutes(d, to, { capcut: capcutOk, seen, ...(look ? { sourceSec: lengthOf(look) } : {}) }),
+      minutes: commandMinutes(d, to, { capcut: capcutOk, seen, ...(sourceSec ? { sourceSec } : {}) }),
       cost: voiceCost(d, to.kind, claude),
       how: varietyOf(d, to.kind),
       variety: varietyText(d, to.kind, claude),
-      takes: from === null ? null : { from, choices: TOPIC_CHOICES[to.kind] },
+      takes: from === null ? null : { from, choices: topicChoices(to.kind, mode), strays: topicStrays(to.kind, mode) },
       wantsVoice: wantsVoice(d, to),
       problems: problemsOf(d, to, s),
       notes: [
         ...(mode === 'voice' && d.voice?.type === 'capcut' && d.voice.voice !== '' ? ['App tự bấm tạo giọng trong CapCut, nên máy tính phải đang mở khoá màn hình.'] : []),
         ...(mode === 'voice' && d.voice?.type === 'capcut' && d.voice.voice === '' ? ['Tới bước tạo giọng, cần người ngồi ở máy tính bấm trong CapCut.'] : []),
-        ...(to.kind !== 'news' && !live && notesAskForScenes(d.text) && aiFootageSources(s).length ? ['Yêu cầu có nhắc thêm cảnh. Chỗ nào source không có, app tạo cảnh bằng AI và tính tiền vào tài khoản của bạn.'] : []),
+        ...(to.kind !== 'news' && !live && mode !== 'music' && notesAskForScenes(d.text) && aiFootageSources(s).length ? ['Yêu cầu có nhắc thêm cảnh. Chỗ nào source không có, app tạo cảnh bằng AI và tính tiền vào tài khoản của bạn.'] : []),
       ],
     }
   },
@@ -416,10 +492,10 @@ const handlers: PhoneHandlers = {
   },
   async learn(link) {
     if (lesson && !lesson.done && !lesson.error) return lesson
-    // «Chia sẻ» của TikTok hay chép kèm cả lời giới thiệu
-    const url = (/https?:\/\/\S+/.exec(link)?.[0] ?? link).trim()
-    if (!LEARN_LINK.test(url)) throw new PhoneError('Chỉ nhận link TikTok hoặc YouTube.')
-    if (!deps?.learn || !(await deps.learn.ready().catch(() => false))) throw new PhoneError('Máy tính chưa có công cụ tải video. Trên máy tính, dán một link vào tấm «Mẫu» rồi bấm «Học», app sẽ hỏi cài một lần.')
+    const url = linkIn(link)
+    if (!isLearnLink(url)) throw new PhoneError('Chỉ nhận link TikTok, YouTube hoặc mẫu CapCut.')
+    // clip của mẫu CapCut tải thẳng, không cần công cụ tải video
+    if (!deps?.learn || !(CAPCUT_LINK.test(url) || (await deps.learn.ready().catch(() => false)))) throw new PhoneError('Máy tính chưa có công cụ tải video. Trên máy tính, dán một link vào tấm «Mẫu» rồi bấm «Học», app sẽ hỏi cài một lần.')
     const now: PhoneLesson = { message: 'Đang tải video…', progress: 0 }
     lesson = now
     void deps.learn
@@ -434,6 +510,123 @@ const handlers: PhoneHandlers = {
     return now
   },
   lesson: async () => lesson,
+  async upload({ files, into }) {
+    const root = await inboxDir()
+    // gửi thêm vào lượt trước; thư mục đó đã bị xoá thì coi như lượt mới
+    const at = into ? await folderPath([{ id: folderId(root), path: root }], into) : null
+    const r = await startDelivery(root, at && at.path !== root ? at.path : null, files)
+    stayAwake()
+    return r
+  },
+  piece: (id, n, at, body) => receivePiece(id, n, at, body),
+  async uploaded(id) {
+    const [{ dir, files }, root] = await Promise.all([finishDelivery(id), inboxDir()])
+    scans.delete(dir)
+    const [one] = files
+    return { folder: { id: folderId(root, dir), name: shortName(dir) }, clip: files.length === 1 && kindFromExt(one) === 'video' ? { id: folderId(root, one), name: basename(one) } : null }
+  },
+  unsend: dropDelivery,
+  async bell(one, hello) {
+    const keys = await queued(async () => {
+      const x = await load()
+      if (!x.push || !far) throw new PhoneError('Trên máy tính, mở CUKCUK, bấm «Điện thoại» rồi bấm «Bật báo» trước nhé.')
+      await save({ ...x, bells: [...x.bells.filter((b) => b.endpoint !== one.endpoint), one].slice(-MAX_BELLS) })
+      return x.push
+    })
+    // vừa bật thì báo thử ngay một tin, để người dùng thấy là được
+    if (!hello || (await sendPush(one, keys, { id: 'cukcuk', title: 'Đã bật báo', body: 'Dựng xong, máy tính sẽ báo ở đây.' }, { wait: 1500, log: deps?.log })) === 'ok') return { ok: true }
+    await dropBells([one.endpoint])
+    throw new PhoneError('Máy tính chưa gửi được thông báo tới điện thoại này. Kiểm tra mạng của máy tính rồi bấm lại.')
+  },
+  async unbell(endpoint) {
+    await dropBells([endpoint])
+    return { ok: true }
+  },
+}
+
+// ───────── (0.18) báo về điện thoại ─────────
+
+/** tên máy trên địa chỉ https, khi đang mở */
+let far: string | undefined
+/** đang nhờ Tailscale mở địa chỉ https: chờ người dùng bấm cho phép ở trang nào, đang xin chứng chỉ (`wait`), hoặc vì sao chưa được */
+let opening: { stop?: AbortController; ask?: string; wait?: boolean; problem?: string } = {}
+/** lượt `keepFar` đang chờ. Người dùng vừa bật hay tắt báo thì lượt đó thôi, kẻo nó mở lại thứ vừa tắt */
+let keeping = {}
+const netNow = async (): Promise<Tailnet> => (await within(tailnet(), 2500)) ?? { state: 'out' }
+/** đang báo được: đã mở địa chỉ https, Tailscale đang chạy. Đổi tên máy trong Tailscale thì địa chỉ cũ hết dùng được */
+const bellOn = (x: PhoneFile, net: Tailnet): boolean => Boolean(x.https && net.state === 'on' && net.host === x.https.host)
+
+const dropBells = (gone: string[]): Promise<void> =>
+  queued(async () => {
+    const x = await load()
+    const bells = x.bells.filter((b) => !gone.includes(b.endpoint))
+    if (bells.length !== x.bells.length) await save({ ...x, bells })
+  })
+
+/** báo cho mọi điện thoại đã bật nhận */
+export async function ringPhones(note: PhoneNote): Promise<void> {
+  const x = await load()
+  if (!x.on || !x.push || !x.https) return
+  const keys = x.push
+  const text = { ...note, title: noPath(note.title), body: noPath(note.body) }
+  const gone = await Promise.all(x.bells.map(async (b) => ((await sendPush(b, keys, text, { log: deps?.log })) === 'gone' ? [b.endpoint] : [])))
+  if (gone.flat().length) await dropBells(gone.flat())
+}
+
+/** không giữ hàng đợi trong lúc chờ: có khi vài phút sau người dùng mới bấm cho phép trên trang Tailscale */
+async function openFar(): Promise<void> {
+  keeping = {}
+  opening.stop?.abort()
+  const now: typeof opening = { stop: new AbortController() }
+  opening = now
+  try {
+    const [net, to] = [await tailnet(true), server?.port]
+    if (!to) throw new Error('Bật «Cho điện thoại gửi lệnh dựng video» trước.')
+    if (net.state !== 'on') throw new Error(net.state === 'none' ? 'PC này chưa cài Tailscale.' : 'Tailscale trên PC này đang tắt hoặc chưa đăng nhập.')
+    const port = await openHttps(to, (url) => (now.ask = url), { signal: now.stop!.signal })
+    if (opening !== now) return
+    await queued(async () => {
+      const x = await load()
+      await save({ ...x, push: x.push ?? newPushKeys(), https: { host: net.host, port, to } })
+      far = httpsHost(net.host, port)
+    })
+    const warm: typeof opening = { stop: now.stop, wait: true }
+    opening = warm
+    void warmHttps(`https://${far}/icon.png`, { signal: now.stop!.signal }).then((ok) => {
+      if (opening === warm) opening = ok ? {} : { problem: 'Địa chỉ mới chưa mở được từ PC này. Quét mã mà điện thoại không vào được thì chờ vài phút rồi quét lại.' }
+    })
+  } catch (e) {
+    if (opening === now) opening = { problem: (e as Error).message.split('\n')[0] }
+  }
+}
+async function closeFar(): Promise<void> {
+  keeping = {}
+  opening.stop?.abort()
+  opening = {}
+  const x = await load()
+  if (x.https) await closeHttps(x.https.to).catch((e: Error) => deps?.log?.(`[phone] ${e.message}`))
+  await queued(async () => {
+    far = undefined
+    await save({ ...(await load()), https: undefined })
+  })
+}
+/**
+ * Mỗi lần mở app: địa chỉ https đã bật có còn chuyển đúng tới app không (cổng quen bị chiếm nên app sang cổng khác, Tailscale bị cài lại), kẻo
+ * trang đã ghim trên điện thoại không mở được. Máy vừa bật thì Tailscale lên sau app nên hỏi vài lần.
+ */
+async function keepFar(): Promise<void> {
+  const s = server
+  const mine = (keeping = {})
+  const over = (): boolean => !s || server !== s || keeping !== mine
+  for (const sec of [1, 15, 60, 240]) {
+    await new Promise((ok) => setTimeout(ok, sec * 1000).unref())
+    const { https } = await load()
+    if (!https || over()) return
+    if ((await tailnet(true)).state !== 'on') continue
+    if (over()) return
+    if (https.to !== s!.port) await closeHttps(https.to).catch(() => undefined)
+    return over() ? undefined : openFar()
+  }
 }
 
 // ───────── bật / tắt ─────────
@@ -442,14 +635,22 @@ async function apply(x: PhoneFile): Promise<void> {
   await server?.close()
   server = null
   problem = ''
-  if (!x.on) return
+  far = x.https && httpsHost(x.https.host, x.https.port)
+  if (!x.on) {
+    // tắt điện thoại thì đóng luôn địa chỉ https, kẻo chương trình khác lấy cổng đó là lộ ra; bật lại thì `keepFar` mở lại đúng địa chỉ cũ
+    opening.stop?.abort()
+    opening = {}
+    if (x.https) await closeHttps(x.https.to).catch((e: Error) => deps?.log?.(`[phone] ${e.message}`))
+    return
+  }
   // bản phát triển: chạy thử chỉ trong máy, khỏi hiện hộp hỏi quyền mạng của Windows
   const bind = app.isPackaged ? undefined : process.env.NSV_PHONE_BIND
   try {
-    server = await startPhoneServer({ ports: [x.port, ...[0, 1, 2, 3, 4].map((i) => FIRST_PORT + i).filter((p) => p !== x.port), 0], ...(bind ? { bind } : {}), name: lanName(hostname()), key: x.key, page, assets: phoneAssets, handlers, onSeen: () => (seenAt = Date.now()), log: deps?.log })
+    server = await startPhoneServer({ ports: [x.port, ...[0, 1, 2, 3, 4].map((i) => FIRST_PORT + i).filter((p) => p !== x.port), 0], ...(bind ? { bind } : {}), name: lanName(hostname()), far: () => far, key: x.key, page, worker, assets: phoneAssets, handlers, onSeen: () => ((seenAt = Date.now()), deps?.touch?.()), log: deps?.log })
     // cổng bận chỉ đổi tạm: lần mở sau vẫn thử cổng cũ trước, để mã QR đã in / đã ghim không hỏng
     if (server.port !== x.port && x.port) problem = 'Cổng quen của app đang bị chương trình khác dùng, nên mã QR đã lưu tạm thời không mở được. Khởi động lại PC rồi mở CUKCUK.'
     deps?.log?.(`[phone] cổng ${server.port}`)
+    if (x.https) void keepFar()
   } catch (e) {
     problem = `Chưa bật được: ${(e as Error).message.split('\n')[0]}`
   }
@@ -472,18 +673,25 @@ async function info(): Promise<PhoneInfo> {
   const x = await load()
   const at = lanAddresses(networkInterfaces())
   const name = lanName(hostname())
-  const far = tailnetAddress(networkInterfaces())
+  const anywhere = tailnetAddress(networkInterfaces())
   const link = (host: string): string => `http://${host}:${server!.port}/#${x.key}`
+  const [net, inbox] = await Promise.all([netNow(), inboxDir()])
+  const bell = bellOn(x, net)
+  const { ask, wait, problem: trouble } = opening
   return {
     on: x.on,
     running: !!server,
-    ...(problem ? { problem } : x.on && server && !at.length && !far ? { problem: 'PC chưa vào mạng nào. Nối Wi-Fi hoặc dây mạng rồi mở lại cửa sổ này.' } : {}),
+    tailscale: net.state,
+    bell: { on: bell, phones: x.bells.length, ...(ask ? { ask } : {}), ...(wait ? { wait } : {}), ...(trouble ? { problem: trouble } : {}) },
+    ...((await isDir(inbox)) ? { inbox } : {}),
+    ...(problem ? { problem } : x.on && server && !at.length && !anywhere ? { problem: 'PC chưa vào mạng nào. Nối Wi-Fi hoặc dây mạng rồi mở lại cửa sổ này.' } : {}),
     links: server
       ? [
-          ...(far ? [{ name: 'Mọi nơi: Wi-Fi và 4G', url: link(far), kind: 'anywhere' as const }] : []),
+          ...(bell ? [{ name: 'Mọi nơi, có báo khi dựng xong', url: `https://${far}/#${x.key}`, kind: 'anywhere' as const }] : []),
+          ...(anywhere ? [{ name: 'Mọi nơi: Wi-Fi và 4G', url: link(anywhere), kind: 'anywhere' as const }] : []),
           ...(name ? [{ name: 'Chỉ cùng mạng với PC', url: link(name), kind: 'fixed' as const }] : []),
           ...at.map((a) => ({ name: `Địa chỉ số ${a.name} (${a.ip})`, url: link(a.ip), kind: 'ip' as const })),
-        ]
+        ].filter((l) => Buffer.byteLength(l.url) <= QR_MAX)
       : [],
     folders: x.folders,
     ...(seenAt ? { seenAt } : {}),
@@ -496,6 +704,7 @@ export const startPhone = (d: PhoneDeps): Promise<void> => {
 }
 export const closePhone = (): Promise<void> =>
   queued(async () => {
+    opening.stop?.abort()
     await server?.close()
     server = null
   })
@@ -503,7 +712,18 @@ export const closePhone = (): Promise<void> =>
 export function registerPhoneIpc(): void {
   ipcMain.handle(IPC.phoneInfo, () => queued(info))
   ipcMain.handle(IPC.phoneSetOn, (_e, on: boolean) => change((x) => ({ ...x, on: on === true }), true))
-  ipcMain.handle(IPC.phoneRenew, () => change((x) => ({ ...x, key: newKey() }), true))
+  ipcMain.handle(IPC.phoneRenew, () => change((x) => ({ ...x, key: newKey(), bells: [] }), true))
+  ipcMain.handle(IPC.phoneBell, async (_e, on: unknown) => {
+    if (on !== true) await closeFar()
+    else {
+      // chờ một lát cho kịp thấy kết quả; còn phải bấm cho phép trên trang Tailscale thì trả lời luôn, cửa sổ hỏi lại sau
+      let done = false
+      void openFar().finally(() => (done = true))
+      for (let i = 0; i < 45 && !done && !opening.ask; i++) await new Promise((ok) => setTimeout(ok, 200))
+    }
+    return queued(info)
+  })
+  ipcMain.handle(IPC.phoneTailscale, () => shell.openPath(TAILSCALE_APP))
   ipcMain.handle(IPC.phoneSetFolders, async (_e, list: unknown) => {
     const want = [...new Set((Array.isArray(list) ? list : []).map(String).filter((p) => isAbsolute(p)).map((p) => resolve(p)))].slice(0, 20)
     return change((x) => ({ ...x, folders: want }), false)

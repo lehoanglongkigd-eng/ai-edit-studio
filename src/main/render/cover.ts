@@ -20,6 +20,8 @@ export interface CoverInput {
   /** tít và nhãn của video, dùng khi video không có khối tít mở đầu */
   title: string
   kicker?: string
+  /** (0.18) video không có chữ nào trên hình: bìa cũng chỉ là khung đẹp nhất */
+  plain?: boolean
   /** hình các video khác trong lượt đã lấy */
   taken?: { path: string; at: number }[]
 }
@@ -46,7 +48,7 @@ const SHOW = 6
 export async function makeCover(i: CoverInput, d: CoverDeps): Promise<CoverMade> {
   const { width: W, height: H } = i.project.settings
   const src = { bins: d.bins, path: d.path, ...(d.signal ? { signal: d.signal } : {}) }
-  const own = coverTitle(i.project)
+  const own = i.plain ? null : coverTitle(i.project)
   const small = H > W ? { w: 270, h: 480 } : W > H ? { w: 480, h: 270 } : { w: 360, h: 360 }
   const looks = (
     await mapLimit(coverSpots(i.project), 4, async (s) => {
@@ -60,12 +62,12 @@ export async function makeCover(i: CoverInput, d: CoverDeps): Promise<CoverMade>
   await mkdir(d.tmpDir, { recursive: true })
   const dir = await mkdtemp(join(d.tmpDir, 'bia-'))
   try {
-    const picked = d.claude && best.length > 1 ? await ask(best.slice(0, SHOW), i.title, d, dir, small).catch(() => null) : null
+    const picked = d.claude && best.length > 1 ? await ask(best.slice(0, SHOW), i, d, dir, small).catch(() => null) : null
     if (d.signal?.aborted) throw new Error('Đã huỷ')
     const spot: CoverSpot = picked ?? best[0]
     const frame = join(dir, 'khung.png')
     if (!(await stillOf(i.project, spot.sec, { w: W, h: H }, src, frame))) throw new Error('không lấy được khung hình đã chọn')
-    const title = own?.project ?? thumbTitleProject(i.project.settings.aspectRatio, i.title, i.kicker, { width: W, height: H })
+    const title = i.plain ? null : (own?.project ?? thumbTitleProject(i.project.settings.aspectRatio, i.title, i.kicker, { width: W, height: H }))
     const pngs = (title ? await d.rasterize(title, d.signal) : []).filter((o) => o.pngBase64)
     const files = await Promise.all(
       pngs.map(async (o, k) => {
@@ -90,7 +92,7 @@ export function coverFilter(at: { x: number; y: number }[]): string {
   return parts.join(';')
 }
 
-async function ask(list: (CoverSpot & { data: Buffer })[], title: string, d: CoverDeps, dir: string, size: { w: number; h: number }): Promise<CoverSpot | null> {
+async function ask(list: (CoverSpot & { data: Buffer })[], { title, plain }: Pick<CoverInput, 'title' | 'plain'>, d: CoverDeps, dir: string, size: { w: number; h: number }): Promise<CoverSpot | null> {
   // các khung đã đọc sẵn, chỉ việc nén lại thành ảnh nhỏ
   const raw = join(dir, 'xem.rgb')
   await writeFile(raw, Buffer.concat(list.map((x) => x.data.subarray(0, size.w * size.h * 3))))
@@ -102,7 +104,7 @@ async function ask(list: (CoverSpot & { data: Buffer })[], title: string, d: Cov
   ])
   content.push({
     type: 'text',
-    text: `Chọn MỘT khung làm ảnh bìa cho video ngắn có tít «${title}». Tít sẽ được dán lên nửa dưới khung hình.\nƯu tiên khung nhìn một giây là hiểu video nói về gì: đúng sản phẩm hoặc đúng hành động trong tít, người có biểu cảm rõ, hình nét và sáng. Tránh khung nhắm mắt, há miệng dở, tay che sản phẩm, mờ vì đang chuyển động, nền trống, đã dày đặc chữ chèn sẵn, và mọi cảnh có máu hay người bị thương.`,
+    text: `Chọn MỘT khung làm ảnh bìa cho video ngắn ${plain ? `chỉ có hình và nhạc, bộ cảnh «${title}». Bìa không có chữ, nên khung phải tự đẹp: bố cục gọn, ánh sáng đẹp, thấy rõ thành phẩm hoặc động tác đẹp nhất.` : `có tít «${title}». Tít sẽ được dán lên nửa dưới khung hình.`}\nƯu tiên khung nhìn một giây là hiểu video nói về gì: đúng sản phẩm hoặc đúng hành động${plain ? '' : ' trong tít'}, người có biểu cảm rõ, hình nét và sáng. Tránh khung nhắm mắt, há miệng dở, tay che sản phẩm, mờ vì đang chuyển động, nền trống, đã dày đặc chữ chèn sẵn, và mọi cảnh có máu hay người bị thương.`,
   })
   const msg = await claudeClient(d.claude!.apiKey).messages.parse(
     { model: d.claude!.model || THUMB_CLAUDE_MODEL, max_tokens: 500, output_config: { format: zodOutputFormat(PickSchema) }, messages: [{ role: 'user', content }] },

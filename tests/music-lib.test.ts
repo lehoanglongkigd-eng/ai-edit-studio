@@ -146,11 +146,16 @@ describe('đặc trưng nhạc (FFmpeg thật, nhạc tự sinh 120 BPM)', () =>
 
   it('analyzeMusic có cache theo file (kind musicfeat)', async () => {
     const a = await analyzeMusic(bins, F.cut)
-    const t0 = performance.now()
-    const b = await analyzeMusic(bins, F.cut)
-    expect(performance.now() - t0).toBeLessThan(50)
-    expect(b).toEqual(a)
-    expect((await readdir(join(UD, 'cache', 'musicfeat'))).some((x) => x.endsWith('.json'))).toBe(true)
+    expect(await analyzeMusic(bins, F.cut)).toEqual(a)
+    // lần sau đọc đúng file đã ghi, không nghe lại: sửa số trong file thì kết quả đổi theo (đo bằng giây thì máy bận là trượt)
+    const dir = join(UD, 'cache', 'musicfeat')
+    const kept = (await readdir(dir)).filter((x) => x.endsWith('.json')).map((x) => join(dir, x))
+    const old = await Promise.all(kept.map((f) => readFile(f, 'utf8')))
+    const at = old.indexOf(JSON.stringify(a))
+    expect(at).toBeGreaterThanOrEqual(0)
+    await writeFile(kept[at], JSON.stringify({ ...a, bpm: 1 }))
+    expect(await analyzeMusic(bins, F.cut)).toEqual({ ...a, bpm: 1 })
+    await writeFile(kept[at], old[at])
   })
 })
 

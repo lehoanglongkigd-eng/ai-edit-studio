@@ -5,6 +5,7 @@ import './assets/ui-fonts.css'
 import './styles.css'
 import { App } from './App'
 import { blockStrayDrops, ErrorBoundary, forwardRendererErrors } from './components/ErrorBoundary'
+import { wearLastAccent } from './lib/accent'
 import './lib/fonts'
 
 // cửa sổ ẩn chỉ để vẽ chữ cho job tự động — không dựng giao diện
@@ -12,6 +13,7 @@ if (new URLSearchParams(location.search).get('worker') === 'raster') void import
 else {
   forwardRendererErrors()
   blockStrayDrops()
+  wearLastAccent()
   createRoot(document.getElementById('root')!).render(
     <StrictMode>
       <ErrorBoundary>

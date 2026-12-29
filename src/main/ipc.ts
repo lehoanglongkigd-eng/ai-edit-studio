@@ -76,6 +76,8 @@ import { fetchSampleAssets } from './sample/assets'
 import { downloadGoogleFont, listGoogleFonts } from './sample/fonts-google'
 import { googleFontsDir, prepareSampleMusic, sampleAssetDeps, samplesDir } from './sample/services'
 import { fetchLinkClip, installYtdlp, ytdlpAsset, ytdlpInstalled, type YtdlpDeps } from './sample/ytdlp'
+import { fetchCapcutClip, galleryList, type GalleryDeps } from './sample/gallery'
+import { CAPCUT_LINK, type GalleryAsk } from '@shared/gallery'
 import { transcribeHost } from './brain/index/asr-v2'
 import { resolveFfmpeg, type FfmpegBins } from './media/ffmpeg'
 import { runFfmpegCapture } from './media/ffmpeg'
@@ -83,7 +85,7 @@ import { analyzeMotion, analyzeVideo, detectBeats, visionFrames, type MotionAnal
 import { learnFromProject } from './templates/learn'
 import { lookAt, type EyeServices } from './media/eye'
 import { computeWaveform, detectSceneCuts, kindFromExt, mapLimit, probeMedia, scanMediaFolder } from './media/probe'
-import { heavy, thumbFile } from './media/thumb-file'
+import { heavy, peekFile, thumbFile } from './media/thumb-file'
 import { inspectVoiceSource, prepareARoll, prepareVoice } from './media/voice-prep'
 import { resourcePath, visionBin } from './resources'
 import { allowPath } from './protocol'
@@ -280,6 +282,7 @@ async function runSample(req: SampleRequest, ctrl: AbortController, progress: (p
 // link TikTok / YouTube → clip mẫu (yt-dlp cài một lần khi người dùng đồng ý)
 const ytdlpDeps = (): YtdlpDeps => ({ root: join(paths.userData, 'tools'), platform: process.platform, arch: process.arch, fetch: (url, init) => net.fetch(url, init) })
 const linksDir = (): string => join(samplesDir(), 'links')
+const webDeps: GalleryDeps = { fetch: (url, init) => net.fetch(url, init) }
 async function fetchLink(url: string, progress: (p: Omit<SampleLinkProgress, 'runId'>) => void, signal: AbortSignal): Promise<SampleLinkResult> {
   // dọn clip tạm cũ hơn 1 ngày
   const dir = linksDir()
@@ -288,7 +291,8 @@ async function fetchLink(url: string, progress: (p: Omit<SampleLinkProgress, 'ru
     const st = await stat(p).catch(() => null)
     if (st && Date.now() - st.mtimeMs > 86_400_000) await rm(p, { force: true }).catch(() => undefined)
   }
-  const r = await fetchLinkClip(url, { deps: ytdlpDeps(), outDir: dir, ffmpeg: (await bins()).ffmpeg, progress, signal })
+  // (0.18) mẫu trên trang CapCut tải thẳng clip xem thử, không cần yt-dlp
+  const r = CAPCUT_LINK.test(url.trim()) ? await fetchCapcutClip(url, { deps: webDeps, outDir: dir, progress, signal }) : await fetchLinkClip(url, { deps: ytdlpDeps(), outDir: dir, ffmpeg: (await bins()).ffmpeg, progress, signal })
   allowPath(dir)
   return r
 }
@@ -383,6 +387,7 @@ export function registerIpc(): void {
     return scanMediaFolder(folder)
   })
   ipcMain.handle(IPC.thumbnail, (_e, src: string, atSec?: number, width?: number) => thumbFile(bins, src, atSec, width))
+  ipcMain.handle(IPC.peek, (_e, src: string, sec?: number) => peekFile(bins, String(src), Number(sec) || 0))
   ipcMain.handle(IPC.waveform, async (_e, src: string) => {
     try {
       const st = await stat(src)
@@ -949,7 +954,7 @@ export function registerIpc(): void {
     }
     try {
       const deps = ytdlpDeps()
-      if (!ytdlpInstalled(deps)) {
+      if (!CAPCUT_LINK.test(req.url.trim()) && !ytdlpInstalled(deps)) {
         if (!req.install) throw new Error('Cần cài công cụ tải video trước.')
         await installYtdlp(deps, progress, ctrl.signal)
       }
@@ -958,6 +963,8 @@ export function registerIpc(): void {
       runs.delete(req.runId)
     }
   })
+  // (0.18) kho mẫu trên mạng, xem thử rồi mới bấm học
+  ipcMain.handle(IPC.sampleGallery, (_e, q: GalleryAsk) => galleryList({ site: q?.site === 'youtube' ? 'youtube' : 'capcut', theme: String(q?.theme ?? ''), ...(q?.words ? { words: String(q.words).slice(0, 60) } : {}) }, webDeps))
   ipcMain.handle(IPC.sampleLinkDiscard, async (_e, list: string[]) => {
     const dir = resolve(linksDir())
     for (const p of list ?? []) {

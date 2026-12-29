@@ -37,6 +37,10 @@ export interface ScriptPoint extends Point {
   /** mô tả cảnh cần có — để tạo bằng AI khi người dùng chọn */
   scene?: string
   sceneEn?: string
+  /** (0.18) video chỉ có nhạc: lấy từ giây nào tới giây nào của clip */
+  at?: { from: number; to: number }
+  /** (0.18) chiếu chậm */
+  slow?: boolean
 }
 
 export interface PointsScript {
@@ -262,7 +266,7 @@ const codesOf = (clips: ClipInfo[]): Coded => {
 }
 
 /** hỏi Claude một lượt, nhớ câu trả lời theo nội dung hỏi */
-async function ask<T>(name: string, schema: z.ZodType<T>, prompt: string, maxTokens: number, o: WriteOptions & { claude: BrainClaude }): Promise<T> {
+export async function ask<T>(name: string, schema: z.ZodType<T>, prompt: string, maxTokens: number, o: WriteOptions & { claude: BrainClaude }): Promise<T> {
   const key = `${name}:${createHash('sha1').update(`${o.claude.model}|${prompt}`).digest('hex').slice(0, 24)}`
   const had = await o.cache?.get<T>(key)
   if (had) return had

@@ -4,6 +4,7 @@ import react from '@vitejs/plugin-react'
 import { build as esbuild } from 'esbuild'
 import { defineConfig, externalizeDepsPlugin } from 'electron-vite'
 import type { Plugin } from 'vite'
+import { GALLERY_HOSTS } from './src/shared/gallery'
 
 const alias = { '@shared': resolve('src/shared') }
 
@@ -12,8 +13,9 @@ const CSP = [
   "default-src 'self'",
   "script-src 'self'",
   "style-src 'self' 'unsafe-inline'",
-  "img-src 'self' data: blob: studio-media:",
-  "media-src 'self' blob: studio-media:",
+  // hình và clip xem thử của «Kho mẫu» nằm trên mạng, chỉ mở đúng những nơi đó
+  `img-src 'self' data: blob: studio-media: ${GALLERY_HOSTS.pictures.join(' ')}`,
+  `media-src 'self' blob: studio-media: ${GALLERY_HOSTS.clips.join(' ')}`,
   "connect-src 'self' studio-media:",
   // phông Brand kit + Google Fonts đã tải nằm trên ổ đĩa → nạp qua studio-media:
   "font-src 'self' data: studio-media:",

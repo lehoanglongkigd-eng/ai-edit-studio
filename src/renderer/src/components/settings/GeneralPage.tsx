@@ -1,6 +1,7 @@
-/** Cài đặt → Chung: nơi lưu, ra lệnh từ Claude, cập nhật + nhật ký, dọn dung lượng */
+/** Cài đặt → Chung: màu nhấn, nơi lưu, ra lệnh từ Claude, cập nhật + nhật ký, dọn dung lượng */
 import { FolderOpen } from 'lucide-react'
 import { useEffect, useState } from 'react'
+import { ACCENTS, accentOf } from '@shared/accent'
 import type { CacheUsage } from '@shared/ipc'
 import { api, cleanError } from '../../api'
 import { editor } from '../../store/editor'
@@ -31,6 +32,16 @@ export function GeneralPage({ ctx }: { ctx: SettingsCtx }) {
   const { s, info, edit } = ctx
   return (
     <>
+      <Block id="look" ctx={ctx}>
+        <div className="accents" role="group" aria-label="Màu nhấn">
+          {ACCENTS.map((a) => (
+            <button key={a.id} aria-pressed={accentOf(s.look?.accent).id === a.id} onClick={() => edit((x) => void (x.look = { accent: a.id }))}>
+              <i style={{ background: `linear-gradient(180deg, ${a.top}, ${a.low})` }} />
+              {a.name}
+            </button>
+          ))}
+        </div>
+      </Block>
       <Block id="folders" ctx={ctx}>
         <Field label="Ảnh bìa, giọng đọc">
           <FolderInput value={s.projectsDir} placeholder={info?.projectsDir || 'Documents/AI Edit Studio'} title="Thư mục lưu ảnh bìa, giọng đọc và bản dựng" onChange={(v) => edit((x) => void (x.projectsDir = v))} />

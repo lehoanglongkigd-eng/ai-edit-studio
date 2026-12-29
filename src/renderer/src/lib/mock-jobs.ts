@@ -36,9 +36,9 @@ export function mockTemplateApis(): Pick<StudioApi, 'jobs' | 'musicLib' | 'contr
     scannedAt: Date.now(),
   })
   let styles: CapcutStyle[] = []
-  const phone = { on: false, running: false, links: [], folders: [] }
+  const phone = { on: false, running: false, links: [], folders: [], tailscale: 'none' as const, bell: { on: false, phones: 0 } }
   return {
-    phone: { info: async () => phone, setOn: async () => phone, renew: async () => phone, setFolders: async () => phone },
+    phone: { info: async () => phone, setOn: async () => phone, renew: async () => phone, setFolders: async () => phone, setBell: async () => phone, openTailscale: async () => '' },
     capcut: {
       open: async () => undefined,
       drafts: async () => ['Máy sấy tóc', 'Nồi chiên', 'Bình giữ nhiệt'].map((name, i) => ({ name, durationSec: 34 + i * 9, updatedAt: Date.now() - i * 86_400_000 })),
@@ -54,6 +54,7 @@ export function mockTemplateApis(): Pick<StudioApi, 'jobs' | 'musicLib' | 'contr
         return { style: s, usedClaude: true, costUsd: 0.31, warnings: [] }
       },
       removeStyle: async (id) => (styles = styles.filter((x) => x.id !== id)),
+      renameStyle: async (id, name) => (styles = styles.map((x) => (x.id === id ? { ...x, name, named: true } : x))),
     },
     jobs: {
       submit: async (input) => {
@@ -165,6 +166,7 @@ export function mockTemplateApis(): Pick<StudioApi, 'jobs' | 'musicLib' | 'contr
           warnings: [],
         }
       },
+      steady: async () => null,
       filterSource: async (folders) => {
         await new Promise((r) => setTimeout(r, 600))
         const f = folders[0] ?? '/source'

@@ -212,7 +212,7 @@ export const TextLookSchema = z.enum(['auto', 'box', 'slim', 'sample'])
 export type TextLook = z.infer<typeof TextLookSchema>
 
 export const PointsParamsSchema = z.object({
-  /** chủ đề video (VD «3 lỗi khiến tóc khô khi sấy»); dạng 'live' = muốn lấy đoạn nói về gì */
+  /** chủ đề video (VD «3 lỗi khiến tóc khô khi sấy»); dạng 'live' = muốn lấy đoạn nói về gì; dạng 'music' = muốn thấy cảnh gì */
   topic: z.string().trim().min(2).max(400),
   /** (0.17) xem `VideoFormSchema`. 'text': `points[].title` là chữ hiện trên hình, `say` chép lại đúng chữ đó */
   form: VideoFormSchema.default('voice'),
@@ -357,6 +357,8 @@ export const TemplateJobSchema = z.object({
   /** (0.9.4) file source KHÔNG dùng (đường dẫn) — từ bước «Lọc source». Có danh sách này thì nó là quyết định cuối
    *  (app không tự lọc thêm, clip bị gợi ý bỏ mà bạn bật lại vẫn được dùng); không có → app tự lọc theo gợi ý. */
   excludeFiles: z.array(z.string()).max(500).optional(),
+  /** (0.18) file người dùng bỏ khỏi lệnh bằng dấu X: coi như không có trong thư mục. Khác `excludeFiles`: phần còn lại app vẫn tự lọc */
+  dropFiles: z.array(z.string().max(1000)).max(2000).optional(),
   /** số video khác nhau dựng từ cùng source */
   count: z.number().int().min(1).max(20).default(1),
   /**
@@ -497,7 +499,7 @@ export interface PlanScript {
   hookAt?: number
   /** (0.16) Claude viết bài này nên bấm «Viết lại» được; bài người dùng tự viết thì không */
   ai?: boolean
-  points: { label?: string; title: string; say: string; clipIds: string[]; /** (0.15) source không có cảnh đúng việc, `clipIds` là cảnh gần nhất */ near?: boolean; /** mô tả ảnh AI sẽ vẽ cho ý này */ image?: string }[]
+  points: { label?: string; title: string; say: string; clipIds: string[]; /** (0.15) source không có cảnh đúng việc, `clipIds` là cảnh gần nhất */ near?: boolean; /** mô tả ảnh AI sẽ vẽ cho ý này */ image?: string; /** (0.18) video chỉ có nhạc: lấy từ giây nào đến giây nào trong clip */ at?: { from: number; to: number }; /** (0.18) cảnh này chiếu chậm */ slow?: boolean }[]
   ending: string
   /** thời lượng đọc ước tính (giây) */
   sec?: number

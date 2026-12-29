@@ -69,6 +69,7 @@ function mockApi(): StudioApi {
       probe: async () => [],
       scan: async () => [],
       thumbnail: async () => null,
+      peek: async () => null,
       waveform: async () => null,
       analyzeReference: async () => desktopOnly(),
       extractFrame: async () => desktopOnly(),

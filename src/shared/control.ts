@@ -49,7 +49,7 @@ export interface ControlStatus {
 export interface SourceScan {
   folder: string
   /** speech: lời nói nghe được trong clip (withSpeech) — «giây–giây: lời» nối bằng « | » */
-  files: { name: string; kind: 'video' | 'image' | 'audio'; durationSec?: number; width?: number; height?: number; speech?: string }[]
+  files: { name: string; kind: 'video' | 'image' | 'audio'; durationSec?: number; width?: number; height?: number; speech?: string; /** (0.18) clip app chưa đo lần nào */ fresh?: true }[]
   totals: { video: number; image: number; audio: number; durationSec: number }
   /** contact sheet: vài khung mỗi clip ghép một ảnh — để Claude NHÌN footage; legend[i] = chú thích ô thứ i */
   sheet?: { mime: 'image/jpeg'; base64: string; legend: string[] }

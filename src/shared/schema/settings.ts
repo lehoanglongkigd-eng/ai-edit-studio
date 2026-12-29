@@ -157,6 +157,8 @@ export const AppSettingsSchema = z.object({
   templates: z.object({ outDir: z.string().optional() }).optional(),
   /** Chung: tự lưu bản khôi phục mỗi N giây (mặc định 20) */
   general: z.object({ autosaveSec: z.number().int().min(5).max(300) }).optional(),
+  /** (0.18) màu nhấn của giao diện (shared/accent.ts). Để chuỗi tự do: gặp màu lạ thì app dùng màu đầu, không bỏ cả file cài đặt */
+  look: z.object({ accent: z.string() }).optional(),
 })
 
 export const SECRET_NAMES = ['anthropic', 'llm', 'asr', 'tts', 'pexels', 'image', 'vision', 'fpt', 'elevenlabs', 'pixabay', 'replicate', 'audd', 'vbee', 'vbeeApp', 'viettel', 'seedance'] as const

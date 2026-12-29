@@ -1,5 +1,5 @@
 /**
- * (0.17) MÀN CHÍNH, và cũng là màn duy nhất: Source + Mẫu = Video. Gắn source, gửi clip mẫu, bấm Dựng; dựng xong thì mở CapCut. Tấm Video
+ * (0.17) MÀN CHÍNH, và cũng là màn duy nhất: ba tấm Source, Mẫu, Video. Gắn source, gửi clip mẫu, bấm Dựng; dựng xong thì mở CapCut. Tấm Video
  * đổi thành tiến độ của lượt vừa gửi, hai tấm kia hiện đúng source và mẫu của lượt đó
  */
 import { useEffect, useMemo } from 'react'
@@ -9,6 +9,7 @@ import { editor } from '../../store/editor'
 import { useJobs } from '../../store/jobs'
 import { JobSheet } from './JobSheet'
 import { SampleSheet } from './SampleSheet'
+import { gather, keepFiles } from './shots'
 import { SourceSheet } from './SourceSheet'
 import { useCommand, withDraft } from './useCommand'
 import { VideoSheet } from './VideoSheet'
@@ -24,7 +25,7 @@ export function Home({ platform }: { platform: string }) {
   const old = useMemo(() => (job ? draftOfJob(job.job, styles) : null), [job?.id, styles])
   useEffect(() => scanAlso(job ? job.job.sourceFolders : []), [job?.id])
   // lệnh gửi từ Claude có thể dùng thứ màn này không có: vẫn hiện đúng source và mẫu của nó
-  const seen = job ? withDraft(c, old ?? { ...emptyCommand(), folders: job.job.sourceFolders, pick: job.job.capcut?.style ?? job.job.template.id }) : c
+  const seen = job ? withDraft(c, old ?? { ...emptyCommand(), folders: job.job.sourceFolders, drop: job.job.dropFiles ?? [], pick: job.job.capcut?.style ?? job.job.template.id }) : c
   const again = async (): Promise<void> => {
     if (!job) return
     try {
@@ -38,18 +39,12 @@ export function Home({ platform }: { platform: string }) {
   return (
     <main className="sum">
       <SourceSheet c={seen} locked={Boolean(job)} />
-      <span className="op" aria-hidden="true">
-        +
-      </span>
       <SampleSheet c={seen} locked={Boolean(job)} />
-      <span className="op" aria-hidden="true">
-        =
-      </span>
       {job ? (
         <JobSheet
           job={job}
           cover={seen.cover}
-          files={job.job.sourceFolders.flatMap((f) => c.scans[f]?.files ?? [])}
+          files={keepFiles(gather(job.job.sourceFolders, c.scans), job.job.dropFiles)}
           onNew={() => show(null)}
           onAgain={again}
           {...(old

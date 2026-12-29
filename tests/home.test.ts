@@ -1,11 +1,12 @@
 /** (0.16) màn chính mới: đang ở bước nào, còn mấy phút, cần bạn làm gì; «Dùng lại lệnh»; «Viết lại bài này»; bấm Dựng thiếu ô nào thì chỉ đúng ô đó */
 import { tmpdir } from 'node:os'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { BOX_TONES } from '@shared/box-tones'
 import type { CapcutStyle } from '@shared/capcut-style'
 import { buildCommand, commandGaps, commandMinutes, coverOf, draftOfJob, draftTitle, emptyCommand, scriptKey, targetOf, vibeHints, voiceCost, wantsVoice, withVoice, type CommandDraft } from '@shared/command'
 import { TemplateJobSchema, type JobState, type JobVariant, type TemplateJobInput } from '@shared/templates/job'
-import { aboutMinutes, doneLine, jobHead, jobTitle, leftSec, needCopy, needFar, reviewNotes, sizeOfJob, sizeSec, stepAt, stepNames, videoAt, videoLine, videoPart, videoShort, videoTitle } from '@shared/templates/progress'
-import { jobShot, sourceFiles, spread, threeOf, type SourceFile } from '@shared/templates/shots'
+import { aboutMinutes, doneLine, jobHead, jobTitle, leftSec, needCopy, needFar, reviewNotes, SCAN_FROM, SCAN_TO, sizeOfJob, sizeSec, stepAt, stepNames, videoAt, videoLine, videoPart, videoShort, videoTitle } from '@shared/templates/progress'
+import { freshSec, gather, jobShot, keepFiles, sourceFiles, spread, threeOf, type SourceFile } from '@shared/templates/shots'
 import { takeOf, topicOf } from '@shared/templates/takes'
 import { setClaudeFactory, UsageMeter } from '../src/main/brain/claude/client'
 import type { ClipInfo } from '../src/main/templates/grid'
@@ -62,6 +63,10 @@ describe('đang ở bước nào', () => {
     // hai video mất 100 giây thì video cuối còn chừng 50 giây
     const s = state({ progress: 0.4 + (0.58 / 3) * 2, startedAt: NOW - 160_000, timings: { source: 20, script: 40 } }, ['done', 'done', 'running'])
     expect(leftSec(s, NOW)).toBeCloseTo(50, 0)
+    // (0.18) source mới: một phần tư số clip mất 30 giây thì phần còn lại chừng 90 giây, không phải vài giây như source đã xem
+    const at = (part: number, sec: number): number => leftSec(state({ progress: SCAN_FROM + part * (SCAN_TO - SCAN_FROM), startedAt: NOW - sec * 1000 }), NOW) - all
+    expect(at(0.25, 30)).toBeCloseTo(90 - 4, 0)
+    expect(at(1, 120)).toBeCloseTo(-4, 0)
     expect([20, 70, 200].map(aboutMinutes)).toEqual(['chưa tới 1 phút', 'khoảng 1 phút', 'khoảng 3 phút'])
   })
 })
@@ -141,6 +146,16 @@ describe('nói với người dùng', () => {
 })
 
 describe('hình trong khung', () => {
+  it('(0.18) clip đã bỏ thì không còn trong khung, dù đường dẫn ghi khác kiểu gạch, chữ hoa hay dấu tiếng Việt', () => {
+    const files = ['D:\\Quay\\Bếp ga\\A.MOV', 'D:\\Quay\\Bếp ga\\b.mp4', 'D:\\Quay\\Bếp ga 2\\A.MOV'].map((path) => ({ path }))
+    const left = (drop?: string[]): string[] => keepFiles(files, drop).map((f) => f.path.split('\\').slice(-2).join('/'))
+    expect(left()).toHaveLength(3)
+    expect(left([])).toHaveLength(3)
+    expect(left(['d:/quay/bếp ga/a.mov'])).toEqual(['Bếp ga/b.mp4', 'Bếp ga 2/A.MOV'])
+    expect(left(['D:\\Quay\\Bếp ga\\b.mp4'.normalize('NFD')])).toEqual(['Bếp ga/A.MOV', 'Bếp ga 2/A.MOV'])
+    expect(left(['D:\\Quay\\không có.mp4'])).toHaveLength(3)
+  })
+
   const file = (path: string, sec: number, kind: SourceFile['kind'] = 'video'): SourceFile => ({ path, kind, sec })
   it('chưa có kịch bản: rải đều source, ít clip hơn khung thì lấy những giây khác nhau, có clip thì không lấy ảnh', () => {
     const files = ['a', 'b', 'c', 'd', 'e', 'f'].map((p) => file(p, 10))
@@ -154,6 +169,13 @@ describe('hình trong khung', () => {
   it('đường dẫn ghép theo đúng kiểu của máy, bỏ file nhạc', () => {
     expect(sourceFiles({ folder: 'D:\\quay', files: [{ name: 'a.mp4', kind: 'video', durationSec: 5 }, { name: 'n.mp3', kind: 'audio', durationSec: 9 }, { name: 'con\\b.jpg', kind: 'image' }] } as never)).toEqual([file('D:\\quay\\a.mp4', 5), file('D:\\quay\\con\\b.jpg', 0, 'image')])
     expect(sourceFiles({ folder: '/Users/x', files: [{ name: 'a.mp4', kind: 'video' }] } as never)).toEqual([file('/Users/x/a.mp4', 0)])
+    // (0.18) chỉ clip chưa đo lần nào mới làm lâu thêm; clip dài tính như 30 giây, clip đã bỏ thì thôi
+    const some = sourceFiles({ folder: '/x', files: [{ name: 'a.mp4', kind: 'video', durationSec: 8, fresh: true }, { name: 'b.mp4', kind: 'video', durationSec: 8 }, { name: 'c.mp4', kind: 'video', durationSec: 300, fresh: true }] })
+    expect([freshSec(some), freshSec(keepFiles(some, ['/x/c.mp4']))]).toEqual([38, 8])
+    // thư mục lớn và thư mục con của nó cùng được thêm: mỗi clip chỉ tính một lần
+    const clip = (path: string): SourceFile => ({ path, kind: 'video', sec: 5 })
+    const scans = { 'D:\\quay': { files: [clip('D:\\quay\\a.mov'), clip('D:\\quay\\ngày 1\\b.mov')] }, 'D:/quay/ngày 1': { files: [clip('D:/quay/ngày 1/b.mov'), clip('D:/quay/ngày 1/c.mov')] }, 'E:\\đang đọc': null }
+    expect(gather(Object.keys(scans), scans).map((x) => x.path.split(/[\\/]/).pop())).toEqual(['a.mov', 'b.mov', 'c.mov'])
   })
   it('đang dựng: cảnh đã đặt trên timeline, rồi tới cảnh Claude chọn; xuất xong thì lấy từ chính video đó', () => {
     const clips = ['a', 'b', 'c'].map((id) => ({ id, path: `/s/${id}.mp4`, name: id, kind: 'video', durationSec: 8, order: 0, subject: '', highlights: [] }))
@@ -250,16 +272,19 @@ describe('soạn lệnh', () => {
     expect(titles({ script: 'own', own, count: 2 })).toEqual(['Bình gas nổ vì đâu?', 'AI tự chọn'])
     expect(titles({ script: 'own', own, count: 2, same: true })).toEqual(['Bình gas nổ vì đâu?', 'Bình gas nổ vì đâu?'])
     expect(titles({ pick: 'news', topic: '', count: 2 }, 'news')).toEqual(['Câu mở đầu của bạn ở đây', 'AI tự chọn'])
-    expect(coverOf(draft({ topic: 'Nhiều vụ nổ bình gas gần đây' }), knowledge)).toEqual({ kicker: 'CẢNH BÁO', look: 'box', soft: false })
+    expect(coverOf(draft({ topic: 'Nhiều vụ nổ bình gas gần đây' }), knowledge)).toEqual({ kicker: 'CẢNH BÁO', look: 'box', paint: BOX_TONES.hot })
     expect(coverOf(draft({ topic: '3 cách gấp áo' }), knowledge).kicker).toBe('BẠN CÓ BIẾT')
     expect(coverOf(draft({ pick: 'news' }), targetOf('news', [])).look).toBe('box')
-    expect(coverOf(draft({ pick: 'beauty' }), targetOf('beauty', [])).soft).toBe(true)
+    expect(coverOf(draft({ pick: 'beauty' }), targetOf('beauty', [])).paint).toEqual(BOX_TONES.soft)
   })
   it('đoán mất bao lâu ngay cả khi chưa ghi chủ đề; nhiều video thì lâu hơn', () => {
     const min = (over: Partial<CommandDraft>, seen = true): number => Number(/^khoảng (\d+) phút$/.exec(commandMinutes(draft(over), knowledge, { capcut: true, seen }))?.[1])
     expect(min({ topic: '' })).toBe(min({}))
     expect(min({ count: 5 })).toBeGreaterThan(min({ count: 2 }))
     expect(min({ count: 1 }, false)).toBeGreaterThanOrEqual(min({ count: 1 }))
+    // (0.18) 500 giây clip chưa đo lần nào thì lâu thêm hơn hai phút
+    const first = commandMinutes(draft({ count: 1 }), knowledge, { capcut: true, seen: false, sourceSec: 500 })
+    expect(Number(/^khoảng (\d+) phút$/.exec(first)?.[1])).toBeGreaterThanOrEqual(min({ count: 1 }) + 2)
   })
   it('nói trước giọng tốn gì', () => {
     expect(voiceCost(draft({ count: 3 }), 'knowledge')).toBe('Giọng có dấu ✦ tốn điểm CapCut cho cả 3 bài.')

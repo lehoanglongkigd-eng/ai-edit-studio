@@ -5,6 +5,7 @@
  *  - mỗi ý có tít giữ suốt ý; ý dùng thẻ chữ thì tít nằm giữa thẻ.
  *  - (0.13) `boxed`: tít trong hộp trắng viền đen như «Mẫu nhanh» — hộp lớn lúc mở đầu, hộp nhỏ hiện vài giây ở đầu mỗi ý.
  */
+import type { BoxTone } from '@shared/box-tones'
 import type { EdlGraphic } from '@shared/brain/edl'
 import { templateLabel } from '@shared/templates/job'
 import { foldText, MOOD_KICKER } from '@shared/music-mood'
@@ -38,7 +39,7 @@ export interface PointsPlanInput extends NewsPlanInput, Omit<PicturesInput, 'poi
   /** (0.13) âm lượng nhạc đã cân theo độ to của bài và của giọng (mức lúc không có lời) */
   musicVolume?: number
   /** (0.13) tít trong hộp: nhãn + tít lớn cho lúc mở đầu (trống = nhãn theo không khí, tít = hookTitle) */
-  boxed?: { kicker?: string; headline?: string }
+  boxed?: { kicker?: string; headline?: string; /** (0.18) bộ màu của mẫu có sẵn */ tone?: BoxTone }
 }
 
 const r3 = (v: number): number => Math.round(v * 1000) / 1000
@@ -126,7 +127,7 @@ export function planPoints(inp: PointsPlanInput): NewsPlan {
   const [hookScene, bodyScene] = edl.scenes
   const onCard = (a: Assigned | undefined): boolean => Boolean(a && isCard(a.clipId))
   const box = inp.boxed
-  const tone = beauty ? { tone: 'soft' as const } : {}
+  const tone = inp.boxed?.tone ? { tone: inp.boxed.tone } : beauty ? { tone: 'soft' as const } : {}
   const headline = box?.headline?.trim() || inp.hookTitle
   const hookTake = ttsCandidate({ id: 'hook', text: inp.hook.text, codes: [], numbers: [], delivery: 'vo' }, inp.hook.entry)
   const hookWords = wordsIn(inp.hook.entry, hookTake.in, hookTake.out)

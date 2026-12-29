@@ -247,7 +247,7 @@ export const TOOLS: ToolDef[] = [
       const { sheet, files, ...rest } = r
       const t = r.totals
       const head = `Thư mục ${r.folder}: ${t.video} video (${clock(t.durationSec)}), ${t.image} ảnh, ${t.audio} audio.${r.warnings.length ? ` Cảnh báo: ${r.warnings.join(' · ')}` : ''}`
-      const shown = files.slice(0, 200)
+      const shown = files.slice(0, 200).map(({ fresh: _, ...f }) => f)
       const body = { ...rest, files: shown, ...(files.length > shown.length ? { filesOmitted: files.length - shown.length } : {}), ...(sheet ? { sheetLegend: sheet.legend } : {}) }
       const out: ToolContent[] = [text(`${head}${sheet ? '\nẢnh contact sheet đính kèm (xem legend để biết ô nào thuộc file nào).' : ''}\n\n${json(body)}`)]
       if (sheet?.base64) out.push({ type: 'image', data: sheet.base64, mimeType: sheet.mime || 'image/jpeg' })
@@ -325,11 +325,11 @@ export const TOOLS: ToolDef[] = [
       'template.params.scripts': 'Tự ghi lời cho TỪNG video (đặt count = số bài). knowledge / beauty: [{hook, hookTitle?, points: [{title, say}], ending?}]; news: [{hook, headline?, narration}]',
       'template.params.hookTitle': '(knowledge / beauty) Tít mở đầu trên hình; trống = tự viết',
       'template.params.ending': '(knowledge / beauty) Lời kết giọng AI đọc',
-      capcut: '{on: true} = dựng xong tự tạo dự án CapCut để người dùng sửa tiếp (Windows). style = mã trong capcutStyles của nsv_status («mẫu của tôi», học từ clip mẫu họ gửi) — khi đó template.id = kind và template.params.form = form của mẫu',
+      capcut: '{on: true} = dựng xong tự tạo dự án CapCut để người dùng sửa tiếp (Windows). style = mã trong capcutStyles của nsv_status (mẫu học từ clip họ gửi; mã nsv_… là mẫu có sẵn) — khi đó template.id = kind và template.params.form = form của mẫu',
       sfx: 'Tiếng động: auto (mặc định, theo mẫu đã học và lời) | more nhiều hơn | less ít hơn | off không có',
       stickers: 'true = thêm nhãn dán trong kho CapCut trên máy, chỉ đặt ở chỗ hợp lời (chỉ thấy trong dự án CapCut, không có trong MP4)',
       cover: 'true = mỗi video thêm một ảnh bìa dọc 1080×1920 (khung hình mạnh nhất kèm tít), lưu cạnh dự án; đường dẫn ở thumbnailFile của nsv_job_status',
-      'template.params.form': "(knowledge / beauty) 'voice' (mặc định) giọng AI đọc | 'text' chỉ nhạc và chữ trên hình, không giọng đọc (hợp clip beauty quay đẹp) | 'live' cắt các đoạn nói thật trong video dài như livestream: app nghe hết rồi Claude trong app chọn đoạn, mỗi video một đoạn khác nhau; topic = muốn lấy đoạn nói về gì. Cần speech = true ở nsv_status",
+      'template.params.form': "(knowledge / beauty) 'voice' (mặc định) giọng AI đọc | 'text' chỉ nhạc và chữ trên hình, không giọng đọc | 'music' chỉ có nhạc, không giọng không chữ (beauty, cận cảnh): app đo máy quay, chỉ lấy khúc êm và cú lia đẹp, cắt theo nhịp; topic = muốn thấy cảnh gì, durationSec 15–30 | 'live' cắt các đoạn nói thật trong video dài như livestream: app nghe hết rồi Claude trong app chọn đoạn, mỗi video một đoạn khác nhau; topic = muốn lấy đoạn nói về gì. Cần speech = true ở nsv_status",
       'template.params.textLook': "(knowledge / beauty) Chữ trên hình: 'auto' (mặc định — kiến thức dùng hộp) | 'box' tít trong hộp trắng viền đen, phụ đề đỏ viền trắng | 'slim' tít trắng gọn | 'sample' đúng phông, màu của mẫu đã học",
       'template.params.transitions': '(knowledge / beauty) true (mặc định) — chuyển cảnh khi sang ý mới; đưa sang CapCut thành chuyển cảnh trong kho CapCut trên máy',
       'template.params.illustrate': "(knowledge / beauty) Ảnh AI minh hoạ: 'off' (mặc định) | 'missing' ý thiếu cảnh | 'each' mỗi ý một ảnh — TỐN PHÍ, chỉ đặt khi người dùng nói rõ",
@@ -337,7 +337,7 @@ export const TOOLS: ToolDef[] = [
     },
     description:
       'Dựng video từ thư mục source rồi TỰ XUẤT MP4. Trả jobId ngay; theo dõi bằng nsv_job_status.\n' +
-      '■ template.id "knowledge" (chia sẻ kiến thức) | "beauty" (làm đẹp): params {topic, facts?, points?, durationSec?} — app viết kịch bản, ghép cảnh; form "text" chỉ nhạc và chữ, "live" cắt đoạn hay trong livestream.\n' +
+      '■ template.id "knowledge" (chia sẻ kiến thức) | "beauty" (làm đẹp): params {topic, facts?, points?, durationSec?}, app viết kịch bản, ghép cảnh; form: "text" nhạc và chữ, "music" chỉ nhạc, "live" cắt livestream.\n' +
       '■ template.id "news" (Thời sự), params:\n' +
       '• hook.text: câu mở đầu giọng AI đọc, 1–2 câu giật ≤ 25 từ. hook.card {kicker, headline?, fromHook?} trống thì Claude trong app viết. hook.clip: cảnh mở đầu (auto | file).\n' +
       "• body: {form:'speech'} giữ lời nói thật (cần whisper; durationSec = mục tiêu) | {form:'music'} chỉ nhạc, BẮT BUỘC durationSec | {form:'voice', narration} | {form:'voice', ai:true} app tự viết lời thân.\n" +

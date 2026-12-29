@@ -122,6 +122,17 @@ describe('Đọc source — một lượt giải mã', () => {
     expect(readFileSync(join(root, 'b.jpg')).equals(readFileSync(join(root, 'a.jpg')))).toBe(true)
   })
 
+  it('(0.18) clip dài có khung khoá thưa: giải mã đủ để đo hình, nhưng không đo máy quay cả clip', async () => {
+    const bins = await resolveFfmpeg()
+    const src = join(root, 'thua.mp4')
+    execFileSync(bins.ffmpeg, ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=s=160x284:r=10:d=30', '-c:v', 'libx264', '-preset', 'ultrafast', '-g', '600', '-sc_threshold', '0', '-pix_fmt', 'yuv420p', '-y', src])
+    const long = await analyzeMotion(bins, src, 0.5, { keyframes: true, durationSec: 30, camera: true })
+    expect([long.mode, long.step, long.camera]).toEqual(['full', 0.25, undefined])
+    expect(long.motion.length).toBeGreaterThan(100)
+    // đo thẳng, không qua khung khoá (clip ngắn) thì vẫn có
+    expect((await analyzeMotion(bins, src, 0.25, { durationSec: 30, camera: true })).camera).toBeDefined()
+  })
+
   it('huỷ giữa chừng → dừng ngay', async () => {
     const bins = await resolveFfmpeg()
     const src = join(root, 'clip.mp4')

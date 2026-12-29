@@ -12,6 +12,24 @@ export interface Notice {
 /** lượt dựng đang ở đâu; đổi chỗ này mới báo, tiến độ nhích lên thì thôi */
 const place = (s: JobState): string => (s.status === 'running' && s.need ? s.need.kind : s.status)
 
+/** (0.18) như `noticeOf` nhưng để đọc trên điện thoại, người dùng đang ở xa máy: chỉ báo khi xong, khi hỏng, và khi app cần người */
+export function noticeFar(was: JobState | undefined, s: JobState): Notice | null {
+  if (!was || place(was) === place(s)) return null
+  const n = noticeOf(was, s)
+  switch (place(s)) {
+    case 'open':
+      return { title: 'CapCut đang mở một dự án khác', body: 'Mở ra rồi bấm «Đóng dự án đó, làm tiếp» để app tạo giọng.' }
+    case 'voice':
+      return { title: 'App đang chờ tạo giọng', body: s.need?.retry ? 'Mở ra rồi bấm «Cho app bấm lại».' : 'Bước này cần người ngồi ở máy tính bấm trong CapCut.' }
+    case 'done':
+      return leftCount(s) ? { title: n!.title, body: 'Đã dựng xong. Mở ra để xem lý do.' } : n
+    case 'error':
+      return n
+    default:
+      return null
+  }
+}
+
 /** `was` = trạng thái trước đó của chính lượt dựng này (chưa có = vừa thấy lần đầu, không báo chuyện cũ) */
 export function noticeOf(was: JobState | undefined, s: JobState): Notice | null {
   if (!was || place(was) === place(s)) return null

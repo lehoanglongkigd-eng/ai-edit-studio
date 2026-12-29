@@ -15,14 +15,16 @@ import { zodOutputFormat } from '@anthropic-ai/sdk/helpers/zod'
 import { z } from 'zod'
 import type { IgnoredFile, MediaEntry } from '@shared/brain/media-index'
 import type { ProbeResult } from '@shared/ipc'
+import { keepFiles } from '@shared/templates/shots'
 import { type UsageMeter, claudeClient } from '../brain/claude/client'
 import { buildMediaIndex } from '../brain/index/build-index'
 import { cacheGet, cacheSet, fileKey } from '../cache'
 import type { MotionAnalysis } from '../media/analyze'
+import { cameraNote, cameraRanges, type CameraAnalysis } from '../media/camera'
 import { runFfmpegCapture, type FfmpegBins } from '../media/ffmpeg'
 import { mapLimit, scanMediaFolderDetailed } from '../media/probe'
 import { contactSheet, type SheetGrid } from '../media/sheets'
-import { framesToRange, type Highlight } from '../ai/montage-plan'
+import { framesToRange, heuristicHighlights, type Highlight } from '../ai/montage-plan'
 import type { ClipInfo } from './grid'
 import type { ClipEye, EyeClip } from './source-eye'
 import { filterVerdicts, type SourceVerdict } from './source-filter'
@@ -34,11 +36,15 @@ export interface CatalogDeps {
   motion(path: string): Promise<MotionAnalysis | null>
   /** chuyển động + lưới khung hình cho Claude trong một lượt giải mã (ghi lưới ra `out`) */
   motionSheet?(path: string, durSec: number, out: string, signal?: AbortSignal): Promise<{ motion: MotionAnalysis | null; grid: SheetGrid | null }>
+  /** (0.18) đo máy rung / lia ở vài đoạn của một clip dài (clip ngắn đã đo luôn trong `motionSheet`) */
+  camera?(path: string, durSec: number, ranges: [number, number][], signal?: AbortSignal): Promise<CameraAnalysis | null>
   /** Claude xem khung hình (null = không có key / không dùng) */
   claude?: { apiKey: string; model: string; meter: UsageMeter } | null
   /** (0.9.4) Mắt Thần cho cả loạt clip (cache theo file) — không có = bỏ qua */
   eye?(clips: EyeClip[], signal?: AbortSignal): Promise<Map<string, ClipEye>>
   tmpDir: string
+  /** (0.18) file người dùng đã bỏ khỏi lệnh: không đọc tới */
+  drop?: string[]
   /** (0.17) bản ghi dài để cắt livestream: chỉ cần biết có file nào, dài bao nhiêu, khỏi giải mã xem hình */
   light?: boolean
   signal?: AbortSignal
@@ -104,8 +110,11 @@ interface ClipSense {
   topic: string
 }
 
+/** tối đa chừng này giây giải mã cho việc đo máy quay ở các clip dài (ước lượng, clip 4K 60 hình) */
+const CAMERA_BUDGET = 60
 const natural = (a: string, b: string): number => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' })
-const SENSE_VERSION = 'v1'
+/** v2 (0.18): Claude được báo khung nào máy rung, khung nào lia êm (nhìn hình đứng yên thì không biết được) */
+const SENSE_VERSION = 'v2'
 
 async function askClaude(c: NonNullable<CatalogDeps['claude']>, content: Anthropic.ContentBlockParam[], signal?: AbortSignal): Promise<Sense> {
   const msg = await claudeClient(c.apiKey).messages.parse(
@@ -137,7 +146,9 @@ export async function buildCatalog(folders: string[], deps: CatalogDeps): Promis
   }
   const roots = [...new Set(folders.map((f) => resolve(f)))]
   const scans = await Promise.all(roots.map((f) => scanMediaFolderDetailed(f).catch((e: Error) => ({ files: [] as string[], ignored: [{ path: f, reason: e.message.split('\n')[0] }] }))))
-  const files = [...new Set(scans.flatMap((s) => s.files))].sort(natural)
+  const found = [...new Set(scans.flatMap((s) => s.files))].sort(natural)
+  const files = keepFiles(found.map((path) => ({ path })), deps.drop).map((f) => f.path)
+  if (found.length && !files.length) throw new EmptySourceError('Bạn đã bỏ hết clip trong source.')
   if (!files.length) throw new EmptySourceError(`Không thấy video/ảnh nào trong ${roots.map((r) => `"${basename(r)}"`).join(', ')}.`)
   say(0.02, `${files.length} file trong source`)
   lap('scan')
@@ -200,11 +211,13 @@ export async function buildCatalog(folders: string[], deps: CatalogDeps): Promis
       const sh = sheets.get(m.id)!
       const data = await readFile(sh.file).catch(() => null)
       if (!data) continue
+      const cam = motions.get(m.id)?.camera
+      const note = cam && m.kind === 'video' ? cameraNote(cam, sh.delta, sh.frames) : ''
       content.push({
         type: 'text',
         text:
           m.kind === 'video'
-            ? `Clip ${i + 1} — video ${(m.durationSec ?? 0).toFixed(1)}s, file "${m.name}". Lưới ${sh.frames} khung (${sh.cols} cột × ${sh.rows} hàng, đọc theo hàng trái→phải, trên→dưới); khung 1 ở giây 0, mỗi khung cách ${sh.delta.toFixed(2)}s.`
+            ? `Clip ${i + 1} — video ${(m.durationSec ?? 0).toFixed(1)}s, file "${m.name}". Lưới ${sh.frames} khung (${sh.cols} cột × ${sh.rows} hàng, đọc theo hàng trái→phải, trên→dưới); khung 1 ở giây 0, mỗi khung cách ${sh.delta.toFixed(2)}s.${note ? ` Máy quay (app đo từng khung hình): ${note}.` : ''}`
             : `Clip ${i + 1} — ẢNH TĨNH, file "${m.name}".`,
       })
       content.push({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: data.toString('base64') } })
@@ -215,7 +228,8 @@ export async function buildCatalog(folders: string[], deps: CatalogDeps): Promis
       text: [
         'Bạn là biên tập viên video tin tức / mạng xã hội. Các clip này là source thô để dựng video ngắn (nhạc + voice + chữ), hình làm B-roll.',
         'Với MỖI clip: cho biết clip quay gì, rồi chỉ ra các KHOẢNH KHẮC ĐÁNG GIỮ bằng số khung (fromFrame–toFrame).',
-        'importance 5 = hình hút mắt nhất (hành động mạnh, biểu cảm, khoảnh khắc lộ diện, cảnh toàn ấn tượng) — đáng làm 2 giây mở đầu video. Cảnh chờ đợi, khung trống, máy rung lắc, chuyển máy = bỏ.',
+        'importance 5 = hình hút mắt nhất (hành động mạnh, biểu cảm, khoảnh khắc lộ diện, cảnh toàn ấn tượng) — đáng làm 2 giây mở đầu video. Cảnh chờ đợi, khung trống, chuyển máy = bỏ.',
+        'Khung app ghi «rung» thì đừng đưa vào khoảnh khắc, trừ khi cả clip chỉ có vậy mà hình quá đáng giá. Khung «lia êm», «đẩy máy vào gần» là khúc quay đẹp: khoảnh khắc nên ôm trọn cú lia đó. Khung ngay lúc bấm quay và bấm dừng thường xấu.',
         'kind: action (hành động) · detail (cận chi tiết) · result (kết quả/thành phẩm) · reveal (lộ diện) · people (người, biểu cảm) · establishing (toàn cảnh).',
         'Mỗi khoảnh khắc thường 1–4 khung. Clip không có gì đáng giữ → highlights rỗng; unusable=true nếu cả clip hỏng.',
       ].join('\n'),
@@ -320,6 +334,28 @@ export async function buildCatalog(folders: string[], deps: CatalogDeps): Promis
     if (todo.length) await rm(dir, { recursive: true, force: true }).catch(() => undefined)
   }
   lap('sense')
+  // (0.18) clip dài ở trên chỉ giải mã khung khoá, không biết chỗ nào rung → đo riêng quanh các khoảnh khắc hay.
+  // Có trần thời gian: cả thư mục clip dài thì đo những clip đầu, còn lại chọn cảnh như trước
+  if (deps.camera && !deps.light) {
+    let left = CAMERA_BUDGET
+    const todoCam = vids.flatMap((m) => {
+      const x = motions.get(m.id)
+      if (!x || x.camera) return []
+      const dur = m.durationSec ?? 0
+      const ranges = cameraRanges(sense.get(m.id)?.highlights ?? heuristicHighlights(x), dur)
+      const cost = ranges.reduce((a, r) => a + r[1] - r[0], 0) * Math.max(0.05, (0.6 * (m.width ?? 1920) * (m.height ?? 1080)) / (3840 * 2160))
+      if (!ranges.length || cost > left) return []
+      left -= cost
+      return [{ m, x, dur, ranges }]
+    })
+    if (todoCam.length) say(0.96, `Xem chỗ nào máy rung, chỗ nào lia đẹp trong ${todoCam.length} clip dài…`)
+    await mapLimit(todoCam, 3, async ({ m, x, dur, ranges }) => {
+      check()
+      const camera = await deps.camera!(m.path, dur, ranges, deps.signal).catch(() => null)
+      if (camera) motions.set(m.id, { ...x, camera })
+    })
+    if (todoCam.length) lap('camera')
+  }
   const eyes = await eyeP
   lap('eye')
 
@@ -357,6 +393,7 @@ export async function buildCatalog(folders: string[], deps: CatalogDeps): Promis
       motion: motions.get(m.id) ?? null,
       path: m.path,
       quality: verdicts[order].quality,
+      ...(m.fps ? { fps: m.fps } : {}),
       ...(e ? { face: e.face, ...(e.text.length ? { onScreenText: e.text.slice(0, 4) } : {}) } : {}),
     }
   })

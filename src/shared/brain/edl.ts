@@ -4,6 +4,7 @@
  * thành timeline. Thời gian = GIÂY; `src.in/out` theo file gốc, offset/dur theo timeline.
  */
 import { z } from 'zod'
+import { BoxToneSchema } from '../box-tones'
 import { AspectRatioSchema, TransitionTypeSchema } from '../schema/project'
 
 export const SrcSchema = z.object({
@@ -45,8 +46,8 @@ export const GraphicSchema = z.discriminatedUnion('kind', [
     headline: z.string(),
     /** (0.13) hộp nhỏ ≤ 2 dòng cho tít từng ý của mẫu Kiến thức / Beauty */
     compact: z.boolean().optional(),
-    /** (0.13) 'soft' = tông hồng nâu của Beauty; bỏ trống = đỏ đen như kênh tin */
-    tone: z.enum(['hot', 'soft']).optional(),
+    /** (0.13) 'soft' = tông hồng nâu của Beauty; bỏ trống = đỏ đen như kênh tin. (0.18) thêm vài bộ màu cho các mẫu có sẵn */
+    tone: BoxToneSchema.optional(),
   }),
   /** chữ tóm ý 2 dòng: dòng 1 trắng viền đen, dòng 2 màu chính to hơn (dòng 1 có "|" thì tự tách) */
   z.object({ kind: z.literal('punch'), line1: z.string(), line2: z.string().optional() }),

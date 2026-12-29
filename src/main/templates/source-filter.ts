@@ -1,6 +1,6 @@
 /**
  * LỌC SOURCE (0.9.4) — tự đánh dấu clip KHÔNG nên dùng, kèm lý do tiếng Việt ngắn:
- *   quá ngắn · tối quá · cháy sáng · mờ nhoè · Claude thấy hỏng (rung / quay nhầm…) · video đã dựng sẵn (phụ đề cháy,
+ *   quá ngắn · tối quá · cháy sáng · mờ nhoè · rung cả clip (0.18, app tự đo) · Claude thấy hỏng (rung / quay nhầm…) · video đã dựng sẵn (phụ đề cháy,
  *   nhiều điểm cắt) · quay màn hình · cảnh quay trùng (giữ bản tốt hơn) · lạc đề so với hook (Claude, chỉ khi rõ ràng).
  * Ngưỡng đặt THẬN TRỌNG (chỉ bỏ clip hỏng rõ) — người dùng xem lại / bật lại được ở bước «Lọc source».
  * Phần chấm điểm là hàm thuần (test được); phần Claude đọc lạc đề có cache theo nội dung.
@@ -10,12 +10,13 @@ import { zodOutputFormat } from '@anthropic-ai/sdk/helpers/zod'
 import { z } from 'zod'
 import { type UsageMeter, claudeClient } from '../brain/claude/client'
 import { hamming, type MotionAnalysis } from '../media/analyze'
+import { longestCalm } from '../media/camera'
 import type { Catalog } from './catalog'
 import type { BrainCache } from './editor'
 import type { ClipPref } from './learn'
 import type { ClipEye } from './source-eye'
 
-export type VerdictCode = 'short' | 'dark' | 'bright' | 'blur' | 'broken' | 'edited' | 'screen' | 'dup' | 'offtopic' | 'user'
+export type VerdictCode = 'short' | 'dark' | 'bright' | 'blur' | 'shaky' | 'broken' | 'edited' | 'screen' | 'dup' | 'offtopic' | 'user'
 
 export interface FilterItem {
   id: string
@@ -92,6 +93,8 @@ export function filterVerdicts(items: FilterItem[], o: { offTopic?: Map<string, 
     else if (lk.luma !== undefined && lk.luma < 30) r = v('dark', 'tối quá, gần như không thấy hình')
     else if (lk.luma !== undefined && lk.luma > 235) r = v('bright', 'cháy sáng trắng, mất chi tiết')
     else if (lk.blur !== undefined && lk.blur >= 7.2) r = v('blur', 'mờ nhoè, không nét')
+    // (0.18) không có nổi một giây máy êm: dùng khúc nào cũng rung. Clip dài chỉ đo vài chỗ thì không kết luận
+    else if (c.motion?.camera && c.motion.camera.shake.every((x) => x >= 0) && longestCalm(c.motion.camera) < 1) r = v('shaky', 'rung cả clip, không có nổi một giây êm')
     else if (c.ai?.unusable) r = v('broken', `Claude thấy clip hỏng (mờ, rung, tối hoặc quay nhầm)${c.ai.subject ? ` — ${c.ai.subject.slice(0, 60)}` : ''}`)
     else if (c.eye && c.eye.captions >= 0.5 && c.eye.captionLines >= 3) r = v('edited', 'video đã dựng sẵn (có phụ đề / chữ cháy trên hình)')
     else if (c.kind === 'video' && c.durationSec >= 8 && perMin >= 8) r = v('edited', `video đã dựng sẵn (${cuts} điểm cắt)`)

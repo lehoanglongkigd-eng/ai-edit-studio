@@ -5,6 +5,7 @@
  *   - chọn bớt/thêm cho vừa thời lượng, xếp điểm cắt theo nhịp nhạc
  */
 import type { MotionAnalysis } from '../media/analyze'
+import { calmIn, cameraSpans, steadiness } from '../media/camera'
 
 export interface Highlight {
   /** giây trong file nguồn */
@@ -64,10 +65,13 @@ export function gridFor(durSec: number, max = 24): { delta: number; frames: numb
 function curves(m: MotionAnalysis): { motion: number[]; quality: number[] } {
   const sorted = [...m.motion].sort((a, b) => a - b)
   const p90 = Math.max(1, sorted[Math.floor(sorted.length * 0.9)] ?? 1)
-  const motion = m.motion.map((v) => Math.min(1.2, v / p90))
+  // (0.18) máy rung cũng làm hình đổi nhiều: phần đó không phải hành động, đừng cộng điểm
+  const curve = m.camera ? steadiness(m.camera) : undefined
+  const calm = m.motion.map((_, i) => (m.camera ? calmIn(m.camera, i * m.step, (i + 1) * m.step, curve).calm : 1))
+  const motion = m.motion.map((v, i) => Math.min(1.2, v / p90) * (0.25 + 0.75 * calm[i]))
   const quality = m.luma.map((y, i) => {
     const bright = y < 30 ? 0.1 : y < 50 ? 0.5 : y > 240 ? 0.5 : 1
-    return bright * (0.6 + 0.4 * Math.min(1, (m.sat[i] ?? 30) / 60))
+    return bright * (0.6 + 0.4 * Math.min(1, (m.sat[i] ?? 30) / 60)) * (0.3 + 0.7 * (calm[i] ?? 1))
   })
   return { motion, quality }
 }
@@ -102,9 +106,11 @@ export function motionPeak(m: MotionAnalysis | null | undefined, a: number, b: n
  * Chọn điểm vào (giây) cho đoạn dài `len` trong khoảnh khắc [a, b]:
  *  - khoảnh khắc ngắn hơn đoạn → canh quanh giây có hành động (35% trước, 65% sau để thấy trọn hành động)
  *  - khoảnh khắc dài hơn → trượt cửa sổ trong [a, b] lấy chỗ nhiều hành động + hình đẹp, tránh vắt qua điểm cắt
+ *  - (0.18) đo được máy quay → chọn chỗ máy ÊM trước, xem `calmWindow`; `slack` = được dời ra ngoài khoảnh khắc mấy giây
  */
-export function windowIn(m: MotionAnalysis | null | undefined, a: number, b: number, len: number, clipDur: number): number {
+export function windowIn(m: MotionAnalysis | null | undefined, a: number, b: number, len: number, clipDur: number, slack = 0.6): number {
   const maxStart = Math.max(0, clipDur - len)
+  if (m?.camera?.shake.length && m.motion.length) return calmWindow(m, a, b, len, clipDur, slack)
   if (b - a <= len + 1e-6 || !m || !m.motion.length) {
     const peak = motionPeak(m, a, b) ?? (a + b) / 2
     return clamp(peak - len * 0.35, 0, maxStart)
@@ -127,6 +133,60 @@ export function windowIn(m: MotionAnalysis | null | undefined, a: number, b: num
   return clamp(best, 0, maxStart)
 }
 
+/**
+ * (0.18) ĐOẠN ĐẸP dài `len` quanh khoảnh khắc [a, b], khi đã đo máy quay. Chấm từng chỗ bắt đầu (cách nhau 0,1 giây):
+ *  - máy êm nặng điểm nhất, dính khúc rung thì trừ mạnh; được dời ra ngoài khoảnh khắc tới `slack` giây để né chỗ rung;
+ *  - vẫn phải ôm được khoảnh khắc, có hành động, và lúc hành động rơi vào khoảng một phần ba đầu đoạn;
+ *  - đang lia hay đẩy máy êm một hướng thì cộng: cảnh có chuyển động sống hơn cảnh đứng;
+ *  - tránh sát hai đầu clip (lúc bấm quay, bấm dừng) và không vắt qua điểm cắt.
+ */
+function calmWindow(m: MotionAnalysis, a: number, b: number, len: number, clipDur: number, slack: number): number {
+  const cam = m.camera!
+  const maxStart = Math.max(0, clipDur - len)
+  const curve = steadiness(cam)
+  const { motion, quality } = curves(m)
+  const peak = motionPeak(m, a, b) ?? (a + b) / 2
+  // hành động nổi hẳn lên thì mới canh theo nó; hình đều đều thì lúc nào cũng như nhau
+  const here = motion.slice(Math.floor(a / m.step), Math.max(Math.floor(a / m.step) + 1, Math.ceil(b / m.step)))
+  const high = Math.max(...here, 1e-6)
+  const stands = clamp(1 - here.reduce((x, y) => x + y, 0) / here.length / high, 0, 1)
+  const moves = cameraSpans(cam).filter((s) => s.kind === 'pan' || s.kind === 'push' || s.kind === 'pull')
+  const lo = clamp(Math.min(a, b - len) - slack, 0, maxStart)
+  const hi = clamp(Math.max(a, b - len) + slack, lo, maxStart)
+  let best = lo
+  let top = -Infinity
+  for (let k = 0; ; k++) {
+    const s0 = Math.min(hi, lo + k * 0.1)
+    const s1 = s0 + len
+    let act = 0
+    let n = 0
+    for (let i = Math.floor(s0 / m.step); i < Math.min(motion.length, Math.ceil(s1 / m.step)); i++) {
+      act += 0.6 * Math.min(1, motion[i]) + 0.4 * quality[i]
+      n++
+    }
+    const { calm, shaky } = calmIn(cam, s0, s1, curve)
+    const cover = Math.max(0, Math.min(s1, b) - Math.max(s0, a)) / Math.max(0.1, Math.min(len, b - a))
+    const move = moves.reduce((x, s) => Math.max(x, Math.min(s1, s.to) - Math.max(s0, s.from)), 0) / len
+    const score =
+      0.5 * (n ? act / n : 0) +
+      0.8 * calm -
+      1.2 * shaky +
+      0.6 * Math.min(1, cover) +
+      0.15 * Math.max(0, move) -
+      0.3 * stands * Math.min(1, Math.abs((peak - s0) / len - 0.35)) -
+      0.4 * m.cuts.filter((c) => c > s0 + 0.2 && c < s1 - 0.2).length -
+      (maxStart > 0.3 ? (s0 < 0.2 ? 0.08 : 0) + (s1 > clipDur - 0.25 ? 0.12 : 0) : 0)
+    if (score > top + 1e-9) {
+      top = score
+      best = s0
+    }
+    if (s0 >= hi - 1e-9) break
+  }
+  return best
+}
+
+/** tên chung của khoảnh khắc dò theo chuyển động, chưa ai xem trong đó có gì */
+export const MOVING = 'đoạn có chuyển động'
 /** Không có Claude: dò khoảnh khắc theo đỉnh chuyển động + chất lượng hình (mỗi ~6 giây tối đa 1, tối đa 4) */
 export function heuristicHighlights(m: MotionAnalysis, maxN?: number): Highlight[] {
   if (!m.motion.length) return []
@@ -148,7 +208,7 @@ export function heuristicHighlights(m: MotionAnalysis, maxN?: number): Highlight
     .map((p) => ({
       from: clamp(p.t - 0.9, 0, m.duration),
       to: clamp(p.t + 0.9, 0, m.duration),
-      what: 'đoạn có chuyển động',
+      what: MOVING,
       importance: Math.max(1, Math.min(5, Math.round(1 + 4 * (p.v / Math.max(1e-6, top)) * Math.min(1, top * 1.4)))),
       kind: 'action',
     }))

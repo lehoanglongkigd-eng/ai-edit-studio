@@ -15,9 +15,10 @@ const inflight = new Map<string, Promise<unknown>>()
 export const cacheKey = (parts: string): string => createHash('sha1').update(parts).digest('hex').slice(0, 24)
 
 export async function cached<T>(kind: string, src: string, extra: string, make: () => Promise<T>): Promise<T> {
-  const st = await stat(src)
-  return cachedByKey(kind, cacheKey(`${src}|${st.size}|${st.mtimeMs}|${extra}`), make)
+  return cachedByKey(kind, await fileKey(src, extra), make)
 }
+/** (0.18) file này đã có kết quả chưa; không đọc, không tính */
+export const isCached = (kind: string, src: string, extra: string): Promise<boolean> => fileKey(src, extra).then((k) => existsSync(cacheFile(kind, k)), () => false)
 
 /**
  * Tên file của một khoá (0.11.1): khoá kiểu «points:ab12…» có dấu hai chấm, Windows không cho đặt tên file như vậy

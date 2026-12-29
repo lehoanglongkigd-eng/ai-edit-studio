@@ -1,5 +1,6 @@
 import { X } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 
 export function Section({ title, right, children }: { title?: ReactNode; right?: ReactNode; children: ReactNode }) {
   return (
@@ -131,7 +132,8 @@ export function Modal({ title, icon, onClose, children, footer, width, className
     window.addEventListener('keydown', h)
     return () => window.removeEventListener('keydown', h)
   }, [onClose])
-  return (
+  // ra thẳng thân trang: nằm trong một tấm kính thì hộp bị nhốt trong khung của tấm đó
+  return createPortal(
     <div className="modal-back" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div className={className ? `modal ${className}` : 'modal'} style={width ? { width: `min(${width}px, calc(100vw - 40px))` } : undefined}>
         <div className="modal-head">
@@ -142,7 +144,8 @@ export function Modal({ title, icon, onClose, children, footer, width, className
         <div className="modal-body">{children}</div>
         {footer && <div className="modal-foot">{footer}</div>}
       </div>
-    </div>
+    </div>,
+    document.body,
   )
 }
 

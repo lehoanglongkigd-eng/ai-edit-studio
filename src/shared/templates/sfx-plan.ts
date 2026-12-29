@@ -96,6 +96,13 @@ export function sfxAmount(choice: SfxLevel | undefined, sample?: 'none' | 'few' 
   return sample === 'many' ? 'more' : sample ? 'less' : 'normal'
 }
 
+/** (0.18) video chỉ có nhạc: để nhạc chạy một mình, trừ khi người dùng chọn hoặc dặn có tiếng động, hay mẫu đã học dùng nhiều (hàm thuần) */
+export function reelSfx(choice: SfxLevel | undefined, sample?: 'none' | 'few' | 'many', notes = ''): SfxAmount {
+  if (choice && choice !== 'auto') return choice
+  if (/(?:không|đừng|khỏi|bỏ|tắt)[^.,;\n]{0,24}(?:tiếng động|sfx|âm thanh)/i.test(notes)) return 'off'
+  return sample === 'many' || /tiếng động|sfx|hiệu ứng âm thanh/i.test(notes) ? 'less' : 'off'
+}
+
 export function placeSounds(spots: SoundSpot[], o: { seed: number; tone: SfxTone; amount: SfxAmount; rules?: SfxRule[] }): PlacedSound[] {
   const { amount } = o
   if (amount === 'off') return []

@@ -1,6 +1,7 @@
 /** (0.17) HỌC MỘT CLIP MẪU ngay trên màn chính: tải (nếu là link), xem, rồi lưu thành mẫu. Đang học vẫn soạn lệnh bình thường */
 import { useEffect, useRef, useState } from 'react'
-import { LEARN_LINK, type CapcutStyle } from '@shared/capcut-style'
+import { isLearnLink, linkIn, type CapcutStyle } from '@shared/capcut-style'
+import { CAPCUT_LINK } from '@shared/gallery'
 import { api, cleanError } from '../../api'
 
 export const CLIP_EXTS = ['mp4', 'mov', 'm4v', 'webm', 'mkv']
@@ -45,7 +46,8 @@ export function useLearn(onLearned: (s: CapcutStyle) => void) {
       if ('path' in from) clip = { path: from.path, title: nameOf(from.path) }
       else if (kept.current?.link === from.url) clip = kept.current
       else {
-        if (!from.agreed) {
+        // mẫu trên trang CapCut tải thẳng, không cần công cụ tải video
+        if (!from.agreed && !CAPCUT_LINK.test(from.url)) {
           const st = await api.ai.sampleLinkStatus()
           if (!st.supported) throw new Error('Máy này chưa tải được video từ link. Tải video về máy rồi thả vào đây.')
           if (!st.installed) return (setInstall({ mb: st.sizeMB, url: from.url }), false)
@@ -79,8 +81,8 @@ export function useLearn(onLearned: (s: CapcutStyle) => void) {
     error,
     install,
     done,
-    isLink: (s: string): boolean => LEARN_LINK.test(s.trim()),
-    fromLink: (url: string, agreed = false): Promise<boolean> => start({ url: url.trim(), agreed }),
+    isLink: (s: string): boolean => isLearnLink(linkIn(s)),
+    fromLink: (url: string, agreed = false): Promise<boolean> => start({ url: linkIn(url), agreed }),
     fromFile: (path: string): Promise<boolean> => start({ path }),
     pickFile: async (): Promise<void> => {
       const [path] = await api.dialog.openFiles({ title: 'Chọn clip mẫu', filters: [{ name: 'Video', extensions: CLIP_EXTS }] })

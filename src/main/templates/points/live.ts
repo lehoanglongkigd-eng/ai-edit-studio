@@ -4,6 +4,7 @@
  * lại theo nhịp nghỉ của người nói. Nhạc nằm dưới giọng.
  */
 import { createHash } from 'node:crypto'
+import type { BoxTone } from '@shared/box-tones'
 import type { Edl, EdlAroll, EdlFx, EdlGraphic, EdlScene } from '@shared/brain/edl'
 import type { MediaEntry, MediaIndex, TakeCandidate } from '@shared/brain/media-index'
 import type { ScriptSpec, SpecLine } from '@shared/brain/script-spec'
@@ -24,7 +25,7 @@ export interface LivePlanInput extends Pick<NewsPlanInput, 'job' | 'jobId' | 'va
   speech: MediaEntry[]
   title: string
   /** chữ trong hộp như «Mẫu nhanh»; bỏ trống = tít gọn */
-  boxed?: { kicker?: string }
+  boxed?: { kicker?: string; /** (0.18) bộ màu của mẫu có sẵn */ tone?: BoxTone }
   /** câu mời chốt hiện vài giây cuối */
   cta?: string
   subtitles: boolean
@@ -83,7 +84,7 @@ export function planLive(inp: LivePlanInput): NewsPlan {
   const starts = segs.reduce<number[]>((a, _, i) => [...a, i ? r3(a[i - 1] + segs[i - 1].out - segs[i - 1].in) : 0], [])
   const words = segs.map((s): W[] => (host.get(s.clipId) ? wordsIn(host.get(s.clipId)!, s.in, s.out) : []))
   const lines = segs.map((s, i): SpecLine => ({ id: i ? `body.s${i}` : 'hook.s1', text: s.shown || s.text || '…', codes: [], numbers: [], delivery: 'host' }))
-  const tone = kind === 'beauty' ? { tone: 'soft' as const } : {}
+  const tone = inp.boxed?.tone ? { tone: inp.boxed.tone } : kind === 'beauty' ? { tone: 'soft' as const } : {}
 
   const aroll = (i: number): EdlAroll => {
     const s = segs[i]

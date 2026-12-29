@@ -5,6 +5,7 @@
 import type { VideoForm } from './form'
 import { formOfJob, hookHeadline, scriptsIn, templateLabel, type JobNeed, type JobState, type TemplateJob } from './job'
 import { shortTitle } from './own-script'
+import { presetOf } from './presets'
 import { takeOf } from './takes'
 import { noteByVideo } from './variety'
 
@@ -13,6 +14,7 @@ import { noteByVideo } from './variety'
 const STEPS: Record<VideoForm, string[]> = {
   voice: ['Xem source', 'Viết lời', 'Tạo giọng', 'Ghép cảnh'],
   text: ['Xem source', 'Viết chữ', 'Chọn nhạc', 'Ghép cảnh'],
+  music: ['Xem source', 'Chọn khúc đẹp', 'Chọn nhạc', 'Ghép cảnh'],
   live: ['Nghe hết clip', 'Chọn đoạn hay', 'Chọn nhạc', 'Ghép cảnh'],
 }
 export const stepNames = (job: TemplateJob): string[] => [...STEPS[formOfJob(job)], job.capcut?.on ? 'Sang CapCut' : job.export.on ? 'Xuất video' : 'Lưu dự án']
@@ -117,7 +119,7 @@ export interface JobSize {
   exportSec?: number
   /** app đã xem source này ở lượt trước */
   seen: boolean
-  /** (0.17) tổng số giây video trong source: cắt livestream thì phải nghe hết chừng này */
+  /** (0.17) cắt livestream: tổng số giây video phải nghe. (0.18) các dạng khác: số giây video app chưa đo lần nào */
   sourceSec?: number
   /** (0.17) mỗi đoạn cắt dài mấy giây */
   cutSec?: number
@@ -137,7 +139,7 @@ export function sizeOfJob(job: TemplateJob, seen: boolean, sourceSec?: number): 
     capcut: Boolean(job.capcut?.on),
     ...(job.export.on ? { exportSec: (t.params.durationSec ?? 30) * (job.export.hardware ? 1 : 2.4) } : {}),
     seen,
-    ...(sourceSec && form === 'live' ? { sourceSec } : {}),
+    ...(sourceSec ? { sourceSec } : {}),
     ...(form === 'live' ? { cutSec: t.params.durationSec ?? 40 } : {}),
   }
 }
@@ -145,16 +147,17 @@ export function sizeOfJob(job: TemplateJob, seen: boolean, sourceSec?: number): 
 /**
  * mỗi bước mất chừng bao nhiêu giây (`video` tính cho một video). Đo trên các lượt dựng thật cuối 2026: viết một kịch bản 33–46 giây, năm kịch
  * bản 232; app tự bấm giọng CapCut cho một bài 31; Vbee một bài 10–52; ghép một video rồi đưa sang CapCut 32–38. (0.17) nghe lướt một giây
- * livestream mất 0,27–0,4 giây tuỳ máy, nghe kỹ lại một đoạn đã chọn mất chừng đúng bằng độ dài đoạn đó
+ * livestream mất 0,27–0,4 giây tuỳ máy, nghe kỹ lại một đoạn đã chọn mất chừng đúng bằng độ dài đoạn đó. (0.18) đo lần đầu 500 giây clip
+ * iPhone 4K hết 134 giây
  */
 export function stepSec(z: JobSize): { source: number; script: number; voice: number; video: number } {
   const by = z.voice?.type
   const read = !z.form || z.form === 'voice'
   if (z.form === 'live') return { source: 4 + (z.seen ? 0 : (z.sourceSec ?? 600) * 0.33), script: (z.writes ? 45 : 5) + ((z.cutSec ?? 40) + 3) * z.count, voice: 10, video: (z.capcut ? 35 : 15) + (z.exportSec ? 4 + z.exportSec / 4 : 0) }
   return {
-    source: z.seen ? 4 : 40,
-    // chữ trên hình ngắn hơn lời đọc nhiều nên viết nhanh hơn
-    script: 12 + (!z.writes ? 20 * Math.ceil(z.scripts / 3) : z.news ? 10 + 10 * z.scripts : (read ? 45 : 22) * z.scripts),
+    source: z.seen ? 4 : z.sourceSec ? 4 + z.sourceSec * 0.27 : 40,
+    // chữ trên hình ngắn hơn lời đọc nhiều nên viết nhanh hơn; chỉ nhạc thì Claude chỉ xếp thứ tự cảnh, hỏi một lần cho cả lượt
+    script: z.form === 'music' ? (z.writes ? 24 + 8 * z.scripts : 3) : 12 + (!z.writes ? 20 * Math.ceil(z.scripts / 3) : z.news ? 10 + 10 * z.scripts : (read ? 45 : 22) * z.scripts),
     // không có giọng thì bước này là chọn nhạc
     voice: !read ? 10 : by === 'capcut' ? (z.voice?.voice === '' ? 120 : 30) + 15 * z.scripts : by === 'system' || by === 'none' ? 4 * z.scripts : 28 * Math.ceil(z.scripts / 2),
     video: (z.capcut ? 35 : 15) + (z.exportSec ? 4 + z.exportSec / 4 : 0),
@@ -168,6 +171,9 @@ export function sizeSec(z: JobSize): number {
 /** Ước lượng thời gian chạy (giây) — để Claude/người dùng biết chờ bao lâu */
 export const estimateJobSec = (job: TemplateJob, cachedSource: boolean): number => sizeSec(sizeOfJob(job, cachedSource))
 
+/** (0.18) thanh tiến độ của bước xem source chạy từ đâu tới đâu (runner.ts) */
+export const SCAN_FROM = 0.02
+export const SCAN_TO = 0.29
 /** còn chừng bao nhiêu giây; tới phần ghép video thì tính theo tốc độ thật của chính lượt này */
 export function leftSec(s: JobState, now: number): number {
   const want = stepSec(sizeOfJob(s.job, true))
@@ -177,7 +183,10 @@ export function leftSec(s: JobState, now: number): number {
   /** đã ở bước hiện tại bao lâu = từ lúc bắt đầu, trừ các bước đã đo xong */
   const since = Math.max(0, (now - (s.startedAt ?? now)) / 1000 - Object.values(t).reduce((a, x) => a + x, 0))
   const rest = (sec: number): number => Math.max(sec * 0.15, sec - since)
-  if (at <= 0) return (s.heardAt ? Math.max(5, (s.heardAt - now) / 1000) : rest(want.source)) + want.script + want.voice + want.video * n
+  // (0.18) source mới thì bước đầu lâu mau tuỳ số clip: chạy được một lúc thì tính theo tốc độ thật
+  const seen = (s.progress - SCAN_FROM) / (SCAN_TO - SCAN_FROM)
+  const scan = since > 8 && seen > 0.1 ? Math.max(0, (since * (1 - seen)) / seen) : rest(want.source)
+  if (at <= 0) return (s.heardAt ? Math.max(5, (s.heardAt - now) / 1000) : scan) + want.script + want.voice + want.video * n
   if (at === 1 && s.heardAt) return Math.max(5, (s.heardAt - now) / 1000) + want.voice + want.video * n
   if (at === 1) return rest(want.script - (t.brain ?? 0) - (t.music ?? 0) - (t.notes ?? 0) - (t.speech ?? 0)) + want.voice + want.video * n
   if (at === 2) return rest(want.voice) + want.video * n
@@ -202,14 +211,14 @@ export const clockText = (at: number): string => `${two(new Date(at).getHours())
 
 // ───────── câu chữ ─────────
 
-/** tên lượt dựng để người dùng nhận ra: chủ đề của nó, hoặc tên người dùng tự đặt. `styles` = «mẫu của tôi», để nhận ra lượt cũ mang tên mẫu */
+/** tên lượt dựng để người dùng nhận ra: chủ đề của nó, hoặc tên người dùng tự đặt. `styles` = «mẫu của tôi», để nhận ra lượt mang tên mẫu */
 export function jobTitle(job: TemplateJob, styles: { id: string; name: string }[] = []): string {
   const t = job.template
   const about = (t.id === 'news' ? t.params.hook.text : t.params.topic).split('\n')[0]
   const plain = (x: string): string => x.replace(/[\\/:*?"<>|\s]+/g, ' ').trim().toLowerCase()
   const name = job.batch?.name ?? job.name
   // tên do app ghép («Kiến thức 3 lỗi khi sấy tóc») thì lấy lại đúng chủ đề
-  const style = styles.find((x) => x.id === job.capcut?.style)
+  const style = styles.find((x) => x.id === job.capcut?.style) ?? presetOf(job.capcut?.style)
   const auto = name === templateLabel(t.id) || name === 'Video' || plain(name).includes(plain(about).slice(0, 14)) || Boolean(style && plain(name).startsWith(plain(style.name).slice(0, 40)))
   return auto ? shortTitle(about, 72) || name : job.batch ? `${name}, video ${job.batch.index + 1}` : name
 }
@@ -323,6 +332,6 @@ export function videoTitle(s: JobState, i: number): string {
     const said = own?.hookTitle || own?.hook || (one ? t.params.topic : '')
     if (said) return shortTitle(said)
   }
-  const take = takeOf(t.params.topics?.[i] ?? '', t.id)
+  const take = takeOf(t.params.topics?.[i] ?? '', t.id, formOfJob(s.job))
   return take.pick || shortTitle(take.text, 32)
 }

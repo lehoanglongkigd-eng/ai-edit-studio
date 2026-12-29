@@ -1,9 +1,11 @@
 /** (0.17) thanh trên cùng: tên app, lượt đang dựng ở chỗ khác, điện thoại, cài đặt. Hết. */
 import { Settings, Smartphone } from 'lucide-react'
+import { useRef } from 'react'
 import { APP_NAME } from '@shared/app'
 import { doneCount, sizeOfJob } from '@shared/templates/progress'
 import { editor } from '../../store/editor'
 import { isActive, useJobs } from '../../store/jobs'
+import { PILL, useGlass } from '../Glass'
 import { UpdateButton } from '../Updates'
 import { Mark } from './Mark'
 
@@ -25,6 +27,8 @@ function Elsewhere() {
 }
 
 export function TopBar({ platform }: { platform: string }) {
+  const nav = useRef<HTMLElement>(null)
+  useGlass(nav, PILL)
   return (
     <header className={`top ${platform === 'darwin' ? 'mac' : platform === 'win32' ? 'win' : ''}`}>
       <div className="brand">
@@ -32,7 +36,7 @@ export function TopBar({ platform }: { platform: string }) {
         <span>{APP_NAME}</span>
       </div>
       <Elsewhere />
-      <nav>
+      <nav ref={nav}>
         <UpdateButton />
         <button type="button" onClick={() => editor().set('dialog', 'phone')}>
           <Smartphone size={18} /> Điện thoại

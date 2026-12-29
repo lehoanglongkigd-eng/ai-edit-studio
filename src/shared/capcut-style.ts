@@ -1,12 +1,17 @@
 /** (0.10) «MẪU CỦA TÔI» — phong cách học từ dự án CapCut người dùng tự dựng: nhịp cắt, chuyển cảnh, chữ, nhạc, tiếng động */
 import { z } from 'zod'
+import { BoxToneSchema } from './box-tones'
+import { CAPCUT_LINK } from './gallery'
 import { moodLabel, MusicMoodSchema, type MusicMood } from './music-mood'
 import { FORM_LABEL, VideoFormSchema, type VideoForm } from './templates/form'
 import type { PointKind, TextLook } from './templates/job'
+import { shortTitle } from './templates/own-script'
 
 export const CapcutLookSchema = z.object({
   /** file phông trên máy */
   font: z.string().optional(),
+  /** (0.18) mẫu có sẵn: một phông trong bộ phông của app (shared/fonts.ts), CapCut dùng file cùng họ trên máy */
+  css: z.object({ id: z.string(), weight: z.number() }).optional(),
   /** cỡ chữ theo thang CapCut (đã nhân tỉ lệ phóng của đoạn chữ) */
   size: z.number().min(4).max(30),
   color: z.string(),
@@ -24,6 +29,8 @@ export type CapcutLook = z.infer<typeof CapcutLookSchema>
 export const CapcutStyleSchema = z.object({
   id: z.string().min(1),
   name: z.string().min(1).max(60),
+  /** (0.18) người dùng tự đặt lại tên: học lại clip đó thì giữ tên này */
+  named: z.boolean().optional(),
   /** cách kể: mẫu gốc dùng để viết lời + chia ý */
   kind: z.enum(['knowledge', 'beauty']),
   /** tên các dự án / video đã học */
@@ -57,9 +64,15 @@ export const CapcutStyleSchema = z.object({
   form: VideoFormSchema.optional(),
   /** (0.17) một khung hình của video mẫu để nhận ra mẫu (file trong thư mục dữ liệu của app) */
   cover: z.string().max(600).optional(),
+  /** (0.18) vài giây đầu của clip mẫu, bản nhỏ, để rê chuột vào là xem lại được */
+  clip: z.string().max(600).optional(),
   /** (0.17) mẫu dùng bao nhiêu tiếng động, có dán nhãn hay không */
   sfx: z.enum(['none', 'few', 'many']).optional(),
   stickers: z.boolean().optional(),
+  /** (0.18) mẫu có sẵn: kiểu chữ khi người dùng để «Tự chọn», bộ màu của hộp tít, các kiểu chuyển cảnh hay dùng */
+  look: z.enum(['box', 'slim', 'sample']).optional(),
+  tone: BoxToneSchema.optional(),
+  moves: z.array(z.string()).max(6).optional(),
 })
 export type CapcutStyle = z.infer<typeof CapcutStyleSchema>
 
@@ -72,6 +85,31 @@ export interface SampleAbout {
   coverSec: number
   sfx: NonNullable<CapcutStyle['sfx']>
   stickers?: boolean
+}
+
+/** (0.18) tên mẫu app tự đặt dài tối đa chừng này chữ cái: đủ đọc trọn dưới hình đại diện */
+export const NAME_MAX = 30
+/**
+ * (0.18) mẫu học từ bản cũ mang nguyên tên video («Đừng bao giờ chủ quan khi dùng bình gas, một phút lơ là có t»): đặt lại theo loại video Claude đã
+ * ghi ở dòng đầu phần cách kể («Video tin tức pháp luật / an toàn dạng dọc của…» → «Tin tức pháp luật»), không có thì rút gọn tên video (hàm thuần)
+ */
+export function tidyName(s: CapcutStyle): string {
+  const title = s.from[0] ?? ''
+  if (s.named || !fromVideo(s) || s.name.length <= NAME_MAX || !title.startsWith(s.name.slice(0, NAME_MAX))) return s.name
+  const kind = (s.guide?.[0] ?? '')
+    .replace(/^(?:đây là |một |clip |video )+/iu, '')
+    .split(/[:/,.;(–—]| - | dạng | của | với | kiểu | trên | nơi | có | mà | dọc| ngang/iu)[0]
+    .trim()
+  const words = kind.split(/\s+/).filter(Boolean)
+  const named = words.length >= 2 && kind.length <= NAME_MAX ? kind : shortTitle(s.name, NAME_MAX)
+  return named ? named[0].toUpperCase() + named.slice(1) : s.name
+}
+/** hai mẫu trùng tên thì thêm số cho khỏi lẫn (hàm thuần) */
+export function freeName(name: string, taken: string[]): string {
+  const has = new Set(taken.map((x) => x.toLowerCase()))
+  let out = name
+  for (let n = 2; has.has(out.toLowerCase()); n++) out = `${name} ${n}`
+  return out
 }
 
 /** (0.13) mẫu học từ video (link / file) chứ không phải từ dự án CapCut người dùng tự dựng (hàm thuần) */
@@ -107,9 +145,10 @@ export const vibeOf = (s: Pick<CapcutStyle, 'guide'> | null): string => s?.guide
  */
 export function textLookOf(choice: TextLook, kind: PointKind, style: CapcutStyle | null): 'box' | 'slim' | 'sample' {
   const plain = kind === 'beauty' ? 'slim' : 'box'
-  if (choice === 'sample') return style ? 'sample' : plain
+  if (choice === 'sample') return style ? (style.look ?? 'sample') : plain
   if (choice !== 'auto') return choice
   if (!style) return plain
+  if (style.look) return style.look
   if (!fromVideo(style)) return 'sample'
   return kind === 'knowledge' || style.boxed ? 'box' : 'sample'
 }
@@ -130,8 +169,11 @@ export interface CapcutLearnRequest {
 }
 
 /** (0.11) học từ một video trên máy (vừa tải từ link hoặc người dùng chọn file) */
-/** link video học được: TikTok, YouTube */
-export const LEARN_LINK = /^(?:https?:\/\/)?(?:www\.|m\.|vm\.|vt\.)?(?:tiktok\.com|youtube\.com|youtu\.be)\/\S+$/i
+/** link video học được: TikTok, YouTube, (0.18) mẫu trên trang CapCut */
+const CLIP_LINK = /^(?:https?:\/\/)?(?:www\.|m\.|vm\.|vt\.)?(?:tiktok\.com|youtube\.com|youtu\.be)\/\S+$/i
+export const isLearnLink = (s: string): boolean => CLIP_LINK.test(s) || CAPCUT_LINK.test(s)
+/** nút «Chia sẻ» của TikTok, CapCut hay chép kèm cả lời giới thiệu: lấy riêng cái link */
+export const linkIn = (s: string): string => (/https?:\/\/\S+/.exec(s)?.[0] ?? s).trim()
 export interface CapcutLearnVideoRequest {
   runId: string
   path: string
@@ -154,12 +196,12 @@ export const fontLabel = (path: string): string => (path.split(/[\\/]/).pop() ??
 
 const colorName = (c: string): string => ({ '#ffffff': 'chữ trắng', '#000000': 'chữ đen' })[c.toLowerCase()] ?? `chữ màu ${c.toUpperCase()}`
 
-/** (0.17) mẫu này ra sao, gọn trong một hai câu ai đọc cũng hiểu (hàm thuần) */
-export function styleLine(s: CapcutStyle): string {
+/** (0.17) mẫu này ra sao, gọn trong một hai câu ai đọc cũng hiểu; `form` = nói cả dạng video (hàm thuần) */
+export function styleLine(s: CapcutStyle, form = true): string {
   const mood = moodOfStyle(s)
   const pace = s.shotSec <= 1.5 ? 'Cắt rất nhanh' : s.shotSec <= 2.8 ? 'Cắt nhanh' : s.shotSec <= 4.5 ? 'Nhịp vừa' : 'Nhịp chậm'
   return [
-    s.form ? `${FORM_LABEL[s.form]}.` : '',
+    form && s.form ? `${FORM_LABEL[s.form]}.` : '',
     `${pace}, khoảng ${vn(s.shotSec)} giây một cảnh.`,
     mood ? `Nhạc ${moodLabel(mood).toLowerCase()}.` : '',
     s.sfx === 'many' ? 'Nhiều tiếng động.' : s.sfx === 'none' ? 'Không tiếng động.' : '',

@@ -5,6 +5,7 @@ import { FROM_CAPCUT, secsOf } from '@shared/command'
 import { AI_IMAGE_MAX, type TextLook } from '@shared/templates/job'
 import type { SfxLevel } from '@shared/templates/form'
 import { IMAGE_NAME, LOOK_NAME, SFX_NAME } from '@shared/templates/say'
+import { reelSfx } from '@shared/templates/sfx-plan'
 import { MOODS, moodLabel } from '@shared/music-mood'
 import type { TtsProvider } from '@shared/schema/settings'
 import { defaultTts, ttsLabel } from '@shared/tts-voices'
@@ -63,7 +64,10 @@ export function Options({ c }: { c: Command }) {
   const { d, to, size } = c
   const news = to.kind === 'news'
   const mode = news ? 'voice' : d.mode
+  /** (0.18) chỉ nhạc: trên hình không có chữ, nhãn hay ảnh vẽ nào nên các mục đó cũng không hiện */
+  const bare = mode === 'music'
   const typed = c.own.length > 0
+  const sfxName = bare && d.sfx === 'auto' ? (reelSfx('auto', to.style?.sfx, d.text) === 'off' ? 'Tự chọn, không có' : 'Tự chọn, ít') : SFX_NAME[d.sfx]
   useEffect(() => {
     if (c.ask?.at === 'voice') setOpen('voice')
   }, [c.ask])
@@ -87,7 +91,7 @@ export function Options({ c }: { c: Command }) {
         </>
       ),
     },
-    ...(news
+    ...(news || bare
       ? []
       : [
           {
@@ -105,15 +109,15 @@ export function Options({ c }: { c: Command }) {
     {
       key: 'sfx',
       label: 'Tiếng động',
-      value: SFX_NAME[d.sfx],
+      value: sfxName,
       body: (
         <>
-          <Picks label="Tiếng động" value={d.sfx} onPick={(v) => c.set('sfx', v)} options={(Object.keys(SFX_NAME) as SfxLevel[]).map((v) => ({ value: v, label: SFX_NAME[v] }))} />
-          <p>{c.capcut ? 'App lấy trong kho tiếng động CapCut trên máy, đổi' : 'App đổi tiếng'} theo câu đang nói và mỗi video một bộ khác.</p>
+          <Picks label="Tiếng động" value={d.sfx} onPick={(v) => c.set('sfx', v)} options={(Object.keys(SFX_NAME) as SfxLevel[]).map((v) => ({ value: v, label: bare && v === 'auto' ? 'Tự chọn' : SFX_NAME[v] }))} />
+          <p>{bare ? 'Thường app để bài nhạc chạy một mình. Chọn «Ít» thì có thêm vài tiếng lướt nhẹ lúc đổi cảnh.' : c.capcut ? 'App lấy trong kho tiếng động CapCut trên máy, đổi theo câu đang nói và mỗi video một bộ khác.' : 'App đổi tiếng theo câu đang nói và mỗi video một bộ khác.'}</p>
         </>
       ),
     },
-    ...(news || mode === 'live'
+    ...(news || bare || mode === 'live'
       ? []
       : [
           {
@@ -129,20 +133,20 @@ export function Options({ c }: { c: Command }) {
           },
         ]),
     // nhãn dán nằm trong dự án CapCut, máy Mac xuất thẳng MP4 nên không có
-    ...(c.capcut ? [{ key: 'stickers', label: 'Nhãn dán', value: '', whole: <Switch key="stickers" label="Nhãn dán" note="Dán nhãn trong kho CapCut ở chỗ hợp lời, mỗi video vài cái" on={d.stickers} onChange={(v) => c.set('stickers', v)} /> }] : []),
-    { key: 'cover', label: 'Ảnh bìa', value: '', whole: <Switch key="cover" label="Ảnh bìa" note={`Ghép khung hình đẹp nhất với tít, ${c.capcut ? 'đặt làm bìa dự án CapCut và ' : ''}lưu thành ảnh để đăng`} on={d.cover} onChange={(v) => c.set('cover', v)} /> },
+    ...(c.capcut && !bare ? [{ key: 'stickers', label: 'Nhãn dán', value: '', whole: <Switch key="stickers" label="Nhãn dán" note="Dán nhãn trong kho CapCut ở chỗ hợp lời, mỗi video vài cái" on={d.stickers} onChange={(v) => c.set('stickers', v)} /> }] : []),
+    { key: 'cover', label: 'Ảnh bìa', value: '', whole: <Switch key="cover" label="Ảnh bìa" note={`${bare ? 'Lấy khung hình đẹp nhất, không ghi chữ' : 'Ghép khung hình đẹp nhất với tít'}, ${c.capcut ? 'đặt làm bìa dự án CapCut và ' : ''}lưu thành ảnh để đăng`} on={d.cover} onChange={(v) => c.set('cover', v)} /> },
   ]
   const pairs = Array.from({ length: Math.ceil(rows.length / 2) }, (_, i) => rows.slice(i * 2, i * 2 + 2))
   // gấp lại thì vẫn ghi rõ mục nào đang khác mẫu
   const own = [
     mode === 'voice' && d.mood !== 'auto' && `nhạc ${moodLabel(d.mood).toLowerCase()}`,
-    !news && d.look !== 'auto' && LOOK_NAME[d.look].toLowerCase(),
+    !news && !bare && d.look !== 'auto' && LOOK_NAME[d.look].toLowerCase(),
     d.sfx !== 'auto' && (d.sfx === 'off' ? 'tắt tiếng động' : `${SFX_NAME[d.sfx].toLowerCase()} tiếng động`),
-    !news && mode !== 'live' && d.images !== 'off' && 'có ảnh AI',
-    c.capcut && !d.stickers && 'không nhãn dán',
+    !news && !bare && mode !== 'live' && d.images !== 'off' && 'có ảnh AI',
+    c.capcut && !bare && !d.stickers && 'không nhãn dán',
     !d.cover && 'không ảnh bìa',
   ].filter(Boolean)
-  const now = own.length ? own.join(', ') : `${mode === 'voice' ? 'nhạc, ' : ''}kiểu chữ, tiếng động, ${c.capcut ? 'nhãn dán, ' : ''}ảnh bìa theo mẫu`
+  const now = own.length ? own.join(', ') : `${rows.slice(2).flatMap((r) => (r.key === 'images' ? [] : [r.label.toLowerCase()])).join(', ')} theo mẫu`
   return (
     <div className="opts">
       {(more ? pairs : pairs.slice(0, 1)).map((two) => {

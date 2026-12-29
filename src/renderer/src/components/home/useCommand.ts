@@ -13,7 +13,7 @@ import { editor, useEditor } from '../../store/editor'
 import { useJobs } from '../../store/jobs'
 import { COMMAND_KEY, loadCommand } from './draft'
 import { stopPlayback, useVoiceOptions } from '../VoicePicker'
-import { sourceFiles, type SourceFile } from './shots'
+import { freshSec, gather, keepFiles, sameFile, sourceFiles, type SourceFile } from './shots'
 import { CLIP_EXTS } from './useLearn'
 
 export const base = (p: string): string => p.split(/[\\/]/).filter(Boolean).pop() ?? p
@@ -22,8 +22,12 @@ export interface Scan {
   video: number
   image: number
   files: SourceFile[]
+  /** điều cần biết về thư mục này: có file không đọc được, nhiều file quá */
+  notes?: string[]
   error?: string
 }
+/** các lượt dựng xong sau lúc này thì đã đo hết source của nó */
+const OPENED = Date.now()
 /** kịch bản đang xem, viết từ lệnh nào và đã bấm «Viết lại» những video nào */
 export interface Script {
   key: string
@@ -83,12 +87,19 @@ export function useCommand(platform: string) {
   const to = useMemo(() => targetOf(d.pick, styles ?? [], d.mode), [d.pick, d.mode, styles])
   const hasClaude = settings ? settings.secrets.anthropic : true
   const noClaude = needsClaude(d) && !hasClaude
-  const gaps = useMemo(() => commandGaps(d, to), [d, to])
+  // (0.18) đọc xong hết mà clip nào cũng bị bỏ: có thư mục nhưng coi như chưa có source
+  const all = useMemo(() => gather(d.folders, scans), [d.folders, scans])
+  const files = useMemo(() => keepFiles(all, d.drop), [all, d.drop])
+  const noClip = d.drop.length > 0 && all.length > 0 && !files.length && d.folders.every((f) => scans[f])
+  const gaps = useMemo(() => [...(noClip ? [{ at: 'folders' as const, say: 'Lấy lại vài clip trong source.' }] : []), ...commandGaps(d, to)], [d, to, noClip])
   const key = useMemo(() => scriptKey(d, to), [d, to])
   const script = last?.key === key ? last : null
   const live = d.mode === 'live' && to.kind !== 'news'
-  const seen = d.folders.length > 0 && jobs.some((j) => j.status === 'done' && (!live || formOfJob(j.job) === 'live') && d.folders.every((f) => j.job.sourceFolders.includes(f)))
-  const sourceSec = live ? d.folders.reduce((a, f) => a + (scans[f]?.files ?? []).reduce((n, x) => n + (x.kind === 'video' ? x.sec : 0), 0), 0) : 0
+  const sourceSec = live ? files.reduce((n, x) => n + (x.kind === 'video' ? x.sec : 0), 0) : freshSec(files)
+  const seen =
+    d.folders.length > 0 &&
+    ((!live && !sourceSec && d.folders.every((f) => scans[f])) ||
+      jobs.some((j) => j.status === 'done' && (live ? formOfJob(j.job) === 'live' : (j.finishedAt ?? 0) > OPENED) && d.folders.every((f) => j.job.sourceFolders.includes(f))))
   const minutes = useMemo(() => commandMinutes(d, to, { capcut, seen, sourceSec }), [d, to, capcut, seen, sourceSec])
   /** cắt livestream mà máy chưa cài phần nghe lời nói */
   const noEar = live && Boolean(settings) && !canHear(settings)
@@ -133,12 +144,18 @@ export function useCommand(platform: string) {
       if (scans[f] !== undefined) continue
       setScans((s) => ({ ...s, [f]: null }))
       void api.jobs.scanSource(f).then(
-        (r) => setScans((s) => ({ ...s, [f]: { video: r.totals.video, image: r.totals.image, files: sourceFiles(r) } })),
+        (r) => setScans((s) => ({ ...s, [f]: { video: r.totals.video, image: r.totals.image, files: sourceFiles(r), notes: r.totals.video + r.totals.image ? r.warnings : [] } })),
         (e) => setScans((s) => ({ ...s, [f]: { video: 0, image: 0, files: [], error: cleanError(e) } })),
       )
     }
   }, [d.folders, also, scans])
 
+  /** (0.18) bỏ một thư mục thì quên luôn những clip đã bỏ trong đó: thêm lại sau này là thấy đủ */
+  const dropFolder = (f: string): void =>
+    setD((x) => {
+      const root = sameFile(f)
+      return { ...x, folders: x.folders.filter((y) => y !== f), drop: x.drop.filter((p) => sameFile(p) !== root && !sameFile(p).startsWith(`${root}/`)) }
+    })
   const addFolders = (more: string[]): void => setD((x) => ({ ...x, folders: [...new Set([...x.folders, ...more])] }))
 
   /** Claude viết thử; `redo` = các video đã bấm «Viết lại», theo thứ tự bấm */
@@ -237,6 +254,13 @@ export function useCommand(platform: string) {
       if (kept) setD(kept)
       setKept(null)
     },
+    /** source sẽ dùng, đã trừ những clip bị bỏ */
+    files,
+    noClip,
+    dropFile: (path: string): void => setD((x) => ({ ...x, drop: [...x.drop, path] })),
+    /** bỏ trống = lấy lại hết */
+    takeBack: (path?: string): void => setD((x) => ({ ...x, drop: path === undefined ? [] : x.drop.filter((p) => sameFile(p) !== sameFile(path)) })),
+    dropFolder,
     addFolders,
     addFolder: async (): Promise<void> => {
       const f = await api.dialog.openFolder({ title: 'Chọn thư mục source (clip quay, ảnh, nhạc)' })
@@ -253,9 +277,17 @@ export function useCommand(platform: string) {
       }
     },
     learned: (s: CapcutStyle): void => {
-      const all = [s, ...(styles ?? [])]
-      setStyles(all)
-      setD((x) => withPick(x, s.id, all))
+      // học lại link cũ thì mẫu cũ được làm mới, không thêm mẫu trùng. Trong lúc học người dùng có thể vừa đổi tên hay xoá mẫu khác
+      const add = (list: CapcutStyle[] | null): CapcutStyle[] => [s, ...(list ?? []).filter((x) => x.id !== s.id)]
+      setStyles(add)
+      setD((x) => withPick(x, s.id, add(styles)))
+    },
+    renameStyle: async (s: CapcutStyle, name: string): Promise<void> => {
+      try {
+        setStyles(await api.capcut.renameStyle(s.id, name))
+      } catch (e) {
+        editor().notify(cleanError(e), 'error')
+      }
     },
     dropStyle: async (s: CapcutStyle): Promise<void> => {
       try {

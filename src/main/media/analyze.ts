@@ -10,6 +10,7 @@ import { mkdir, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { BeatInfo } from '@shared/ipc'
+import { CAMERA_SIZE, cameraTracker, type CameraAnalysis } from './camera'
 import { decodePcmMono, runFfmpegCapture, type FfmpegBins } from './ffmpeg'
 import { sheetChain } from './sheets'
 import { spawn } from 'node:child_process'
@@ -100,6 +101,8 @@ export interface MotionAnalysis {
   hashes?: string[]
   /** (0.9.4) 'key' = chỉ giải mã khung khoá (~1 khung/giây, nhanh ~10×) · 'full' = giải mã đủ */
   mode?: 'key' | 'full'
+  /** (0.18) máy quay từng lúc: rung, giữ vững, lia, đẩy (xem `camera.ts`). Clip dài: chỉ đo quanh khoảnh khắc hay */
+  camera?: CameraAnalysis
 }
 
 /**
@@ -242,18 +245,24 @@ export async function analyzeMotion(
     keyframes?: boolean
     /** độ dài clip (giây, từ probe) — cần cho vân tay hình & lưới đều khi chỉ giải mã khung khoá */
     durationSec?: number
+    /** (0.18) đo luôn máy rung / lia trong cùng lượt giải mã (chỉ khi giải mã đủ khung) */
+    camera?: boolean
   } = {},
 ): Promise<MotionAnalysis> {
   const { sheet, signal } = opts
   const key = Boolean(opts.keyframes)
   const hw = opts.hwaccel ? ['-hwaccel', opts.hwaccel] : []
-  const pre = key ? ['-skip_frame', 'nokey'] : []
+  const cam = Boolean(opts.camera) && !key
+  // (0.18) bỏ các khung không khung nào khác dựa vào (iPhone 60 hình/giây → còn đều 30): nhanh gần gấp đôi mà vẫn đủ để đo rung
+  const pre = key ? ['-skip_frame', 'nokey'] : cam ? ['-skip_frame', 'noref'] : []
   const dur = opts.durationSec ?? 0
   const motionChain = `${key ? '' : `fps=${1 / step},`}scale=320:-2:flags=fast_bilinear,format=yuv420p,blurdetect=block_width=32:block_height=32,scale=160:-2,signalstats,scdet=threshold=8,metadata=print:file=-`
   const hashFile = dur > 0 ? join(tmpdir(), `aies-hash-${randomBytes(6).toString('hex')}.gray`) : null
   const branches: { label: string; chain: string; out: string[] }[] = [{ label: 'mo', chain: motionChain, out: ['-f', 'null', '-'] }]
   if (sheet) branches.push({ label: 'cs', chain: sheetChain(sheet), out: ['-frames:v', '1', '-q:v', '5', '-y', sheet.out] })
   if (hashFile) branches.push({ label: 'hh', chain: `fps=${(4 / dur).toFixed(6)},scale=9:8:flags=area,format=gray`, out: ['-f', 'rawvideo', '-y', hashFile] })
+  const camFiles = cam ? cameraFiles() : null
+  if (camFiles) branches.push({ label: 'cg', chain: CAMERA_SPLIT, out: cameraOut(camFiles) })
   const args =
     branches.length === 1
       ? [...pre, ...hw, '-i', path, '-an', '-vf', motionChain, '-f', 'null', '-']
@@ -267,15 +276,20 @@ export async function analyzeMotion(
     out = await runCaptureStdout(bins, args, signal)
   } catch (e) {
     if (hashFile) await rm(hashFile, { force: true }).catch(() => undefined)
+    await dropCamera(camFiles)
+    // phần đo máy quay làm hỏng cả lượt (FFmpeg cũ, video lạ) → đo như trước, không có máy quay
+    if (cam && !signal?.aborted) return analyzeMotion(bins, path, step, { ...opts, camera: false })
     throw e
   }
   const hashes = hashFile ? dhashFrames(await readFile(hashFile).catch(() => Buffer.alloc(0))).slice(0, 4) : []
   if (hashFile) await rm(hashFile, { force: true }).catch(() => undefined)
+  const camera = camFiles ? await readCamera(camFiles, dur, signal) : null
   const samples = parseMotionLines(out)
   if (key) {
-    // khung khoá thưa (video đã dựng / quay màn hình mã hoá GOP dài) → giải mã đủ cho chắc
+    // khung khoá thưa (video đã dựng / quay màn hình mã hoá GOP dài) → giải mã đủ cho chắc. Máy quay thì khỏi đo cả clip dài: bước sau đo riêng
+    // quanh vài khoảnh khắc hay (catalog.ts)
     const span = dur || (samples[samples.length - 1]?.t ?? 0)
-    if (samples.length < Math.max(3, span / 2.5)) return analyzeMotion(bins, path, 0.25, { ...opts, keyframes: false })
+    if (samples.length < Math.max(3, span / 2.5)) return analyzeMotion(bins, path, 0.25, { ...opts, keyframes: false, camera: false })
     return { ...resampleMotion(samples, step, dur || undefined), ...(hashes.length ? { hashes } : {}) }
   }
   const motion = samples.map((x) => r2(x.d))
@@ -292,7 +306,91 @@ export async function analyzeMotion(
     ...(hasBlur ? { blur: samples.map((x) => r2(x.b ?? 5)) } : {}),
     ...(hashes.length ? { hashes } : {}),
     mode: 'full',
+    ...(camera ? { camera } : {}),
   }
+}
+
+// ───────── (0.18) Máy quay: rung, lia, đẩy ─────────
+
+interface CameraFiles {
+  /** khung xám liền nhau */
+  raw: string
+  /** thời điểm từng khung + cỡ khung (dạng framecrc của FFmpeg) */
+  times: string
+}
+
+const cameraFiles = (): CameraFiles => {
+  const base = join(tmpdir(), `aies-cam-${randomBytes(6).toString('hex')}`)
+  return { raw: `${base}.gray`, times: `${base}.txt` }
+}
+const dropCamera = async (f: CameraFiles | null): Promise<void> => {
+  if (f) await Promise.all([rm(f.raw, { force: true }), rm(f.times, { force: true })]).catch(() => undefined)
+}
+
+const CAMERA_CHAIN = `scale=${CAMERA_SIZE}:${CAMERA_SIZE}:force_original_aspect_ratio=decrease:force_divisible_by=2:flags=area,setsar=1,format=gray`
+/** Một dãy khung nhỏ, hai đầu ra: dữ liệu xám `[cg]` và thời điểm từng khung `[ct]` (khung không đều nhau vẫn đo đúng tốc độ) */
+const CAMERA_SPLIT = `${CAMERA_CHAIN},split=2[ct]`
+const cameraOut = (f: CameraFiles): string[] => ['-fps_mode', 'passthrough', '-f', 'rawvideo', '-y', f.raw, '-map', '[ct]', '-fps_mode', 'passthrough', '-f', 'framecrc', '-y', f.times]
+
+/** Đọc bảng framecrc: cỡ khung + giây của từng khung (hàm thuần) */
+export function parseFrameTimes(text: string): { w: number; h: number; times: number[] } | null {
+  const size = /#dimensions 0:\s*(\d+)x(\d+)/.exec(text)
+  const tb = /#tb 0:\s*(\d+)\/(\d+)/.exec(text)
+  if (!size || !tb) return null
+  const unit = Number(tb[1]) / Number(tb[2])
+  const times: number[] = []
+  for (const line of text.split('\n')) {
+    if (line[0] === '#' || !line.includes(',')) continue
+    const pts = Number(line.split(',')[2])
+    if (Number.isFinite(pts)) times.push(pts * unit)
+  }
+  return { w: Number(size[1]), h: Number(size[2]), times }
+}
+
+async function readCamera(f: CameraFiles, durationSec: number, signal?: AbortSignal): Promise<CameraAnalysis | null> {
+  try {
+    const [raw, text] = await Promise.all([readFile(f.raw), readFile(f.times, 'utf8')])
+    const info = parseFrameTimes(text)
+    if (!info || !info.times.length) return null
+    const { w, h, times } = info
+    const track = cameraTracker(w, h)
+    const start = times[0]
+    let last = -1
+    let used = 0
+    for (let i = 0; i < times.length && (i + 1) * w * h <= raw.length; i++) {
+      const t = times[i] - start
+      // quay chậm 120–240 hình/giây: lấy bớt, 50 hình/giây là thừa đủ
+      if (last >= 0 && t - last < 0.019) continue
+      last = t
+      track.push(t, raw.subarray(i * w * h, (i + 1) * w * h))
+      // tính trong tiến trình chính: cứ một lúc lại nhường cho việc khác
+      if (++used % 24 === 0) {
+        await new Promise((r) => setImmediate(r))
+        if (signal?.aborted) return null
+      }
+    }
+    return track.done(durationSec || last)
+  } catch {
+    return null
+  } finally {
+    await dropCamera(f)
+  }
+}
+
+/** Đo máy quay riêng một đoạn (clip dài: chỉ đo quanh khoảnh khắc hay, khỏi giải mã cả clip). Lỗi → null */
+export async function measureCamera(bins: FfmpegBins, path: string, from: number, len: number, o: { signal?: AbortSignal; hwaccel?: string } = {}): Promise<CameraAnalysis | null> {
+  const f = cameraFiles()
+  const args = [
+    '-skip_frame', 'noref', ...(o.hwaccel ? ['-hwaccel', o.hwaccel] : []), '-ss', from.toFixed(3), '-t', len.toFixed(3), '-i', path, '-an',
+    '-filter_complex', `[0:v]${CAMERA_SPLIT}[cg]`, '-map', '[cg]', ...cameraOut(f),
+  ]
+  try {
+    await runCaptureStdout(bins, args, o.signal)
+  } catch {
+    await dropCamera(f)
+    return null
+  }
+  return readCamera(f, len, o.signal)
 }
 
 /**

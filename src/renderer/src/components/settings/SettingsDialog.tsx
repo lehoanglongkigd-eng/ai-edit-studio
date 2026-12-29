@@ -8,6 +8,7 @@ import type { AppInfo } from '@shared/ipc'
 import type { AppSettings, PublicSettings, SecretName } from '@shared/schema/settings'
 import { blocksOf, dirtyTabs, searchSettings, SETTINGS_BLOCKS, SETTINGS_TABS, type SettingsBlockId, type SettingsTab } from '@shared/settings-index'
 import { api, cleanError } from '../../api'
+import { wearAccent, wearLastAccent } from '../../lib/accent'
 import { editor, useEditor } from '../../store/editor'
 import { Modal } from '../ui'
 import { AiPage } from './AiPage'
@@ -51,6 +52,12 @@ export function SettingsDialog() {
   useEffect(() => {
     if (want) setTab(want)
   }, [want])
+  // màu nhấn đổi ngay lúc bấm để nhìn thử; đóng hộp mà chưa Lưu thì về màu cũ
+  const accent = s ? (s.look?.accent ?? '') : null
+  useEffect(() => {
+    if (accent !== null) wearAccent(accent, false)
+    return wearLastAccent
+  }, [accent])
   const hits = useMemo(() => searchSettings(query), [query])
   const dirty = useMemo(() => (s && saved ? dirtyTabs(saved, s, secrets) : new Set<SettingsTab>()), [s, saved, secrets])
   if (!s) return null
@@ -77,6 +84,7 @@ export function SettingsDialog() {
       setS(r)
       setSaved(r)
       setSecrets({})
+      wearAccent(r.look?.accent)
       editor().notify('Đã lưu cài đặt', 'success')
       close()
     } catch (e) {

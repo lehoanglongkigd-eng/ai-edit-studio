@@ -3,6 +3,7 @@
  * một chỗ để mắt khỏi tìm. Hình, tiếng động, màu đi chung đường với video đọc lời (`pictures.ts`, `sounds.ts`).
  */
 import { createHash } from 'node:crypto'
+import type { BoxTone } from '@shared/box-tones'
 import type { Edl, EdlGraphic } from '@shared/brain/edl'
 import type { MediaIndex } from '@shared/brain/media-index'
 import type { ScriptSpec } from '@shared/brain/script-spec'
@@ -23,7 +24,7 @@ export interface TextPlanInput extends Omit<PicturesInput, 'points' | 'timing'>,
   timing: TextTiming
   color: 'original' | 'auto'
   /** chữ trong hộp như «Mẫu nhanh»; bỏ trống = tít gọn */
-  boxed?: { kicker?: string }
+  boxed?: { kicker?: string; /** (0.18) bộ màu của mẫu có sẵn */ tone?: BoxTone }
   sounds?: SfxAmount
   /** độ to của đoạn nhạc sẽ phát (LUFS) */
   musicLufs?: number
@@ -44,7 +45,7 @@ export function planText(inp: TextPlanInput): NewsPlan {
   const assigned = inp.inserts?.length ? applyInserts(pics.assigned, inp.inserts, t, (m) => warnings.push(m)) : pics.assigned
 
   const onCard = (at: number): boolean => assigned.some((a) => isCard(a.clipId) && a.start <= at + 0.02 && a.start + a.dur > at + 0.02)
-  const tone = beauty ? { tone: 'soft' as const } : {}
+  const tone = inp.boxed?.tone ? { tone: inp.boxed.tone } : beauty ? { tone: 'soft' as const } : {}
   const graphicOf = (i: number, from: number): EdlGraphic => {
     const { label, title } = lines[i]
     const span = t.spans[i]

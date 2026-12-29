@@ -1,8 +1,8 @@
-/** (0.16) KHUNG VIDEO: hình lấy từ source thật, trên đó là tít vẽ đúng kiểu chữ sẽ dựng. Lúc chạy, màn che rút dần theo tiến độ */
+/** (0.16) KHUNG VIDEO: hình lấy từ source thật, trên đó là tít vẽ đúng kiểu chữ sẽ dựng. (0.18) Lúc chạy, hình dâng dần lên như nước trong ly */
 import { Check } from 'lucide-react'
-import type { CSSProperties, ReactNode } from 'react'
-import { NEWSBOX, NEWSBOX_SOFT } from '@shared/brain/graphics'
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import type { CoverLook } from '@shared/command'
+import { fontCssById } from '@shared/fonts'
 import { usePicture } from '../../lib/media'
 import type { Shot } from './shots'
 
@@ -14,7 +14,7 @@ export interface Cover extends CoverLook {
 const perWidth = (size: number): number => (size * 5.9 * 100) / 1080
 
 function Title({ c }: { c: Cover }) {
-  if (!c.text) return null
+  if (!c.text || c.look === 'none') return null
   if (c.look === 'sample' && c.sample) {
     const s = c.sample
     const css: CSSProperties = {
@@ -23,6 +23,7 @@ function Title({ c }: { c: Cover }) {
       color: s.color,
       fontSize: `${Math.min(12, Math.max(6, perWidth(s.size)))}cqw`,
       textTransform: s.upper ? 'uppercase' : 'none',
+      ...(s.css ? { fontFamily: fontCssById(s.css.id), fontWeight: s.css.weight } : {}),
       ...(s.stroke ? { WebkitTextStroke: `${Math.max(0.05, s.stroke.width * 0.6)}em ${s.stroke.color}`, paintOrder: 'stroke fill' } : {}),
     }
     return (
@@ -32,7 +33,7 @@ function Title({ c }: { c: Cover }) {
     )
   }
   if (c.look !== 'box') return <span className="fr-text">{c.text}</span>
-  const p = c.soft ? NEWSBOX_SOFT : NEWSBOX
+  const p = c.paint
   return (
     <span className="fr-box" style={{ '--fr-red': p.red, '--fr-ink': p.ink, '--fr-paper': p.paper } as CSSProperties}>
       {c.text}
@@ -48,7 +49,7 @@ export function Frame({ cover, shot, part = 1, busy, done, on, label, onClick, a
     <>
       {pic ? <img src={pic} alt="" /> : art}
       <Title c={cover} />
-      <span className="fr-veil" style={{ height: hide }} />
+      <span className={busy ? 'fr-veil run' : 'fr-veil'} style={{ height: part > 0 ? hide : 'calc(100% + 8px)' }} />
       {busy && <span className="fr-line" style={{ top: hide }} />}
       {done && (
         <span className="fr-done">
@@ -68,8 +69,20 @@ export function Frame({ cover, shot, part = 1, busy, done, on, label, onClick, a
   )
 }
 
-/** một ô hình trong tấm Source */
+/** một ô hình trong tấm Source. (0.18) kéo tới gần mới xin ảnh: thư mục vài trăm clip thì khỏi trích hết một lượt */
 export function Thumb({ shot }: { shot: Shot }) {
-  const pic = usePicture(shot, 320)
-  return <span className="fr-thumb">{pic && <img src={pic} alt="" />}</span>
+  const ref = useRef<HTMLSpanElement>(null)
+  const [near, setNear] = useState(false)
+  useEffect(() => {
+    if (near || !ref.current) return
+    const eye = new IntersectionObserver((x) => x.some((e) => e.isIntersecting) && setNear(true), { rootMargin: '300px' })
+    eye.observe(ref.current)
+    return () => eye.disconnect()
+  }, [near])
+  const pic = usePicture(near ? shot : null, 320)
+  return (
+    <span ref={ref} className="fr-thumb">
+      {pic && <img src={pic} alt="" />}
+    </span>
+  )
 }

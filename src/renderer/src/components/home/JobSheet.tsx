@@ -1,6 +1,6 @@
-/** (0.17) TẤM 3, VIDEO (đang dựng / đã xong): cùng chỗ với lúc soạn. Mỗi hàng là một video, màn che rút dần theo tiến độ; cần bạn thì nói rõ cần gì */
+/** (0.17) TẤM 3, VIDEO (đang dựng / đã xong): cùng chỗ với lúc soạn. Mỗi hàng là một video, hình dâng dần theo tiến độ; cần bạn thì nói rõ cần gì */
 import { Check, Loader2 } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { CoverLook } from '@shared/command'
 import { formOfJob, type JobState } from '@shared/templates/job'
 import { jobHead, leftCount, needCopy, stepAt, stepNames, videoAt, videoLine, videoPart, videoTitle } from '@shared/templates/progress'
@@ -8,6 +8,7 @@ import { FORM_SAY, VOICE_SAY } from '@shared/templates/say'
 import { api, cleanError } from '../../api'
 import { editor } from '../../store/editor'
 import { isActive } from '../../store/jobs'
+import { SHEET, useGlass } from '../Glass'
 import { Frame } from './Frame'
 import { ScriptText } from './ScriptText'
 import { jobShot, planFiles, scriptAt, type SourceFile } from './shots'
@@ -68,6 +69,8 @@ function Need({ job }: { job: JobState }) {
 }
 
 export function JobSheet({ job, cover, files, onNew, onAgain, onEdit, onVoice }: { job: JobState; /** kiểu chữ của lệnh này */ cover: CoverLook; /** source đã quét, dùng khi app chưa kịp xem source */ files: SourceFile[]; /** soạn lượt khác */ onNew(): void; /** dựng lại đúng lệnh này */ onAgain(): Promise<void>; /** lấy lệnh ra sửa; bỏ trống = lệnh không lấy lại được */ onEdit?(): void; /** (0.17.1) lượt không có giọng: lấy lệnh ra cho có giọng đọc */ onVoice?(): void }) {
+  const box = useRef<HTMLElement>(null)
+  useGlass(box, SHEET)
   const [open, setOpen] = useState<number | null>(null)
   const [sending, setSending] = useState(false)
   const act = isActive(job)
@@ -94,7 +97,7 @@ export function JobSheet({ job, cover, files, onNew, onAgain, onEdit, onVoice }:
     setSending(false)
   }
   return (
-    <section className="sheet video job" aria-labelledby="t-video">
+    <section ref={box} className="sheet video job" aria-labelledby="t-video">
       <header>
         <div>
           <h2 id="t-video">{head.title}</h2>
@@ -102,10 +105,10 @@ export function JobSheet({ job, cover, files, onNew, onAgain, onEdit, onVoice }:
         </div>
       </header>
       <div className="body">
-        {form === 'text' && (
+        {FORM_SAY[form].quiet && (
           <p className="quiet">
-            {FORM_SAY.text.quiet}
-            {!act && onVoice && (
+            {FORM_SAY[form].quiet}
+            {!act && form === 'text' && onVoice && (
               <button type="button" className="link" onClick={onVoice}>
                 {VOICE_SAY.again}
               </button>
@@ -152,7 +155,7 @@ export function JobSheet({ job, cover, files, onNew, onAgain, onEdit, onVoice }:
                     <b>{title}</b>
                     {more && (
                       <button type="button" className="link" aria-expanded={open === i} onClick={toggle}>
-                        {open === i ? 'Gấp lại' : form === 'text' ? 'Đọc chữ' : 'Đọc lời'}
+                        {open === i ? 'Gấp lại' : form === 'text' ? 'Đọc chữ' : form === 'music' ? 'Xem cảnh' : 'Đọc lời'}
                       </button>
                     )}
                   </div>

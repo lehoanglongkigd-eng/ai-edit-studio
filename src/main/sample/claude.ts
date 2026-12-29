@@ -157,10 +157,10 @@ export const SampleAnalysisWireSchema = SampleAnalysisSchema.extend({
 /** (0.17) clip này là loại video gì. Hỏi chung lượt đo bố cục vì lược đồ kia đã sát giới hạn của API */
 const ABOUT = z.object({
   form: z
-    .enum(['voice', 'text', 'live'])
-    .describe('voice = có giọng đọc / lồng tiếng kể chuyện trên các cảnh; text = chỉ nhạc và chữ trên hình, không ai nói; live = người trong hình nói thật và lời đó là nội dung chính (livestream, bán hàng, phỏng vấn, nói trước máy)'),
+    .enum(['voice', 'text', 'music', 'live'])
+    .describe('voice = có giọng đọc / lồng tiếng kể chuyện trên các cảnh; text = chỉ nhạc và chữ trên hình, không ai nói; music = chỉ nhạc, trên hình không có câu chữ nào (logo, chữ in sẵn trên sản phẩm không tính); live = người trong hình nói thật và lời đó là nội dung chính (livestream, bán hàng, phỏng vấn, nói trước máy)'),
   subject: z.enum(['knowledge', 'beauty']).describe('beauty = làm đẹp: tóc, da, trang điểm, mỹ phẩm, thời trang; knowledge = mọi chuyện khác'),
-  name: z.string().describe('Tên ngắn 2–5 chữ tiếng Việt để người dùng nhận ra clip này trong danh sách (vd "Cảnh báo bình gas", "Son lì da thật"); không dùng chữ "mẫu", "video", "clip"'),
+  name: z.string().describe('Tên 2–4 chữ tiếng Việt gọi đúng KIỂU video này, để lần sau nhìn vào là biết dùng cho loại bài nào: chất của nó cộng với loại chuyện (vd "Cảnh báo kịch tính", "Cận cảnh son bóng", "Mẹo bếp vui", "Kể chuyện chậm rãi"). Không chép tên video, không ghi tên người, tên kênh, tên hãng; không dùng chữ "mẫu", "video", "clip"'),
   coverSec: z.number().describe('Giây của khung dễ nhận ra và đẹp nhất trong các khung ở trên (tít hoặc chủ thể rõ) — đúng một số giây đã ghi'),
 })
 export type SampleAboutWire = z.infer<typeof ABOUT>

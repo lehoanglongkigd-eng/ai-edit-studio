@@ -1,28 +1,32 @@
 /** (0.10) Ra lệnh dựng (màn hình trên PC + trang trên điện thoại): nháp, đọc «30 giây», «2 video» trong câu lệnh, dựng job, liệt kê chỗ còn thiếu (hàm thuần) */
+import { BOX_TONES, TONE_SAY, type BoxPaint, type BoxTone } from './box-tones'
 import { moodOfStyle, textLookOf, type CapcutLook, type CapcutStyle } from './capcut-style'
 import { MOOD_KICKER, moodAsked, moodLabel, moodLean, type MusicMood } from './music-mood'
 import type { TtsProvider } from './schema/settings'
 import { hookHeadline, templateLabel, TemplateJobSchema, type MoodChoice, type PointKind, type PointsParams, type TemplateJob, type TemplateJobInput, type TextLook } from './templates/job'
-import { LIVE_TOPIC, type SfxLevel, type VideoForm } from './templates/form'
+import { AUTO_TOPIC, REEL_TOPIC, type SfxLevel, type VideoForm } from './templates/form'
 import { OWN_MAX, OWN_SCRIPTS, ownParts, parseScripts, scriptSec, scriptsText, shortTitle, type OwnScript } from './templates/own-script'
+import { presetOf, styleById } from './templates/presets'
 import { aboutMinutes, sizeOfJob, sizeSec } from './templates/progress'
-import { takeOf, topicList, type TakeTopic } from './templates/takes'
+import { pickFor, takeOf, topicList, topicOf, type TakeTopic } from './templates/takes'
 import { lineParts, linesText, parseLineScripts, textSec } from './templates/text-form'
 import { speechPace } from './templates/timing'
 
 export const COUNTS = [1, 2, 3, 5]
 export const SECS = [20, 30, 40, 60, 90]
-/** (0.17) các độ dài chọn nhanh; video chỉ có nhạc và chữ thường ngắn hơn */
-export const secsOf = (form: VideoForm): number[] => (form === 'text' ? [15, 20, 30, 40, 60] : SECS)
+/** (0.17) các độ dài chọn nhanh; video không có lời thường ngắn hơn */
+export const secsOf = (form: VideoForm): number[] => (form === 'text' || form === 'music' ? [15, 20, 30, 40, 60] : SECS)
 
-/** độ dài khi người dùng không đặt: dạng chỉ có chữ thường ngắn hơn */
-export const USUAL_SEC: Record<VideoForm, number> = { voice: 40, text: 20, live: 40 }
+/** độ dài khi người dùng không đặt: dạng không có lời thường ngắn hơn */
+export const USUAL_SEC: Record<VideoForm, number> = { voice: 40, text: 20, music: 20, live: 40 }
 
 export interface CommandDraft {
   folders: string[]
-  /** 'knowledge' | 'beauty' | 'news' hoặc mã «mẫu của tôi» (cc_…) */
+  /** (0.18) clip, ảnh đã bỏ bằng dấu X (đường dẫn file) */
+  drop: string[]
+  /** 'knowledge' | 'beauty' | 'news', mã «mẫu của tôi» (cc_…), hoặc (0.18) mã mẫu có sẵn (nsv_…, shared/templates/presets.ts) */
   pick: string
-  /** (0.17) đọc lời · nhạc và chữ · cắt livestream */
+  /** (0.17) đọc lời · nhạc và chữ · (0.18) chỉ nhạc · cắt livestream */
   mode: VideoForm
   voice: TtsProvider | null
   /** (0.11) ai = Claude viết theo chủ đề · own = người dùng tự viết */
@@ -51,7 +55,7 @@ export interface CommandDraft {
   sec: number | null
   count: number | null
 }
-export const emptyCommand = (): CommandDraft => ({ folders: [], pick: 'knowledge', mode: 'voice', voice: null, script: 'ai', topic: '', text: '', own: '', same: false, takes: [], images: 'off', look: 'auto', mood: 'auto', sfx: 'auto', stickers: true, cover: true, facts: '', sec: null, count: null })
+export const emptyCommand = (): CommandDraft => ({ folders: [], drop: [], pick: 'knowledge', mode: 'voice', voice: null, script: 'ai', topic: '', text: '', own: '', same: false, takes: [], images: 'off', look: 'auto', mood: 'auto', sfx: 'auto', stickers: true, cover: true, facts: '', sec: null, count: null })
 
 const fold = (s: string): string => s.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '').replace(/đ/g, 'd')
 const WORDS: Record<string, number> = { mot: 1, hai: 2, ba: 3, bon: 4, nam: 5 }
@@ -84,25 +88,39 @@ export function readCommand(text: string): { sec?: number; count?: number } {
 
 export type CommandTarget = { kind: 'news'; style: null; label: string } | { kind: PointKind; style: CapcutStyle | null; label: string; /** (0.17) mẫu kéo theo không khí nhạc này khi để «Tự chọn» */ mood?: MusicMood }
 /**
+ * (0.18) mẫu thật sự dùng. Kiến thức, Thời sự và các mẫu có sẵn kể bằng lời, bằng chữ thì không dựng chỉ nhạc được nên lấy Beauty; mẫu soạn riêng
+ * cho video chỉ nhạc thì ngược lại. Đổi lại dạng cũ là về đúng mẫu đã chọn. Mẫu đã xoá → Kiến thức
+ */
+export function pickOf(pick: string, styles: CapcutStyle[], mode: VideoForm = 'voice'): string {
+  if (styles.some((s) => s.id === pick) || pick === 'beauty') return pick
+  const ready = presetOf(pick)
+  if (ready && (ready.form === 'music') === (mode === 'music')) return pick
+  if (mode === 'music') return 'beauty'
+  return pick === 'news' ? 'news' : (ready?.style.kind ?? 'knowledge')
+}
+/**
  * lựa chọn ở cột «Mẫu» → mẫu gốc + mẫu của tôi; mẫu đã xoá → về Kiến thức. (0.17) Thời sự dựng bằng nhạc và chữ, hoặc cắt từ livestream,
  * thì dùng khung các ý của Kiến thức với nhạc tin tức: khung bản tin luôn cần một câu mở đầu do giọng đọc
  */
-export function targetOf(pick: string, styles: CapcutStyle[], mode: VideoForm = 'voice'): CommandTarget {
+export function targetOf(chosen: string, styles: CapcutStyle[], mode: VideoForm = 'voice'): CommandTarget {
+  const pick = pickOf(chosen, styles, mode)
   if (pick === 'news') return mode === 'voice' ? { kind: 'news', style: null, label: templateLabel('news') } : { kind: 'knowledge', style: null, label: templateLabel('news'), mood: 'news' }
   if (pick === 'beauty') return { kind: 'beauty', style: null, label: templateLabel('beauty') }
-  const style = styles.find((s) => s.id === pick)
+  const style = styleById(pick, styles)
   return style ? { kind: style.kind, style, label: style.name } : { kind: 'knowledge', style: null, label: templateLabel('knowledge') }
 }
 
 /**
- * (0.17) chọn mẫu: mẫu đã học mang theo dạng video và chuyện có dán nhãn hay không, ba mẫu có sẵn thì giữ dạng đang chọn. Công tắc nào
- * người dùng đã tự gạt khác với mẫu cũ thì để yên.
+ * (0.17) chọn mẫu: mẫu đã học và (0.18) mẫu có sẵn mang theo dạng video và chuyện có dán nhãn hay không, ba mẫu gốc thì giữ dạng đang chọn. Công tắc nào
+ * người dùng đã tự gạt khác với mẫu cũ thì để yên. (0.18) Đang dựng chỉ nhạc mà bấm Kiến thức, Thời sự thì về dạng có giọng đọc: hai mẫu
+ * đó không dựng chỉ nhạc được, không đổi dạng thì bấm như không.
  */
 export function withPick(d: CommandDraft, pick: string, styles: CapcutStyle[]): CommandDraft {
-  const of = (id: string): CapcutStyle | undefined => styles.find((s) => s.id === id)
+  const of = (id: string): CapcutStyle | undefined => styleById(id, styles)
   const form = (id: string): VideoForm | undefined => of(id)?.form
   const stick = (id: string): boolean => of(id)?.stickers ?? true
-  return { ...d, pick, mode: form(pick) ?? (form(d.pick) === d.mode ? 'voice' : d.mode), stickers: d.stickers === stick(d.pick) ? stick(pick) : d.stickers }
+  const mode = form(pick) ?? (form(d.pick) === d.mode ? 'voice' : d.mode)
+  return { ...d, pick, mode: pickOf(pick, styles, mode) === pick ? mode : 'voice', stickers: d.stickers === stick(d.pick) ? stick(pick) : d.stickers }
 }
 
 /**
@@ -111,17 +129,19 @@ export function withPick(d: CommandDraft, pick: string, styles: CapcutStyle[]): 
  */
 const VOICE_WORDS = /giọng (?:đọc|nói|nam|nữ|miền|bắc|trung|trẻ|trầm|ấm|người|capcut|vbee)|lồng tiếng|thuyết minh|phát âm|voice|đọc (?:thành|là|chậm|nhanh|rõ|to|diễn cảm)/i
 const NO_VOICE = /(?:không|khỏi|đừng|bỏ|tắt)\s+(?:cần |có |dùng |thêm |lấy |phải )*(?:giọng|lồng tiếng|thuyết minh|voice|ai đọc|đọc)/i
+/** (0.18) cắt livestream thì «giọng nói rõ», «đọc chậm lại» là nói về người trong clip: chỉ hỏi khi rõ là muốn app viết lời và đọc */
+const READ_WORDS = /giọng đọc|lồng tiếng|thuyết minh|phát âm|voice|đọc (?:thành|là)|kịch bản/i
 export function wantsVoice(d: CommandDraft, to: CommandTarget): boolean {
-  if (d.mode !== 'text' || to.kind === 'news' || writerOf(d) === 'own') return false
+  if (d.mode === 'voice' || to.kind === 'news' || writerOf(d) === 'own') return false
   const said = `${d.topic}\n${d.text}`.normalize('NFC')
-  return VOICE_WORDS.test(said) && !NO_VOICE.test(said)
+  return (d.mode === 'live' ? READ_WORDS : VOICE_WORDS).test(said) && !NO_VOICE.test(said)
 }
 
-/** (0.17.1) lấy lại lượt chỉ có nhạc và chữ để dựng cho có giọng đọc: đang ở độ dài quen của dạng chữ thì về độ dài quen của dạng có giọng */
-export const withVoice = (d: CommandDraft): CommandDraft => ({ ...d, mode: 'voice', sec: d.sec === USUAL_SEC.text ? null : d.sec })
+/** (0.17.1) lấy lại lượt không có giọng để dựng cho có giọng đọc: đang ở độ dài quen của dạng cũ thì về độ dài quen của dạng có giọng */
+export const withVoice = (d: CommandDraft): CommandDraft => ({ ...d, mode: 'voice', sec: d.sec === USUAL_SEC[d.mode] ? null : d.sec })
 
-/** (0.17) ai viết phần lời, phần chữ: cắt livestream thì luôn là AI chọn, dù ô «Tự viết» đang bật ở dạng khác */
-export const writerOf = (d: CommandDraft): CommandDraft['script'] => (d.mode === 'live' ? 'ai' : d.script)
+/** (0.17) ai viết phần lời, phần chữ: cắt livestream và (0.18) chỉ nhạc thì luôn là AI chọn, dù ô «Tự viết» đang bật ở dạng khác */
+export const writerOf = (d: CommandDraft): CommandDraft['script'] => (d.mode === 'live' || d.mode === 'music' ? 'ai' : d.script)
 
 /** (0.14) các bài người dùng tự viết; AI viết thì rỗng */
 export const ownScripts = (d: CommandDraft): OwnScript[] => (writerOf(d) === 'own' ? (d.mode === 'text' ? parseLineScripts : parseScripts)(d.own) : [])
@@ -131,11 +151,11 @@ export const ownScripts = (d: CommandDraft): OwnScript[] => (writerOf(d) === 'ow
  * chủ đề chung để trống. Thời sự đọc nguyên văn câu này nên không gộp thay được
  */
 const mainOf = (d: CommandDraft, kind: CommandTarget['kind']): string => {
-  const live = d.mode === 'live' && kind !== 'news'
-  const said = d.topic.trim() || (live ? '' : d.text.trim())
+  const auto = kind === 'news' ? undefined : AUTO_TOPIC[d.mode]
+  const said = d.topic.trim() || (auto ? '' : d.text.trim())
   if (said || kind === 'news') return said
   const topics = takeTopics(d, kind)
-  if (live) return topics.filter(Boolean).join('; ') || LIVE_TOPIC
+  if (auto) return topics.filter(Boolean).join('; ') || auto
   return topics.length && topics.every((_, i) => (d.takes[i]?.text.trim().length ?? 0) > 1) ? topics.join('; ') : ''
 }
 
@@ -168,6 +188,9 @@ export interface Vibe {
 /** (0.17) nối vào câu nói về nhạc ở máy có CapCut */
 export const FROM_CAPCUT = ' Lấy bài trong kho CapCut trên máy trước.'
 
+/** (0.18) bộ màu của hộp tít: mẫu có sẵn có màu riêng, còn lại Beauty tông hồng, chuyện khác đỏ đen */
+export const toneOf = (to: CommandTarget): BoxTone => to.style?.tone ?? (to.kind === 'beauty' ? 'soft' : 'hot')
+
 /** (0.13) nói trước chữ và nhạc sẽ ra sao, để người dùng khỏi đoán «Tự chọn» là gì (hàm thuần) */
 export function vibeHints(d: CommandDraft, to: CommandTarget): Vibe {
   const own = ownScripts(d)[0]
@@ -189,7 +212,7 @@ export function vibeHints(d: CommandDraft, to: CommandTarget): Vibe {
           ? `Bạn dặn nhạc ${name} trong yêu cầu.`
           : `Chỉ dùng nhạc ${name}.`
   const lookNow = to.kind === 'news' ? 'box' : textLookOf(d.look, to.kind, to.style)
-  const look = to.kind === 'news' ? '' : { box: to.kind === 'beauty' ? 'Tít trong hộp trắng, tông hồng dịu.' : 'Tít đỏ trong hộp trắng viền đen, phụ đề đỏ viền trắng.', slim: 'Tít trắng gọn, đặt thẳng trên hình.', sample: 'Đúng phông và màu chữ của mẫu đã chọn.' }[lookNow]
+  const look = to.kind === 'news' ? '' : { box: TONE_SAY[toneOf(to)], slim: 'Tít trắng gọn, đặt thẳng trên hình.', sample: 'Đúng phông và màu chữ của mẫu đã chọn.' }[lookNow]
   return { look, music, lookNow, moodNow: name, kicker: lean ? MOOD_KICKER[lean.mood] : '' }
 }
 
@@ -197,17 +220,18 @@ export function vibeHints(d: CommandDraft, to: CommandTarget): Vibe {
 export interface CoverLook {
   /** nhãn nhỏ đè trên hộp */
   kicker: string
-  look: 'box' | 'slim' | 'sample'
-  /** Beauty: hộp tông hồng nâu */
-  soft?: boolean
+  /** (0.18) 'none' = video chỉ có nhạc, trên hình không có chữ nào */
+  look: 'box' | 'slim' | 'sample' | 'none'
+  /** (0.18) ba màu của hộp tít */
+  paint: BoxPaint
   /** chữ học từ mẫu */
   sample?: CapcutLook
 }
 /** chữ trên khung sẽ ra sao; nhãn là nhãn tạm cho tới khi có kịch bản */
 export const coverOf = (d: CommandDraft, to: CommandTarget, vibe: Vibe = vibeHints(d, to)): CoverLook => ({
   kicker: vibe.kicker || (to.kind === 'news' ? 'TIN NÓNG' : 'BẠN CÓ BIẾT'),
-  look: vibe.lookNow,
-  soft: to.kind === 'beauty',
+  look: d.mode === 'music' && to.kind !== 'news' ? 'none' : vibe.lookNow,
+  paint: BOX_TONES[toneOf(to)],
   ...(to.style?.hook ? { sample: to.style.hook } : {}),
 })
 /** (0.16) câu hiện trên khung của video thứ `i` lúc đang soạn, chưa có kịch bản */
@@ -217,8 +241,11 @@ export function draftTitle(d: CommandDraft, kind: CommandTarget['kind'], i: numb
   if (mine && (own.length > 1 || i === 0 || varietyOf(d, kind) === 'same')) return mine.hookTitle || shortTitle(mine.hook)
   if (kind === 'news' && i === 0) return d.topic.trim() ? hookHeadline(d.topic) : 'Câu mở đầu của bạn ở đây'
   const from = takesFrom(d, kind, claude)
+  const take = takesNow(d, kind)[i]
+  // (0.18) chỉ nhạc thì không có tít, đây chỉ là tên gọi của khung
+  if (d.mode === 'music' && kind !== 'news') return (from !== null && topicOf(take)) || shortTitle(d.topic, 32) || REEL_TOPIC
   if (from === null || i < from) return 'Tít của bạn ở đây'
-  return d.takes[i]?.pick || shortTitle(d.takes[i]?.text ?? '', 32) || 'AI tự chọn'
+  return take?.pick || shortTitle(take?.text ?? '', 32) || 'AI tự chọn'
 }
 
 /**
@@ -239,10 +266,12 @@ export function takesFrom(d: CommandDraft, kind: CommandTarget['kind'], claude =
   if (how === 'ai' || (how === 'vary' && writerOf(d) === 'ai')) return 0
   return how === 'vary' && claude ? 1 : null
 }
+/** (0.18) chủ đề từng video, bỏ những chủ đề đã chọn cho dạng video khác: trên màn hình không thấy thì cũng không gửi */
+const takesNow = (d: CommandDraft, kind: CommandTarget['kind']): TakeTopic[] => d.takes.map((t) => ({ ...t, pick: pickFor(t.pick, kind, d.mode) }))
 /** (0.15) chủ đề từng video gửi cho Claude; không video nào ghi → [] */
 export function takeTopics(d: CommandDraft, kind: CommandTarget['kind']): string[] {
   const from = takesFrom(d, kind)
-  return from === null ? [] : topicList(d.takes, sizeOf(d, kind).count, from)
+  return from === null ? [] : topicList(takesNow(d, kind), sizeOf(d, kind).count, from)
 }
 
 /** các video khác nhau ra sao (rỗng = một video) */
@@ -251,6 +280,7 @@ export function varietyText(d: CommandDraft, kind: CommandTarget['kind'], claude
   const how = varietyOf(d, kind)
   const form = kind === 'news' ? 'voice' : d.mode
   if (form === 'live' && how !== 'one') return 'Mỗi video lấy những đoạn khác nhau, một bài nhạc riêng.'
+  if (form === 'music' && how !== 'one') return 'Mỗi video một bộ cảnh, một bài nhạc.'
   if (form === 'text' && how !== 'one')
     return how === 'vary' && !claude
       ? `Chưa kết nối Claude nên cả ${n} video dùng chung một bộ chữ.`
@@ -293,6 +323,8 @@ export function buildCommand(d: CommandDraft, to: CommandTarget, o: { capcut: bo
   const title = own ? own.hookTitle || own.hook : main.split('\n')[0]
   const { sec, count } = sizeOf(d, to.kind)
   const form = to.kind === 'news' ? 'voice' : d.mode
+  // (0.18) chỉ nhạc thì trên hình không có gì ngoài cảnh quay: kiểu chữ, nhãn dán, ảnh AI, thông tin sản phẩm đang chọn cho dạng khác không đi theo
+  const bare = form === 'music'
   const voice = d.voice && form === 'voice' ? { voice: d.voice } : {}
   const mood = d.mood === 'auto' ? (to.kind !== 'news' && to.mood ? { mood: to.mood } : {}) : { mood: d.mood }
   const topics = takeTopics(d, to.kind)
@@ -305,13 +337,14 @@ export function buildCommand(d: CommandDraft, to: CommandTarget, o: { capcut: bo
     name: cut(to.kind === 'news' ? to.label : `${to.style ? '' : to.label} ${title}`.replace(/[\\/:*?"<>|]/g, ' ').replace(/\s+/g, ' ').trim(), 50),
     origin: 'ui',
     sourceFolders: d.folders,
+    ...(d.drop.length ? { dropFiles: d.drop } : {}),
     count,
     aspect: '9:16',
     // sang CapCut rồi thì xuất ở CapCut; máy không có CapCut thì app tự xuất
     export: { on: !o.capcut, quality: 'standard', hardware: true },
     capcut: { on: o.capcut, ...(to.style ? { style: to.style.id } : {}) },
     ...(d.sfx === 'auto' ? {} : { sfx: d.sfx }),
-    ...(d.stickers ? { stickers: true } : {}),
+    ...(d.stickers && !bare ? { stickers: true } : {}),
     ...(d.cover ? { cover: true } : {}),
     template:
       to.kind === 'news'
@@ -323,12 +356,12 @@ export function buildCommand(d: CommandDraft, to: CommandTarget, o: { capcut: bo
             params: {
               topic: cut((own ? title : main).replace(/\s+/g, ' '), 400),
               ...(form === 'voice' ? {} : { form }),
-              ...(own ? { hook: own.hook, hookTitle: head(own), points: own.points, ending: own.ending, ...(list.length > 1 ? { scripts: list.map((s) => ({ ...s, hookTitle: head(s) })) } : vary) } : { facts: d.facts.trim(), ...vary }),
+              ...(own ? { hook: own.hook, hookTitle: head(own), points: own.points, ending: own.ending, ...(list.length > 1 ? { scripts: list.map((s) => ({ ...s, hookTitle: head(s) })) } : vary) } : { facts: bare ? '' : d.facts.trim(), ...vary }),
               ...notes,
               ...mood,
-              ...(d.look === 'auto' ? {} : { textLook: d.look }),
+              ...(d.look === 'auto' || bare ? {} : { textLook: d.look }),
               durationSec: sec,
-              illustrate: form === 'live' ? 'off' : d.images,
+              illustrate: form === 'live' || bare ? 'off' : d.images,
               ...voice,
             },
           },
@@ -336,7 +369,7 @@ export function buildCommand(d: CommandDraft, to: CommandTarget, o: { capcut: bo
 }
 
 /** (0.16) dựng lệnh này mất chừng bao lâu, kể cả khi còn thiếu source hay chủ đề. `seen` = app đã xem source này rồi */
-export function commandMinutes(d: CommandDraft, to: CommandTarget, o: { capcut: boolean; seen: boolean; /** (0.17) tổng số giây video trong source */ sourceSec?: number }): string {
+export function commandMinutes(d: CommandDraft, to: CommandTarget, o: { capcut: boolean; seen: boolean; /** (0.17) số giây video phải nghe (livestream) hoặc phải đo lần đầu */ sourceSec?: number }): string {
   // livestream dài bao nhiêu thì nghe lâu bấy nhiêu, chưa chọn clip thì khỏi đoán
   if (d.mode === 'live' && to.kind !== 'news' && !o.sourceSec) return ''
   // chưa ghi chủ đề vẫn đoán được, vì độ dài và số video mới là thứ quyết định
@@ -361,7 +394,7 @@ const sameAs = (a: unknown, b: unknown): boolean => {
 /** (0.16) lượt dựng cũ hiện lại ở cột lệnh để xem. Lượt làm từ «Mẫu nhanh» có thứ cột lệnh không có thì chỉ hiện được phần chung */
 export function roughDraft(old: TemplateJob, styles: CapcutStyle[] = []): CommandDraft {
   const read = TemplateJobSchema.safeParse(old)
-  if (!read.success) return { ...emptyCommand(), folders: old.sourceFolders, count: old.count }
+  if (!read.success) return { ...emptyCommand(), folders: old.sourceFolders, drop: old.dropFiles ?? [], count: old.count }
   const job = read.data
   const t = job.template
   const p = t.params
@@ -371,12 +404,13 @@ export function roughDraft(old: TemplateJob, styles: CapcutStyle[] = []): Comman
     : (t.params.scripts ?? (t.params.points.length ? [{ hook: t.params.hook, hookTitle: t.params.hookTitle, points: t.params.points, ending: t.params.ending }] : []))
   const own = typed.length > 0
   const mode = t.id === 'news' ? 'voice' : t.params.form
-  const style = styles.find((s) => s.id === job.capcut?.style)
+  const style = styleById(job.capcut?.style, styles)
   const topic = t.id === 'news' ? t.params.hook.text : t.params.topic
-  const said = mode === 'live' && topic === LIVE_TOPIC ? '' : topic
+  const said = topic === AUTO_TOPIC[mode] ? '' : topic
   return {
     ...emptyCommand(),
     folders: job.sourceFolders,
+    drop: job.dropFiles ?? [],
     pick: style?.id ?? t.id,
     mode,
     voice: (t.id === 'news' ? t.params.hook.voice : t.params.voice) ?? null,
@@ -385,7 +419,7 @@ export function roughDraft(old: TemplateJob, styles: CapcutStyle[] = []): Comman
     text: p.notes ?? '',
     own: !own ? '' : mode === 'text' ? linesText(typed) : scriptsText(typed, true),
     same: own && typed.length === 1 && job.count > 1 && !p.vary,
-    takes: (p.topics ?? []).map((x) => takeOf(x, t.id)),
+    takes: (p.topics ?? []).map((x) => takeOf(x, t.id, mode)),
     mood: p.mood,
     sfx: job.sfx ?? 'auto',
     stickers: Boolean(job.stickers),
@@ -412,8 +446,8 @@ export function draftOfJob(old: TemplateJob, styles: CapcutStyle[] = []): Comman
   return again.success && sameAs(bare(again.data), bare(job)) ? d : null
 }
 
-/** AI viết, hoặc AI chọn đoạn trong livestream, thì phải có Claude; tự viết thì không cũng dựng được (ghép cảnh theo tên file) */
-export const needsClaude = (d: CommandDraft): boolean => writerOf(d) === 'ai'
+/** AI viết, hoặc AI chọn đoạn trong livestream, thì phải có Claude; tự viết thì không cũng dựng được (ghép cảnh theo tên file), (0.18) chỉ nhạc cũng vậy (chọn khúc đẹp theo số đo) */
+export const needsClaude = (d: CommandDraft): boolean => writerOf(d) === 'ai' && d.mode !== 'music'
 
 /** chỗ còn thiếu → câu dễ hiểu (rỗng = dựng được). Thiếu Claude báo riêng ở màn hình, kèm nút */
 export const commandProblems = (d: CommandDraft, to: CommandTarget): string[] => commandGaps(d, to).map((x) => x.say)

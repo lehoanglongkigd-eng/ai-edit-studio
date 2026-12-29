@@ -9,6 +9,7 @@ import type { TransitionType } from '@shared/schema/project'
 import { seededRandom } from '@shared/ids'
 import type { SectionTiming } from '@shared/templates/timing'
 import type { MotionAnalysis } from '../media/analyze'
+import { calmIn } from '../media/camera'
 import { heuristicHighlights, layoutOnBeats, windowIn, type Highlight } from '../ai/montage-plan'
 
 export type Section = 'hook' | 'body' | 'cta'
@@ -48,6 +49,8 @@ export interface ClipInfo {
   onScreenText?: string[]
   /** (0.9.4) lý do bị lọc khỏi source (kèm unusable = true) */
   filtered?: string
+  /** (0.18) số khung mỗi giây */
+  fps?: number
 }
 
 export interface Assigned extends GridSlot {
@@ -111,10 +114,13 @@ interface Moment {
   what: string
   /** giây bắt đầu do người dùng / Claude chỉ định → lấy đúng từ `from`, không dời theo chuyển động */
   fixed?: boolean
+  /** (0.18) phần thời gian máy bị rung trong khoảnh khắc này (0..1) — rung càng nhiều càng ít được chọn */
+  shaky?: number
 }
 
-const HOOK_KINDS = new Set(['action', 'reveal', 'people'])
-const CTA_KINDS = new Set(['result', 'reveal', 'establishing'])
+/** loại cảnh hợp mở đầu / hợp câu chốt */
+export const HOOK_KINDS = new Set(['action', 'reveal', 'people'])
+export const CTA_KINDS = new Set(['result', 'reveal', 'establishing'])
 
 function momentsOf(c: ClipInfo): Moment[] {
   if (c.unusable) return []
@@ -123,18 +129,28 @@ function momentsOf(c: ClipInfo): Moment[] {
   let hs = c.highlights.filter((h) => h.to > h.from || c.durationSec < 1)
   if (!hs.length && c.motion?.motion.length) hs = heuristicHighlights(c.motion)
   if (!hs.length) hs = [{ from: c.durationSec * 0.2, to: c.durationSec * 0.8, what: c.subject || c.name, importance: 2, kind: 'establishing' }]
-  return hs.map((h) => ({ key: key(h.from), clip: c, from: h.from, to: h.to, importance: h.importance, kind: h.kind, what: h.what || c.subject || c.name }))
+  const cam = c.motion?.camera
+  return hs.map((h) => ({ key: key(h.from), clip: c, from: h.from, to: h.to, importance: h.importance, kind: h.kind, what: h.what || c.subject || c.name, ...(cam ? { shaky: calmIn(cam, h.from, h.to).shaky } : {}) }))
 }
 
 /** Đoạn phụ trượt trên clip dài (khi khoảnh khắc không đủ cho số shot) — tránh trùng đoạn đã chọn */
 function extraWindows(c: ClipInfo, len: number, taken: { from: number; to: number }[]): Moment[] {
   if (c.kind !== 'video' || c.unusable || c.durationSec < len + 0.5) return []
   const out: Moment[] = []
+  const cam = c.motion?.camera
   for (let a = 0.2; a + len <= c.durationSec - 0.1; a += Math.max(len, 1.5)) {
     if (taken.some((t) => a < t.to + 0.3 && a + len > t.from - 0.3)) continue
-    out.push({ key: `${c.id}@${a.toFixed(1)}x`, clip: c, from: a, to: a + len, importance: 1.5, kind: 'establishing', what: c.subject || c.name })
+    out.push({ key: `${c.id}@${a.toFixed(1)}x`, clip: c, from: a, to: a + len, importance: 1.5, kind: 'establishing', what: c.subject || c.name, ...(cam ? { shaky: calmIn(cam, a, a + len).shaky } : {}) })
   }
   return out
+}
+
+export interface ForcedHook {
+  clipId: string
+  from?: number
+  what?: string
+  /** (0.18) giây do Claude ước lượng theo khung hình: được dời một chút cho trúng chỗ máy êm. Người dùng chọn thì lấy đúng */
+  soft?: boolean
 }
 
 export interface AssignOptions {
@@ -147,7 +163,7 @@ export interface AssignOptions {
   /** khoảng nguồn đã dùng chỗ khác trong bản này (VD đoạn lời của mẫu làm A-roll) — tránh lặp cảnh */
   avoid?: Map<string, { from: number; to: number }[]>
   /** cảnh mở đầu chỉ định (người dùng chọn file / Claude chọn khớp lời hook): shot hook đầu tiên lấy clip này từ giây `from` */
-  forceHook?: { clipId: string; from?: number; what?: string }
+  forceHook?: ForcedHook
   /**
    * (0.9.6) số thứ tự bản trong lượt (0 = bản đầu) — đổi cách xếp thân để các video không đi chung một trình tự source
    * (xem `bodyOrder`). Không có = theo trình tự quay như cũ
@@ -203,7 +219,7 @@ export function assignClips(slots: GridSlot[], clips: ClipInfo[], o: AssignOptio
   // (0.9.4) clip hơi tối / hơi nhoè bị trừ; clip người dùng hay giữ / hay chèn được cộng, hay bỏ bị trừ (đã học)
   const learned = (c: ClipInfo): number => 0.7 * Math.max(-3, Math.min(3, c.pref ?? 0)) - 1.5 * (1 - Math.max(0, Math.min(1, c.quality ?? 1)))
   const base = (m: Moment): number =>
-    m.importance + (jitter.get(m.key) ?? 0) * 1.2 - 1.6 * (used.get(m.key) ?? 0) - 0.5 * (clipUse.get(m.clip.id) ?? 0) - (m.clip.kind === 'image' ? 0.8 : 0) - (avoided(m) ? 6 : 0) + learned(m.clip)
+    m.importance + (jitter.get(m.key) ?? 0) * 1.2 - 1.6 * (used.get(m.key) ?? 0) - 0.5 * (clipUse.get(m.clip.id) ?? 0) - (m.clip.kind === 'image' ? 0.8 : 0) - (avoided(m) ? 6 : 0) - 2.5 * Math.max(0, (m.shaky ?? 0) - 0.15) + learned(m.clip)
   const taken = new Set<string>()
   const takenRanges = new Map<string, { from: number; to: number }[]>()
   const take = (m: Moment): Moment => {
@@ -235,7 +251,7 @@ export function assignClips(slots: GridSlot[], clips: ClipInfo[], o: AssignOptio
     const dur = hookSlots[0].dur
     const from = fc.kind === 'image' ? 0 : Math.max(0, Math.min(o.forceHook!.from ?? momentsOf(fc).sort((a, b) => b.importance - a.importance)[0]?.from ?? 0, Math.max(0, fc.durationSec - Math.min(dur, fc.durationSec))))
     const to = fc.kind === 'image' ? 0 : Math.min(fc.durationSec, from + dur)
-    pick.set(hookSlots[0], take({ key: `${fc.id}@${from.toFixed(1)}h`, clip: fc, from, to, importance: 5, kind: 'action', what: o.forceHook!.what || fc.subject || fc.name, fixed: o.forceHook!.from !== undefined }))
+    pick.set(hookSlots[0], take({ key: `${fc.id}@${from.toFixed(1)}h`, clip: fc, from, to, importance: 5, kind: 'action', what: o.forceHook!.what || fc.subject || fc.name, fixed: o.forceHook!.from !== undefined && !(o.forceHook!.soft && fc.motion?.camera) }))
     // khoảnh khắc trùng đoạn mở đầu → không dùng lại ở thân
     for (const m of all) if (m.clip.id === fc.id && (fc.kind === 'image' || Math.min(m.to, to) - Math.max(m.from, from) > 0.3)) taken.add(m.key)
   } else if (o.forceHook) warnings.push('Không tìm thấy clip mở đầu đã chọn (hoặc clip hỏng) → AI tự chọn cảnh mở đầu.')
@@ -350,7 +366,8 @@ export function noReplay(assigned: Assigned[], clips: ClipInfo[], o: { pool?(a: 
     let from = 0
     for (const r of [...used, { from: c.durationSec, to: c.durationSec }]) {
       if (r.from - from >= need) {
-        const at = Math.max(from, Math.min(near, r.from - need))
+        // (0.18) đo được máy quay thì trong khoảng trống ấy chọn chỗ êm, không lấy đại chỗ gần nhất
+        const at = c.motion?.camera ? Math.max(from, Math.min(windowIn(c.motion, from, r.from, need, c.durationSec, 0), r.from - need)) : Math.max(from, Math.min(near, r.from - need))
         if (best === null || Math.abs(at - near) < Math.abs(best - near)) best = at
       }
       from = Math.max(from, r.to)

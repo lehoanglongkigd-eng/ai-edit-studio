@@ -1,5 +1,5 @@
 /** (0.10) «Điện thoại»: bật trang ra lệnh trong mạng Wi-Fi, quét QR để ghép, chọn thư mục điện thoại được dùng */
-import { Copy, Download, ExternalLink, FolderOpen, FolderPlus, Loader2, RefreshCw, Smartphone, X } from 'lucide-react'
+import { BellOff, BellRing, Copy, Download, ExternalLink, FolderOpen, FolderPlus, Loader2, RefreshCw, Smartphone, X } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import type { PhoneInfo } from '@shared/phone'
 import { qrMatrix } from '@shared/qr'
@@ -40,6 +40,75 @@ function saveQr(text: string, pc: string): void {
   a.href = c.toDataURL('image/png')
   a.download = `CUKCUK-ma-QR-${pc}.png`
   a.click()
+}
+
+/** (0.18) hai việc cần Tailscale: ra lệnh từ 4G, và báo về điện thoại khi dựng xong */
+function Outside({ info, busy, run }: { info: PhoneInfo; busy: boolean; run(p: Promise<PhoneInfo>): Promise<void> }) {
+  const { tailscale, bell } = info
+  if (tailscale === 'none')
+    return (
+      <>
+        <h4 className="phone-h">Dùng ở ngoài (4G) và báo khi dựng xong</h4>
+        <ol className="phone-steps">
+          <li>Cài Tailscale trên PC này và đăng nhập.</li>
+          <li>Cài Tailscale trên điện thoại, đăng nhập cùng tài khoản rồi bật kết nối.</li>
+          <li>Chờ vài giây, cửa sổ này tự hiện mã dùng được mọi nơi. Quét mã mới đó.</li>
+        </ol>
+        <button className="btn sm" onClick={() => window.open('https://tailscale.com/download', '_blank')}>
+          <ExternalLink size={12} /> Mở trang tải Tailscale
+        </button>
+      </>
+    )
+  if (tailscale === 'out')
+    return (
+      <>
+        <h4 className="phone-h">Dùng ở ngoài (4G) và báo khi dựng xong</h4>
+        <div className="callout warn">Tailscale trên PC này đang tắt hoặc chưa đăng nhập, nên ở ngoài chưa ra lệnh được và app chưa báo về điện thoại được.</div>
+        <button className="btn sm" onClick={() => void api.phone.openTailscale().then((e) => e && editor().notify('Không mở được Tailscale. Bạn mở từ menu Start nhé.', 'error'))}>
+          <ExternalLink size={12} /> Mở Tailscale
+        </button>
+        <div className="hint">Không thấy cửa sổ nào thì bấm biểu tượng Tailscale cạnh đồng hồ, chọn «Log in».</div>
+      </>
+    )
+  return (
+    <>
+      <h4 className="phone-h">Báo về điện thoại khi dựng xong</h4>
+      {bell.on ? (
+        <>
+          {bell.wait && (
+            <div className="hint">
+              <Loader2 size={12} className="spin" /> Đang chuẩn bị địa chỉ an toàn, mất chừng một phút. Chờ dòng này tắt rồi hãy quét mã.
+            </div>
+          )}
+          {bell.problem && <div className="callout warn">{bell.problem}</div>}
+          <ol className="phone-steps">
+            <li>Quét mã ở trên bằng iPhone. Mã này mới, thay cho mã cũ.</li>
+            <li>Bấm nút Chia sẻ, chọn «Thêm vào MH chính». Biểu tượng CUKCUK cũ thì xoá đi.</li>
+            <li>Mở CUKCUK từ màn hình chính, bấm «Bật» ở dòng «Báo khi dựng xong».</li>
+          </ol>
+          <div className="hint">Android thì quét mã rồi bấm «Bật» luôn. {bell.phones ? `${bell.phones} điện thoại đang nhận báo.` : 'Chưa có điện thoại nào nhận báo.'}</div>
+          <button className="btn sm ghost" disabled={busy} onClick={() => void run(api.phone.setBell(false))}>
+            <BellOff size={12} /> Tắt báo
+          </button>
+        </>
+      ) : bell.ask ? (
+        <>
+          <div className="callout warn">Tailscale cần bạn cho phép một lần. Mở trang dưới đây, bấm «Enable», rồi chờ vài giây ở cửa sổ này.</div>
+          <button className="btn sm" onClick={() => window.open(bell.ask, '_blank')}>
+            <ExternalLink size={12} /> Mở trang Tailscale
+          </button>
+        </>
+      ) : (
+        <>
+          {bell.problem && <div className="callout warn">{bell.problem}</div>}
+          <button className="btn sm" disabled={busy} onClick={() => void run(api.phone.setBell(true))}>
+            {busy ? <Loader2 size={12} className="spin" /> : <BellRing size={12} />} Bật báo
+          </button>
+          <div className="hint">Điện thoại chỉ nhận báo từ địa chỉ an toàn, nên app nhờ Tailscale mở một địa chỉ như vậy. Chỉ thiết bị trong tài khoản Tailscale của bạn vào được. Tên PC này sẽ nằm trong danh sách chứng chỉ công khai trên mạng.</div>
+        </>
+      )}
+    </>
+  )
 }
 
 export function PhoneDialog({ onClose }: { onClose(): void }) {
@@ -148,20 +217,16 @@ export function PhoneDialog({ onClose }: { onClose(): void }) {
           {info.on && info.running && (
             <div className="hint">Quét rồi mà trang không mở: Windows có thể đang chặn. Khi Windows hỏi quyền mạng cho CUKCUK, chọn «Cho phép» với mạng Riêng tư.</div>
           )}
-          {info.on && info.running && info.links[0]?.kind !== 'anywhere' && (
-            <>
-              <h4 className="phone-h">Dùng ở ngoài, qua 4G</h4>
-              <ol className="phone-steps">
-                <li>Cài Tailscale trên PC này và đăng nhập.</li>
-                <li>Cài Tailscale trên điện thoại, đăng nhập cùng tài khoản rồi bật kết nối.</li>
-                <li>Chờ vài giây, cửa sổ này tự hiện mã dùng được mọi nơi. Quét mã mới đó.</li>
-              </ol>
-              <button className="btn sm" onClick={() => window.open('https://tailscale.com/download', '_blank')}>
-                <ExternalLink size={12} /> Mở trang tải Tailscale
-              </button>
-            </>
-          )}
+          {info.on && info.running && <Outside info={info} busy={busy} run={(p) => (setAt(0), run(p))} />}
           <h4 className="phone-h">Source điện thoại được dùng</h4>
+          {info.inbox && (
+            <div className="path-chip" title={info.inbox}>
+              <Smartphone size={12} /> Clip gửi từ điện thoại
+              <button className="icon-btn" aria-label="Mở thư mục clip gửi từ điện thoại" title="Mở thư mục" onClick={() => void api.render.reveal(info.inbox!)}>
+                <ExternalLink size={11} />
+              </button>
+            </div>
+          )}
           {info.folders.map((f) => (
             <div key={f} className="path-chip" title={f}>
               <FolderOpen size={12} /> {base(f)}
@@ -174,7 +239,7 @@ export function PhoneDialog({ onClose }: { onClose(): void }) {
             <FolderPlus size={13} /> Thêm thư mục
           </button>
           <div className="hint">Thêm thư mục mẹ một lần, ví dụ thư mục chứa mọi bộ source của thương hiệu. Điện thoại mở được mọi thư mục con bên trong, kể cả thư mục tạo sau này.</div>
-          <div className="hint">Source đã dựng trên PC gần đây tự có sẵn. Điện thoại thấy tên thư mục và ảnh nhỏ chụp từ clip, không mở hay tải được file.</div>
+          <div className="hint">Source đã dựng trên PC gần đây tự có sẵn. Điện thoại thấy tên thư mục và ảnh nhỏ chụp từ clip, gửi thêm clip vào được nhưng không mở, tải hay xoá được file nào trên PC.</div>
         </>
       )}
     </Modal>

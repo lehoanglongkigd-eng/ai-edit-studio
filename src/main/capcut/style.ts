@@ -7,7 +7,8 @@ import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
-import { CapcutStyleSchema, fromVideo, type CapcutDraftInfo, type CapcutLook, type CapcutStyle } from '@shared/capcut-style'
+import { CapcutStyleSchema, freeName, fromVideo, tidyName, type CapcutDraftInfo, type CapcutLook, type CapcutStyle } from '@shared/capcut-style'
+import { fontCssById } from '@shared/fonts'
 import { DUCK } from '@shared/music-mood'
 import type { AudioClip, Clip, Project, TextClip, Track } from '@shared/schema/project'
 import { renameRetry } from '../fs-retry'
@@ -210,6 +211,8 @@ function wear(c: TextClip, learned: CapcutLook, dy: number): TextClip {
     ...clip,
     style: {
       ...rest,
+      // (0.18) mẫu có sẵn: đổi cả họ phông trong dự án, lúc ghi sang CapCut app tìm file cùng họ
+      ...(l.css ? { fontFamily: fontCssById(l.css.id), fontWeight: l.css.weight } : {}),
       fontSize,
       color: l.color,
       uppercase: l.upper,
@@ -307,7 +310,16 @@ export async function learnStyle(root: string, req: { drafts: string[]; name: st
 
 export async function readStyles(file: string): Promise<CapcutStyle[]> {
   const raw = await readFile(file, 'utf8').then((s) => JSON.parse(s) as unknown).catch(() => [])
-  return Array.isArray(raw) ? raw.flatMap((x) => CapcutStyleSchema.safeParse(x).data ?? []) : []
+  const list = Array.isArray(raw) ? raw.flatMap((x) => CapcutStyleSchema.safeParse(x).data ?? []) : []
+  // (0.18) mẫu học từ bản cũ còn mang nguyên tên video: hiện tên gọn, file trên đĩa để yên
+  const names = list.map((s) => s.name)
+  return list.map((s, i) => {
+    const name = tidyName(s)
+    if (name === s.name) return s
+    // so cả với những tên vừa rút gọn ở trên, kẻo hai mẫu cùng kiểu ra cùng một tên
+    names[i] = freeName(name, names.filter((_, k) => k !== i))
+    return { ...s, name: names[i] }
+  })
 }
 export async function writeStyles(file: string, list: CapcutStyle[]): Promise<void> {
   const tmp = `${file}.${process.pid}.tmp`

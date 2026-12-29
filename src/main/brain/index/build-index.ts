@@ -142,6 +142,7 @@ export async function buildMediaIndex(input: BuildIndexInput, svc: IndexServices
       ...(e.pr.meta.height ? { height: e.pr.meta.height } : {}),
       hasAudio: e.pr.meta.hasAudio,
       ...(e.pr.kind === 'video' && e.pr.meta.codec ? { codec: e.pr.meta.codec } : {}),
+      ...(e.pr.kind === 'video' && e.pr.meta.fps ? { fps: e.pr.meta.fps } : {}),
       ...(e.eye ? { eyeRole: e.eye.role } : {}),
       ...(eyeText?.length ? { eyeText } : {}),
       ...(e.eye?.faceBox ? { faceBox: e.eye.faceBox } : {}),

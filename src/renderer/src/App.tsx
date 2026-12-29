@@ -2,9 +2,11 @@
 import { useEffect, useState } from 'react'
 import { api, cleanError } from './api'
 import { PhoneDialog } from './components/command/PhoneDialog'
+import { Glass } from './components/Glass'
 import { Home } from './components/home/Home'
 import { TopBar } from './components/home/TopBar'
 import { SettingsDialog } from './components/settings/SettingsDialog'
+import { wearAccent } from './lib/accent'
 import { watchUpdates } from './lib/update'
 import { editor, useEditor } from './store/editor'
 import { watchJobs } from './store/jobs'
@@ -56,6 +58,7 @@ export function App() {
   const [platform, setPlatform] = useState('')
   useEffect(() => {
     void api.app.info().then((x) => setPlatform(x.platform))
+    void api.settings.get().then((x) => wearAccent(x.look?.accent))
     ;(window as unknown as { __aiesSmokeAction?: typeof smoke }).__aiesSmokeAction = smoke
     const off = [api.app.onOpenProject((f) => void toCapcut(f)), watchJobs(), watchUpdates()]
     api.app.ready()
@@ -63,6 +66,7 @@ export function App() {
   }, [])
   return (
     <div className="app">
+      <Glass />
       <TopBar platform={platform} />
       <Home platform={platform} />
       {dialog === 'settings' && <SettingsDialog />}

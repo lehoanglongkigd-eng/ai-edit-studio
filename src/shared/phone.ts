@@ -1,11 +1,12 @@
 /** (0.10) RA LỆNH TỪ ĐIỆN THOẠI — dữ liệu đi lại giữa trang trên điện thoại (cùng Wi-Fi) và app trên PC */
 import { z } from 'zod'
+import type { Accent } from './accent'
 import type { CoverLook, GapAt } from './command'
 import { SfxLevelSchema, VideoFormSchema, type VideoForm } from './templates/form'
 import { MoodChoiceSchema, TextLookSchema, type PointKind } from './templates/job'
 import { OWN_MAX, OWN_SCRIPTS } from './templates/own-script'
 import type { VideoAt } from './templates/progress'
-import type { FORM_SAY, VOICE_SAY } from './templates/say'
+import type { CardArt, FORM_SAY, SHELF, VOICE_SAY } from './templates/say'
 import { TAKE_TEXT_MAX } from './templates/takes'
 
 /** lệnh điện thoại gửi: chỉ mã thư mục PC đã cho phép, không bao giờ là đường dẫn */
@@ -45,9 +46,27 @@ export const PhoneCommandSchema = z.object({
 export type PhoneCommand = z.infer<typeof PhoneCommandSchema>
 /** `once`: mã riêng mỗi lần bấm — mạng chập chờn gửi lại thì không dựng hai lần */
 export const PhoneSendSchema = PhoneCommandSchema.extend({ once: z.string().min(8).max(64) })
+/** (0.18) điện thoại sắp gửi những clip nào; `into` = mã thư mục của lượt gửi trước, để gửi thêm vào đó */
+export const PhoneUploadSchema = z.object({
+  into: z.string().max(1400).default(''),
+  files: z.array(z.object({ name: z.string().max(300), size: z.number().int().min(0).max(1e11), type: z.string().max(100).default('') })).min(1).max(100),
+})
+/** máy tính nhận những file nào (số thứ tự), bỏ qua những file nào vì app chưa đọc được */
+export interface PhoneUpload {
+  id: string
+  take: number[]
+  skip: string[]
+}
+/** gửi xong: thư mục để chọn làm source; `clip` = lượt gửi chỉ có đúng một video */
+export interface PhoneUploaded {
+  folder: { id: string; name: string }
+  clip: { id: string; name: string } | null
+}
 
 export interface PhoneOptions {
   pc: string
+  /** (0.18) màu nhấn đang chọn trên máy tính, trang tô theo */
+  accent: Pick<Accent, 'key' | 'say' | 'top' | 'low' | 'on'>
   capcut: boolean
   claude: boolean
   /** đã có khoá Vbee */
@@ -64,9 +83,18 @@ export interface PhoneOptions {
   canLearn: boolean
   /** thư mục mở được trên điện thoại: thư mục PC cho phép + source đã dựng trên PC gần đây */
   folders: { id: string; name: string; recent: boolean }[]
-  /** mẫu đã học đứng trước. (0.17) kèm kiểu chữ để vẽ hình đại diện; `form`, `stickers` = mẫu học kéo theo dạng video và nhãn dán, như `withPick` */
-  templates: { id: string; name: string; note: string; mine: boolean; kind: PointKind | 'news'; say: string; cover: CoverLook; form?: VideoForm; stickers?: boolean }[]
-  /** (0.17) ba dạng video: tên, độ dài chọn nhanh, lời mời ở từng ô (shared/templates/say.ts) */
+  /** (0.18) mã của thư mục chứa clip gửi từ điện thoại */
+  inbox: string
+  /** (0.18) báo về điện thoại khi dựng xong: khoá để đăng ký nhận, địa chỉ https của trang này; null = trên PC chưa bật */
+  bell: { key: string; url: string } | null
+  /**
+   * mẫu đã học đứng trước. (0.17) kèm kiểu chữ để vẽ hình đại diện; `form`, `stickers` = mẫu kéo theo dạng video và nhãn dán, như `withPick`.
+   * (0.18) `shelf` = nằm ở ngăn nào; `only` = 'music': chỉ dựng được video chỉ có nhạc, 'words': chỉ dựng được video có lời hoặc có chữ (như `pickOf`)
+   */
+  templates: ({ id: string; name: string; note: string; shelf: keyof typeof SHELF; kind: PointKind | 'news'; say: string; cover: CoverLook; form?: VideoForm; stickers?: boolean; only?: 'music' | 'words'; /** lời giới thiệu khi đang ở dạng chỉ nhạc */ musicNote?: string } & Partial<CardArt>)[]
+  /** (0.18) tên các ngăn mẫu */
+  shelves: typeof SHELF
+  /** (0.17) các dạng video: tên, độ dài chọn nhanh, lời mời ở từng ô (shared/templates/say.ts) */
   forms: ({ id: VideoForm; label: string; secs: number[] } & (typeof FORM_SAY)[VideoForm])[]
   /** (0.17.1) câu hỏi lại khi dạng không giọng mà lời dặn nói tới giọng đọc, chữ trên hai nút */
   voiceSay: typeof VOICE_SAY
@@ -126,8 +154,8 @@ export interface PhoneCheck {
   /** (0.14) nhiều video thì lời khác nhau ra sao; `how` như `varietyOf` */
   how: 'one' | 'each' | 'vary' | 'ai' | 'same'
   variety: string
-  /** (0.15) chọn chủ đề từng video: từ video nào (0 = video 1), có sẵn những chủ đề gì; null = lệnh này không chọn được */
-  takes: { from: number; choices: string[] } | null
+  /** (0.15) chọn chủ đề từng video: từ video nào (0 = video 1), có sẵn những chủ đề gì, `strays` = chủ đề của dạng kia (coi như chưa chọn); null = lệnh này không chọn được */
+  takes: { from: number; choices: string[]; strays: string[] } | null
   /** (0.17.1) dạng không giọng mà lời dặn nói tới giọng đọc */
   wantsVoice: boolean
   /** chỗ còn thiếu, kèm tên ô để đưa người dùng tới đó */
@@ -158,6 +186,8 @@ export interface PhoneJob {
   reuse: boolean
   /** (0.17.1) câu nhắc lượt này không có giọng đọc; rỗng = có giọng */
   quiet: string
+  /** (0.18) có nút dựng lại cho có giọng đọc: chỉ dạng nhạc và chữ, còn «Beauty, chỉ nhạc» thì tên đã nói rõ là không có giọng */
+  addVoice: boolean
   /** mới xong gần đây: mở trang ra là thấy ngay kết quả */
   fresh: boolean
   /** dự án đã có trong CapCut */
@@ -185,4 +215,10 @@ export interface PhoneInfo {
   folders: string[]
   /** lần cuối có điện thoại kết nối */
   seenAt?: number
+  /** (0.18) Tailscale trên PC này: chưa cài · đang tắt hoặc chưa đăng nhập · đang chạy */
+  tailscale: 'none' | 'out' | 'on'
+  /** (0.18) báo về điện thoại khi dựng xong: đã mở địa chỉ https chưa, mấy điện thoại đang nhận. `ask` = trang Tailscale cần bấm cho phép một lần, `wait` = đang xin chứng chỉ */
+  bell: { on: boolean; phones: number; ask?: string; wait?: boolean; problem?: string }
+  /** (0.18) nơi để clip gửi từ điện thoại; chưa gửi clip nào thì bỏ trống */
+  inbox?: string
 }

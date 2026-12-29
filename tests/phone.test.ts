@@ -1,19 +1,24 @@
 // (0.10) ra lệnh từ điện thoại: mã QR, máy chủ trong mạng nội bộ, thư mục được phép, đổi lệnh thành job
-import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs'
 import { request } from 'node:http'
 import { createServer } from 'node:net'
 import { hostname, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { BOX_TONES } from '@shared/box-tones'
 import { errorBytes, formatBits, MASKS, qrMatrix } from '@shared/qr'
+import { ACCENTS, accentOf } from '@shared/accent'
 import { DEFAULT_SETTINGS } from '@shared/schema/settings'
 import { TemplateJobSchema, type JobState, type TemplateJobInput } from '@shared/templates/job'
+import { PRESETS } from '@shared/templates/presets'
 import { isLocalIp, lanAddresses, lanName, mayConnect, tailnetAddress } from '../src/main/phone/server'
 
-const env = vi.hoisted(() => ({ dir: '', ipc: new Map<string, (...a: unknown[]) => unknown>(), secrets: {} as Record<string, boolean>, styles: [] as unknown[], hear: false }))
-vi.mock('electron', () => ({ app: { getPath: () => env.dir, isPackaged: false, getVersion: () => '0' }, ipcMain: { handle: (k: string, f: (...a: unknown[]) => unknown) => env.ipc.set(k, f) }, safeStorage: {}, BrowserWindow: {}, shell: {}, protocol: {}, net: {} }))
-vi.mock('../src/main/store', () => ({ paths: { get userData() { return env.dir }, get cache() { return env.dir } }, publicSettings: async () => ({ ...DEFAULT_SETTINGS, secrets: env.secrets, providers: { ...DEFAULT_SETTINGS.providers, ...(env.hear ? { asr: { type: 'whisper-cpp', binaryPath: 'w', modelPath: 'm' } } : {}) } }) }))
+const env = vi.hoisted(() => ({ dir: '', ipc: new Map<string, (...a: unknown[]) => unknown>(), secrets: {} as Record<string, boolean>, styles: [] as unknown[], hear: false, accent: '' }))
+vi.mock('electron', () => ({ app: { getPath: () => env.dir, isPackaged: false, getVersion: () => '0' }, ipcMain: { handle: (k: string, f: (...a: unknown[]) => unknown) => env.ipc.set(k, f) }, powerSaveBlocker: { start: () => 1, stop: () => undefined }, safeStorage: {}, BrowserWindow: {}, shell: {}, protocol: {}, net: {} }))
+vi.mock('../src/main/store', () => ({ paths: { get userData() { return env.dir }, get cache() { return env.dir }, projectsDir: () => env.dir }, publicSettings: async () => ({ ...DEFAULT_SETTINGS, look: { accent: env.accent }, secrets: env.secrets, providers: { ...DEFAULT_SETTINGS.providers, ...(env.hear ? { asr: { type: 'whisper-cpp', binaryPath: 'w', modelPath: 'm' } } : {}) } }) }))
 vi.mock('../src/main/capcut/host', () => ({ capcutStyles: async () => env.styles, capcutLibrary: async () => ({ voices: ['Nguồn nhỏ ngọt ngào ✦', 'Giọng bé'] }) }))
+// không gọi Tailscale thật của máy đang chạy bài thử
+vi.mock('../src/main/phone/tailnet', async (real) => ({ ...(await real<object>()), tailnet: async () => ({ state: 'none' }) }))
 import { closePhone, folderId, folderPath, jobForPhone, noPath, phoneRoots, registerPhoneIpc, startPhone } from '../src/main/phone/host'
 
 /** đọc ngược mã QR theo chuẩn (viết riêng, không dùng lại phần vẽ) */
@@ -99,7 +104,7 @@ describe('điện thoại ra lệnh', () => {
     jobs.unshift(s)
     return s
   }
-  const call = (path: string, o: { body?: unknown; key?: string | null; headers?: Record<string, string>; raw?: string } = {}): Promise<{ status: number; body: any; headers: Record<string, unknown> }> =>
+  const call = (path: string, o: { body?: unknown; key?: string | null; headers?: Record<string, string>; raw?: string | Buffer } = {}): Promise<{ status: number; body: any; headers: Record<string, unknown> }> =>
     new Promise((resolve, reject) => {
       const data = o.raw ?? (o.body === undefined ? undefined : JSON.stringify(o.body))
       const r = request({ host: '127.0.0.1', port, path, method: data === undefined ? 'GET' : 'POST', headers: { ...(o.key === null ? {} : { Authorization: `Bearer ${o.key ?? KEY}` }), ...o.headers } }, (res) => {
@@ -161,13 +166,13 @@ describe('điện thoại ra lệnh', () => {
     expect(r.body).not.toMatch(/<[^>]+ (?:style|on[a-z]+)="/)
     expect(r.body.replaceAll('http://www.w3.org/', '')).not.toMatch(/https?:\/\//)
   })
-  it('phông, biểu tượng: lấy được không cần mã, thứ gì trang cần đều có', async () => {
+  it('phông, biểu tượng, nền: lấy được không cần mã, thứ gì trang cần đều có', async () => {
     const page = (await call('/', { key: null })).body as string
     const want = [...new Set([...page.matchAll(/(?:href="|src="|url\()(\/[^")]+)/g)].map((m) => m[1]))]
-    expect(want).toHaveLength(13)
+    expect(want).toHaveLength(16)
     for (const path of want) {
       const r = await call(path, { key: null })
-      expect([path, r.status, r.headers['content-type']]).toEqual([path, 200, path.endsWith('.png') ? 'image/png' : 'font/woff2'])
+      expect([path, r.status, r.headers['content-type']]).toEqual([path, 200, path.endsWith('.png') ? 'image/png' : path.endsWith('.webp') ? 'image/webp' : 'font/woff2'])
       expect(Number(r.headers['content-length'])).toBeGreaterThan(1000)
     }
     expect((await call('/font/khong-co.woff2', { key: null })).status).toBe(404)
@@ -182,7 +187,7 @@ describe('điện thoại ra lệnh', () => {
     expect((await call('/api/send', { raw: '{' })).status).toBe(400)
     expect((await call('/api/jobs', { body: {} })).status).toBe(404)
     expect((await call('/api/constructor', { body: {} })).status).toBe(404)
-    for (const path of ['source', 'pics', 'cover', 'again', 'draft', 'learn']) expect((await call(`/api/${path}`, { key: null, body: {} })).status).toBe(401)
+    for (const path of ['source', 'pics', 'cover', 'again', 'draft', 'learn', 'upload', 'piece?id=x&n=0&at=0', 'uploaded', 'unsend']) expect((await call(`/api/${path}`, { key: null, body: {} })).status).toBe(401)
     for (const path of ['lesson', 'samples']) expect((await call(`/api/${path}`, { key: null })).status).toBe(401)
     expect((await call('/../phone.json')).status).toBe(404)
   })
@@ -209,7 +214,7 @@ describe('điện thoại ra lệnh', () => {
     expect((await call('/api/source', { body: { id, count: 2 } })).body).toEqual({ ready: true, videos: 2, images: 1, long: '16 giây', pics: [JPG, null], tiles: [JPG, JPG, null, null] })
     expect(shots.splice(0).filter((x) => x.width === 320)).toEqual([{ path: join(src, 'Máy sấy', 'a.MP4'), sec: 1, width: 320 }, { path: join(src, 'Máy sấy', 'c.mp4'), sec: 1, width: 320 }])
     expect((await call('/api/source', { body: { id, count: 1 } })).body.pics).toHaveLength(1)
-    expect(scans).toEqual([join(src, 'Máy sấy')])
+    expect(scans.filter((x) => x === join(src, 'Máy sấy'))).toHaveLength(1)
     expect((await call('/api/source', { body: { id: folderId(join(root, 'Rieng')), count: 1 } })).status).toBe(422)
     shots.length = 0
   })
@@ -247,12 +252,12 @@ describe('điện thoại ra lệnh', () => {
     expect((await call('/api/check', { body: cmd({ look: 'box', mood: 'epic' }) })).body).toMatchObject({ look: expect.stringContaining('Tít trong hộp'), music: expect.stringContaining('hùng tráng') })
     expect((await call('/api/check', { body: cmd({ mood: 'la' }) })).status).toBe(400)
     // (0.15) từ 2 video thì điện thoại hiện ô chủ đề cho từng video
-    expect(ok.takes).toEqual({ from: 0, choices: expect.arrayContaining(['Nguyên nhân', 'Tính năng', 'Lý do']) })
+    expect(ok.takes).toEqual({ from: 0, choices: expect.arrayContaining(['Nguyên nhân', 'Tính năng', 'Lý do']), strays: expect.arrayContaining(['Hậu trường']) })
     expect((await call('/api/check', { body: cmd({ count: 1 }) })).body.takes).toBeNull()
     expect((await call('/api/check', { body: cmd({ takes: [{ pick: 'x', text: 'a'.repeat(201) }] }) })).status).toBe(400)
     // (0.16) khung trên điện thoại vẽ đúng kiểu chữ và câu của từng video
     expect(ok).toMatchObject({ news: false, cover: { look: 'slim', kicker: expect.any(String) }, titles: ['AI tự chọn', 'AI tự chọn'], minutes: expect.stringMatching(/^khoảng \d+ phút$/) })
-    expect((await call('/api/check', { body: cmd({ look: 'box', takes: [{ pick: 'Nguyên nhân' }, { text: 'chọn máy hợp tóc' }] }) })).body).toMatchObject({ cover: { look: 'box', soft: true }, titles: ['Nguyên nhân', 'chọn máy hợp tóc'] })
+    expect((await call('/api/check', { body: cmd({ look: 'box', takes: [{ pick: 'Nguyên nhân' }, { text: 'chọn máy hợp tóc' }] }) })).body).toMatchObject({ cover: { look: 'box', paint: BOX_TONES.soft }, titles: ['Nguyên nhân', 'chọn máy hợp tóc'] })
     if (process.platform === 'win32') {
       expect(ok.problems).toEqual([])
       expect(ok.notes.join()).toContain('mở khoá màn hình')
@@ -324,10 +329,21 @@ describe('điện thoại ra lệnh', () => {
     const o = (await call('/api/options')).body
     expect(o).toMatchObject({ claude: true, vbee: true, otherVoice: null, canLearn: false, imageBy: null, capcutVoices: process.platform === 'win32' ? ['Nguồn nhỏ ngọt ngào ✦', 'Giọng bé'] : [] })
     expect(o.vbeeVoices.map((v: { name: string }) => v.name).join()).not.toMatch(/[—·]/)
-    // mẫu đã học đứng trước ba mẫu có sẵn, kèm kiểu chữ để vẽ hình đại diện
-    expect(o.templates.map((x: { id: string }) => x.id)).toEqual(['cc_1', 'knowledge', 'beauty', 'news'])
-    expect(o.templates[0]).toMatchObject({ name: 'Mẫu link', say: 'Mẫu link', note: expect.stringContaining('2 giây một cảnh'), mine: true, kind: 'knowledge', cover: { sample: { size: 15 } } })
-    expect(o.forms.map((x: { id: string; label: string }) => [x.id, x.label])).toEqual([['voice', 'Có giọng đọc'], ['text', 'Chỉ nhạc và chữ'], ['live', 'Cắt livestream']])
+    // (0.18) trang tô theo màu nhấn đang chọn trên máy tính
+    const { id: _id, name: _name, ...lime } = ACCENTS[0]
+    expect(o.accent).toEqual(lime)
+    env.accent = 'orange'
+    expect((await call('/api/options')).body.accent.key).toBe(accentOf('orange').key)
+    env.accent = ''
+    // mẫu đã học đứng trước mẫu có sẵn, kèm kiểu chữ để vẽ hình đại diện
+    expect(o.templates.map((x: { id: string }) => x.id)).toEqual(['cc_1', 'knowledge', 'beauty', 'news', ...PRESETS.map((x) => x.id)])
+    // (0.18) mẫu có sẵn: nằm ngăn nào, hình vẽ gì, dựng được dạng nào
+    // dạng chỉ nhạc không có lời nào, nên lời giới thiệu mẫu Beauty cũng không hứa «nói đúng»
+    expect(o.templates.find((x: { id: string }) => x.id === 'beauty')).toMatchObject({ note: expect.stringContaining('nói đúng'), musicNote: expect.not.stringContaining('nói') })
+    expect(o.templates.find((x: { id: string }) => x.id === 'nsv_can-canh')).toMatchObject({ shelf: 'music', form: 'music', only: 'music', art: expect.any(String), cover: { look: 'none' } })
+    expect(o.templates.find((x: { id: string }) => x.id === 'nsv_canh-bao')).toMatchObject({ shelf: 'voice', only: 'words', cover: { look: 'box', paint: BOX_TONES.night } })
+    expect(o.templates[0]).toMatchObject({ name: 'Mẫu link', say: 'Mẫu link', note: expect.stringContaining('2 giây một cảnh'), shelf: 'mine', kind: 'knowledge', cover: { sample: { size: 15 } } })
+    expect(o.forms.map((x: { id: string; label: string }) => [x.id, x.label])).toEqual([['voice', 'Có giọng đọc'], ['text', 'Chỉ nhạc và chữ'], ['music', 'Beauty, chỉ nhạc'], ['live', 'Cắt livestream']])
     const c = (await call('/api/check', { body: cmd({ pick: 'cc_1', look: 'sample' }) })).body
     expect(c.cover).toMatchObject({ look: 'sample', sample: { size: 15, color: '#ffffff' } })
     expect(JSON.stringify([o, c])).not.toContain('Fonts')
@@ -384,6 +400,51 @@ describe('điện thoại ra lệnh', () => {
     expect((await call('/api/cover', { body: { id: ui.id, count: 1 } })).status).toBe(422)
     expect(jobForPhone(phone).videos.map((x) => [x.cover, x.real])).toEqual([[true, true], [false, false]])
   })
+  it('(0.18) gửi clip từ điện thoại lên rồi dùng làm source, gửi thêm được, cắt livestream thì lấy thẳng video', async () => {
+    const start = async (files: object[], into = ''): Promise<{ id: string; take: number[]; skip: string[] }> => (await call('/api/upload', { body: { files, into } })).body
+    const piece = (id: string, n: number, at: number, raw: string): ReturnType<typeof call> => call(`/api/piece?id=${id}&n=${n}&at=${at}`, { raw: Buffer.from(raw) })
+    const o = (await call('/api/options')).body
+    expect(o.inbox).toBe(folderId(join(root, 'Từ điện thoại')))
+
+    const a = await start([{ name: 'IMG_1.MOV', size: 6, type: 'video/quicktime' }, { name: 'b.heic', size: 3 }, { name: 'c.jpg', size: 2 }])
+    expect(a).toMatchObject({ take: [0, 2], skip: ['b.heic'] })
+    expect((await piece(a.id, 0, 0, 'abc')).body).toEqual({ at: 3 })
+    expect((await call('/api/uploaded', { body: { id: a.id } })).status).toBe(422)
+    expect((await piece(a.id, 0, 3, 'def')).body).toEqual({ at: 6 })
+    expect((await piece(a.id, 2, 0, 'xy')).body).toEqual({ at: 2 })
+    const { folder, clip } = (await call('/api/uploaded', { body: { id: a.id } })).body
+    expect(clip).toBeNull()
+    expect(folder).toMatchObject({ id: expect.stringContaining(`${o.inbox}.`), name: expect.stringMatching(/^Từ điện thoại › \d{4}-\d\d-\d\d \d\dh\d\d$/) })
+    // thành source như mọi thư mục khác, và nằm sẵn trong danh sách để dùng lại
+    expect((await call('/api/check', { body: cmd({ folder: folder.id }) })).body.problems).toEqual([])
+    expect((await call('/api/options')).body.folders.map((f: { name: string }) => f.name)).toContain('Từ điện thoại')
+    expect((await call('/api/folder', { body: { id: folder.id } })).body).toMatchObject({ up: o.inbox, videos: 1, images: 1, files: [{ name: 'IMG_1.MOV' }] })
+
+    const b = await start([{ name: 'IMG_2.MOV', size: 1 }], folder.id)
+    await piece(b.id, 0, 0, 'z')
+    expect((await call('/api/uploaded', { body: { id: b.id } })).body).toMatchObject({ folder: { id: folder.id }, clip: { name: 'IMG_2.MOV' } })
+    expect((await call('/api/folder', { body: { id: folder.id } })).body.videos).toBe(2)
+
+    // thư mục ngoài chỗ của app thì không ghi vào được: coi như lượt mới
+    const c = await start([{ name: 'IMG_3.MOV', size: 1 }], folderId(src, join(src, 'Máy sấy')))
+    await piece(c.id, 0, 0, 'z')
+    const live = (await call('/api/uploaded', { body: { id: c.id } })).body
+    expect(live.folder.id).not.toBe(folder.id)
+    expect(readdirSync(join(src, 'Máy sấy'))).toEqual(['a.MP4', 'b.jpg', 'Ngày 1'])
+    env.hear = true
+    expect((await call('/api/check', { body: cmd({ mode: 'live', voice: null, text: '', folder: live.clip.id }) })).body.problems).toEqual([])
+    env.hear = false
+
+    const d = await start([{ name: 'IMG_4.MOV', size: 9 }])
+    await piece(d.id, 0, 0, 'zz')
+    expect((await call('/api/unsend', { body: { id: d.id } })).body).toEqual({ ok: true })
+    expect((await piece(d.id, 0, 2, 'zz')).status).toBe(422)
+    // clip dài hơn lúc chọn: đang gửi dở vẫn phải nhận được lời giải thích chứ không phải «mất kết nối»
+    const e = await start([{ name: 'IMG_5.MOV', size: 1000 }])
+    const late = await call(`/api/piece?id=${e.id}&n=0&at=0`, { raw: Buffer.alloc(6 << 20) })
+    expect([late.status, late.body.error]).toEqual([422, expect.stringContaining('không khớp')])
+    expect((await call('/api/upload', { body: { files: Array.from({ length: 101 }, () => ({ name: 'a.mp4', size: 1 })) } })).body.error).toContain('tối đa 100')
+  })
   it('học mẫu từ link: nhận cả đoạn «Chia sẻ», báo đang tới đâu, hỏng thì nói lý do', async () => {
     const LINK = 'https://vt.tiktok.com/ZSabc123/'
     expect((await call('/api/lesson')).body).toBeNull()
@@ -395,7 +456,7 @@ describe('điện thoại ra lệnh', () => {
       say(0.4, 'Claude đang xem video…')
       return new Promise((ok) => (finish = ok))
     }
-    expect((await call('/api/learn', { body: { link: 'https://ke-xau.com/x' } })).body.error).toBe('Chỉ nhận link TikTok hoặc YouTube.')
+    expect((await call('/api/learn', { body: { link: 'https://ke-xau.com/x' } })).body.error).toBe('Chỉ nhận link TikTok, YouTube hoặc mẫu CapCut.')
     expect((await call('/api/learn', { body: { link: `Xem video hay này ${LINK} trên TikTok` } })).body).toEqual({ message: 'Claude đang xem video…', progress: 0.4 })
     // đang học thì bấm nữa vẫn là lần đó
     await call('/api/learn', { body: { link: LINK } })
